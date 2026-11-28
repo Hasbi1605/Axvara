@@ -5,9 +5,20 @@ import { SITE, adminWaLink, supportTelegramLink } from "@/lib/site";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { useToast } from "@/components/ui/Toast";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
+import { SOCIAL_ICON_PATHS } from "@/components/storefront/Footer";
 
 const TG_BOT_HREF = `https://t.me/${SITE.adminTelegram}?start=beli`;
 const LINK_URL = `${SITE.webUrl}/link`;
+
+// Footer belum punya YouTube; ikon Simple Icons satu tone (fill=currentColor) seperti ikon footer lain.
+const YOUTUBE_ICON_PATH = "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z";
+
+const BIO_SOCIALS = [
+  { key: "instagram", label: "Instagram AXVARA", href: SITE.social.instagram, path: SOCIAL_ICON_PATHS.instagram },
+  { key: "tiktok", label: "TikTok AXVARA", href: SITE.social.tiktok, path: SOCIAL_ICON_PATHS.tiktok },
+  { key: "youtube", label: "YouTube AXVARA", href: SITE.social.youtube, path: YOUTUBE_ICON_PATH },
+  { key: "threads", label: "Threads AXVARA", href: SITE.social.threads, path: SOCIAL_ICON_PATHS.threads },
+] as const;
 
 type BioLink = {
   href: string;
@@ -19,7 +30,7 @@ type BioLink = {
 
 /** Salinan EN per tautan (kunci = label ID; hint Telegram support = handle, tetap). */
 const LINK_EN: Record<string, { label: string; hint?: string }> = {
-  "Katalog Web": { label: "Web Catalog", hint: "All premium tools" },
+  "Katalog Web": { label: "Web Catalog", hint: "Premium tools, game top ups & social growth" },
   "Bot Telegram": { label: "Telegram Bot", hint: "24-hour auto order" },
   "Grup WhatsApp": { label: "WhatsApp Group", hint: "Promo & restock info" },
   "Lacak Pesanan": { label: "Track Order", hint: "Check status with code + WA/email" },
@@ -77,7 +88,7 @@ export function LinkBioClient() {
   }, [toast, en]);
 
   const baseLinks: BioLink[] = [
-    { href: "/", label: "Katalog Web", hint: "Semua tools premium", icon: "globe" },
+    { href: "/", label: "Katalog Web", hint: "Tools premium, top up game & sosmed", icon: "globe" },
     // 2026-10-08 (owner): kartu Pedia DISEMBUNYIKAN dari /link. Kode disimpan —
     // kembalikan 1 baris ini saat owner memutuskan memunculkan:
     // { href: "/pedia?utm_source=axvara&utm_medium=link_bio", label: "Axvara Pedia — naikkan sosmedmu", hint: "Followers, likes & views · QRIS", icon: "pedia" },
@@ -126,12 +137,23 @@ export function LinkBioClient() {
           )}
         </span>
         <h1 className="mt-4 font-display text-[22px] font-bold tracking-[-0.01em] text-white">@axvara.tech</h1>
-        <p className="mt-1.5 text-[15px] font-semibold leading-6 text-white/85">{en ? "One gateway, all premium tools" : "Satu gerbang, semua tools premium"}</p>
-        <p className="mt-1 text-[13px] leading-6 text-white/55">{en ? "AI, streaming, design, and music." : "AI, streaming, desain, dan musik."}</p>
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Order Without Login" : "Order Tanpa Login"}</span>
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Warranty Included" : "Bergaransi"}</span>
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Fast Response" : "Fast Respon"}</span>
+        <p className="mt-1.5 text-[15px] font-semibold leading-6 text-white/85">{en ? "Premium tools, game top ups & social growth — one place." : "Tools premium, top up game & sosmed — satu tempat."}</p>
+        <div className="mt-3 flex items-center justify-center gap-2">
+          {BIO_SOCIALS.map((social) => (
+            <a
+              key={social.key}
+              href={social.href}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={social.label}
+              title={social.label}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/60 transition hover:border-[#00E5FF]/40 hover:text-white"
+            >
+              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="currentColor" aria-hidden="true">
+                <path d={social.path} />
+              </svg>
+            </a>
+          ))}
         </div>
       </div>
 

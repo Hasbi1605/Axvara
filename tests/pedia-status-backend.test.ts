@@ -882,7 +882,7 @@ describe("email refresh T12: branded html, receipt, discovery, blank counts", ()
     // Market no-option output is byte-identical with the new optional fields.
     const { renderBrandedNotice } = await import("@/lib/warung-rebahan/email-forward");
     const market = {
-      orderCode: MARKET_CODE, orderUrl: `https://axvara.tech/pesanan/${MARKET_CODE}`, supportWa: "089519388264",
+      orderCode: MARKET_CODE, orderUrl: `https://axvara.tech/pesanan/${MARKET_CODE}`, supportWa: "083177738496",
       title: "Pembayaran Diterima", subtitle: "Pesananmu sedang diproses.",
       paragraphs: ["Terima kasih Budi telah berbelanja di Axvara.", "Pembayaran untuk pesanan sudah tercatat dan pesanan sedang diproses."],
     };

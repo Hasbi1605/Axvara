@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBudgetedDatabase, createDatabaseAccess } from "@/lib/db-access";
 import { enqueueDueTelegramPromo, promoCampaignId, TELEGRAM_PROMO_SETTINGS_KEY } from "@/lib/telegram/promo-broadcast";
-import { TELEGRAM_PROMO_FOOTER } from "@/lib/telegram/promo-digest";
 import { listBroadcasts } from "@/lib/broadcasts/store";
 import { processBroadcasts } from "@/lib/broadcasts/worker";
 import { UUID } from "@/lib/broadcasts/model";
@@ -35,7 +34,7 @@ function seedCatalogAndUsers(fx: ReturnType<typeof createD1Fixture>) {
 }
 
 describe("Telegram automatic promo broadcast", () => {
-  it("enqueues once per (businessDate, slot), freezes snapshot, hides system template, and delivers one bubble (banner preview + HTML) with /stop footer", async () => {
+  it("enqueues once per (businessDate, slot), freezes snapshot, hides system template, and delivers one bubble (banner preview + HTML) without /stop footer", async () => {
     const fx = createD1Fixture();
     try {
       seedCatalogAndUsers(fx);
@@ -104,7 +103,7 @@ describe("Telegram automatic promo broadcast", () => {
       expect(text.split("PRODUK AXVARA READY PAGI INI")).toHaveLength(2);
       expect(text).toContain("Rp15.000");
       expect(text).not.toContain("999.999");
-      expect(text).toContain(TELEGRAM_PROMO_FOOTER);
+      expect(text).not.toContain("/stop");
     } finally {
       fx.close();
     }

@@ -14,7 +14,7 @@ beforeEach(() => { fx = createD1Fixture(); });
 afterEach(() => { fx.close(); vi.restoreAllMocks(); });
 
 const body = (logoUrl: string) => ({
-  name: "AXVARA", tagline: "Toko akun premium dan AI gateway.", whatsappNumber: "089519388264",
+  name: "AXVARA", tagline: "Toko akun premium dan AI gateway.", whatsappNumber: "083177738496",
   supportHours: "09.00–23.00 WIB", footerText: "AXVARA independen, tidak terafiliasi.", logoUrl,
 });
 const put = (logoUrl: string) => import("@/app/api/store-settings/route").then(({ PUT }) => PUT(new NextRequest("http://localhost/api/store-settings", {

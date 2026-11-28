@@ -416,7 +416,7 @@ describe("Webhook Authentication & Timing-Safe Check (P0.2)", () => {
 describe("Group Allowlist & Self Check (P0.1)", () => {
   beforeEach(() => {
     process.env.WHATSAPP_GROUP_ALLOWLIST = "120363024823948293@g.us,120363099999999999@g.us";
-    process.env.WHATSAPP_BOT_NUMBER = "6289519388264";
+    process.env.WHATSAPP_BOT_NUMBER = "6283177738496";
   });
 
   afterEach(() => {
@@ -431,8 +431,8 @@ describe("Group Allowlist & Self Check (P0.1)", () => {
   });
 
   it("identifies self messages from bot number to prevent loops", () => {
-    expect(isSelfMessage("6289519388264")).toBe(true);
-    expect(isSelfMessage("089519388264")).toBe(true);
+    expect(isSelfMessage("6283177738496")).toBe(true);
+    expect(isSelfMessage("083177738496")).toBe(true);
     expect(isSelfMessage("628123456789")).toBe(false);
   });
 });
@@ -445,16 +445,16 @@ describe("Admin Member Check", () => {
   });
 
   it("recognizes configured admin phone numbers", () => {
-    process.env.WHATSAPP_ADMIN_NUMBERS = "6289519388264,628123000000";
-    expect(isAdminMember("6289519388264")).toBe(true);
-    expect(isAdminMember("089519388264")).toBe(true);
+    process.env.WHATSAPP_ADMIN_NUMBERS = "6283177738496,628123000000";
+    expect(isAdminMember("6283177738496")).toBe(true);
+    expect(isAdminMember("083177738496")).toBe(true);
     expect(isAdminMember("628123000000")).toBe(true);
     expect(isAdminMember("628999999999")).toBe(false);
   });
 
   it("returns false when no admin numbers configured", () => {
     delete process.env.WHATSAPP_ADMIN_NUMBERS;
-    expect(isAdminMember("6289519388264")).toBe(false);
+    expect(isAdminMember("6283177738496")).toBe(false);
   });
 });
 

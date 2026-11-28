@@ -26,7 +26,7 @@ describe("email Pesanan Siap", () => {
     axvaraOrderCode: "AXV-20260925-AAAAAAA1",
     buyerName: "Rani Putri",
     invoiceUrl: "https://axvara.tech/pesanan/AXV-20260925-AAAAAAA1",
-    supportWa: "089519388264",
+    supportWa: "083177738496",
     items: [{ label: "Canva Pro — Invite 1 Bulan", details: "Link: https://canva.com/join?a=1&b=2\n<script>alert(1)</script>" }],
   };
 
@@ -58,7 +58,7 @@ describe("email Pesanan Siap", () => {
     const { html, text } = renderBrandedNotice({
       orderCode: "AXV-20260925-AAAAAAA1", title: "Bukti Pembayaran Ditolak", subtitle: "Pesananmu belum lunas.",
       paragraphs: ["Nominal <b>tidak</b> cocok."], callout: { text: "Alasan: <img src=x>", tone: "warning" },
-      orderUrl: "https://axvara.tech/pesanan/AXV-20260925-AAAAAAA1", supportWa: "089519388264",
+      orderUrl: "https://axvara.tech/pesanan/AXV-20260925-AAAAAAA1", supportWa: "083177738496",
     });
     expect(html).toContain("Nominal &lt;b&gt;tidak&lt;/b&gt; cocok.");
     expect(html).toContain("Alasan: &lt;img src=x&gt;");

@@ -142,11 +142,12 @@ describe('subscriber control',()=>{
   const record=f.sql.prepare('SELECT status,unsubscribe_token FROM newsletter_subscribers WHERE id=1').get()!;expect(record.status).toBe('active');expect(record.unsubscribe_token).not.toBe('a'.repeat(64));
   due();await processBroadcasts();const {sendBroadcast}=await import('@/lib/broadcasts/sender');expect(sendBroadcast).not.toHaveBeenCalled();
  });
- it('lets Telegram users stop/start broadcasts without altering purchase conversation state',async()=>{
+ it('no longer exposes /stop or /siaran_on to buyers and keeps existing opt-outs untouched',async()=>{
   const {handleCommand}=await import('@/lib/telegram/handlers/command');
-  await handleCommand('/stop',11,'private',{id:11,first_name:'Test'});
-  expect(f.sql.prepare("SELECT broadcast_opt_out,pending_action FROM telegram_users WHERE user_id='11'").get()).toEqual({broadcast_opt_out:1,pending_action:'waiting'});
+  f.sql.exec("UPDATE telegram_users SET broadcast_opt_out=1 WHERE user_id='11'");
   await handleCommand('/siaran_on',11,'private',{id:11,first_name:'Test'});
-  expect(f.sql.prepare("SELECT broadcast_opt_out FROM telegram_users WHERE user_id='11'").get()?.broadcast_opt_out).toBe(0);
+  await handleCommand('/stop',11,'private',{id:11,first_name:'Test'});
+  expect(f.sql.prepare("SELECT broadcast_opt_out FROM telegram_users WHERE user_id='11'").get()?.broadcast_opt_out).toBe(1);
+  const {sendMessage}=await import('@/lib/telegram/api');expect(JSON.stringify(vi.mocked(sendMessage).mock.calls)).not.toContain('Promo dihentikan');
  });
 });

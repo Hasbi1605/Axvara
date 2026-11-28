@@ -474,7 +474,7 @@ describe("Telegram buyer messages", () => {
     expect(msg).not.toContain("1️⃣");
     expect(msg).not.toContain("SeaBank");
     expect(msg).not.toContain("E-Wallet");
-    expect(msg).not.toContain("wa.me/6289519388264");
+    expect(msg).not.toContain("wa.me/6283177738496");
   });
 
   it("product detail renders a short supplied description", () => {

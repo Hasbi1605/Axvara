@@ -10,7 +10,7 @@
 //    429, 5xx), pembeli TIDAK PERNAH terkunci; admin diberi peringatan ter-throttle
 //    1x per 6 jam ke `TELEGRAM_ADMIN_CHAT_ID`.
 // 4. Bypass ketat: perintah/callback pasca-bayar (/orders, cred:, refresh:, qrenew:,
-//    cancel:, claim:, pdrf:, /bantuan, /bahasa, /stop, input buyer/checkout aktif)
+//    cancel:, claim:, pdrf:, /bantuan, /bahasa, input buyer/checkout aktif)
 //    tidak pernah melewati gate ini (ditegakkan di router command.ts & callback.ts).
 
 import { createDatabaseAccess, unwrapD1, type DatabaseAccess } from "@/lib/db-access";

@@ -57,7 +57,7 @@ describe("parser email WR", () => {
       axvaraOrderCode: "AXV-20260916-AAAAAA",
       buyerName: "Uji Buyer",
       invoiceUrl: "https://axvara.tech/pesanan/AXV-20260916-AAAAAA",
-      supportWa: "089519388264",
+      supportWa: "083177738496",
       parsed,
     });
     expect(tpl.subject).toContain("AXV-20260916-AAAAAA");
@@ -68,7 +68,7 @@ describe("parser email WR", () => {
     // Revisi buyer 2026-09-17: logo PNG asli navbar + tombol WA + link Axvara.
     expect(tpl.html).toContain("https://axvara.tech/brand/axvara-email-mark.png");
     expect(tpl.html).not.toContain("<svg");
-    expect(tpl.html).toContain("https://wa.me/6289519388264");
+    expect(tpl.html).toContain("https://wa.me/6283177738496");
     expect(tpl.html).toContain('href="https://axvara.tech"');
   });
 
@@ -83,7 +83,7 @@ describe("parser email WR", () => {
       axvaraOrderCode: "AXV-20260916-AAAAAA",
       buyerName: "Uji",
       invoiceUrl: "https://axvara.tech/pesanan/AXV-20260916-AAAAAA",
-      supportWa: "089519388264",
+      supportWa: "083177738496",
       parsed,
     });
     expect(tpl.html).not.toMatch(/warung.?rebahan/i);
@@ -93,7 +93,7 @@ describe("parser email WR", () => {
     expect(tpl.html).not.toContain("Tidak perlu menunggu halaman ini terbuka");
     expect(tpl.text).toContain("Detail produk akan segera tersedia di email ini dan juga di halaman pesanan:");
     expect(tpl.html).toContain("https://axvara.tech/brand/axvara-email-mark.png");
-    expect(tpl.html).toContain("https://wa.me/6289519388264");
+    expect(tpl.html).toContain("https://wa.me/6283177738496");
   });
 
   it("tanpa invoice → unknown → webhook skip tanpa kirim", async () => {

@@ -15,15 +15,13 @@ function read(p: string): string {
 }
 
 describe("Hub WA /wa — satu pintu semua tombol admin", () => {
-  it("3 nomor owner terdaftar dengan 1 suspend jujur", () => {
-    expect(SUPPORT_WA_NUMBERS).toHaveLength(3);
+  it("2 nomor aktif terdaftar; nomor suspend lama dihapus", () => {
+    expect(SUPPORT_WA_NUMBERS).toHaveLength(2);
     expect(SUPPORT_WA_NUMBERS.map((n) => n.intl)).toEqual([
       "6283177738496",
-      "6289519388264",
       "6283826039171",
     ]);
-    expect(SUPPORT_WA_NUMBERS[0].label).toBe("AXVARA 1");
-    expect(SUPPORT_WA_NUMBERS[1].status).toBe("suspended");
+    expect(SUPPORT_WA_NUMBERS.map((n) => n.label)).toEqual(["AXVARA 1", "AXVARA 2"]);
     expect(SUPPORT_WA_NUMBERS.filter((n) => n.status === "active")).toHaveLength(2);
   });
 
@@ -86,7 +84,7 @@ describe("Hub WA /wa — satu pintu semua tombol admin", () => {
   });
 
   it("SITE adminWa* dipertahankan (telepon SEO + fallback settings), bukan dihapus", () => {
-    expect(SITE.adminWaIntl).toBe("6289519388264");
+    expect(SITE.adminWaIntl).toBe("6283177738496");
     expect(read("src/lib/site-seo.ts")).toContain("adminWaIntl");
     // whatsappLink generik tetap ada untuk pengecualian di atas.
     expect(whatsappLink("089519388264", "Halo")).toBe("https://wa.me/6289519388264?text=Halo");

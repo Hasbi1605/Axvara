@@ -19,7 +19,6 @@ export type PromoProduct = {
   price: number;
 };
 
-export const TELEGRAM_PROMO_FOOTER = "Ketik /stop untuk berhenti menerima promo.";
 export const TELEGRAM_MESSAGE_MAX_CHARS = 4096;
 
 /**
@@ -134,11 +133,10 @@ export function promoTelegramMessages(
   slot: PromoSlot,
   products: PromoProduct[],
   maxLen = TELEGRAM_MESSAGE_MAX_CHARS,
-  options?: { includeStopFooter?: boolean; includeCtaLinks?: boolean },
+  options?: { includeCtaLinks?: boolean },
 ): string[] {
   const { headerFull, linesFull, ctaFull } = buildPromoParts(slot, products, { includeCtaLinks: options?.includeCtaLinks });
-  const includeStop = options?.includeStopFooter !== false;
-  const tail = [ctaFull, includeStop ? TELEGRAM_PROMO_FOOTER : ""].filter(Boolean).join("\n\n");
+  const tail = ctaFull;
   const withTail = (body: string) => (tail ? `${body}\n\n${tail}` : body);
   const len = telegramVisibleLength;
   const single = withTail(`${headerFull}\n${linesFull.join("\n\n")}`);
@@ -186,13 +184,13 @@ export function promoTelegramMessages(
   return messages;
 }
 
-/** Versi katalog ready untuk Channel Telegram resmi (tanpa footer /stop dan tanpa link CTA — ada tombol). */
+/** Versi katalog ready untuk Channel Telegram resmi (tanpa link CTA — ada tombol). */
 export function promoChannelMessages(
   slot: PromoSlot,
   products: PromoProduct[],
   maxLen = TELEGRAM_MESSAGE_MAX_CHARS,
 ): string[] {
-  return promoTelegramMessages(slot, products, maxLen, { includeStopFooter: false, includeCtaLinks: false });
+  return promoTelegramMessages(slot, products, maxLen, { includeCtaLinks: false });
 }
 
 export function promoChannelKeyboard(): InlineKeyboardMarkup {

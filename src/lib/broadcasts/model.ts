@@ -18,7 +18,7 @@ export type BroadcastPromoPayload = {
   bannerMode?: 'link_preview';
   captionHtml: string;
   messagesHtml: string[];
-  /** Versi khusus channel publik (tanpa baris opt-out /stop) + tombol order. */
+  /** Versi khusus channel publik + tombol order. */
   channelMessagesHtml?: string[];
   channelReplyMarkup?: InlineKeyboardMarkup;
   expiresAt: string;

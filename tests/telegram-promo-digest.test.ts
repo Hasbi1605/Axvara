@@ -6,7 +6,6 @@ import {
   promoSlotAt,
   promoTelegramMessages,
   TELEGRAM_PROMO_SEPARATOR_LEN,
-  TELEGRAM_PROMO_FOOTER,
   promoChannelMessages,
   telegramVisibleLength,
 } from "@/lib/telegram/promo-digest";
@@ -102,10 +101,10 @@ describe("Telegram promo digest helpers", () => {
     expect(stripUrls(short)).toBe(stripUrls(normalize(full)).replaceAll("-".repeat(TELEGRAM_PROMO_SEPARATOR_LEN), "-".repeat(52)));
   });
 
-  it("promoTelegramMessages appends /stop footer and splits >4096 chars at category boundaries without breaking HTML or lines", () => {
+  it("promoTelegramMessages has no /stop footer and splits >4096 chars at category boundaries without breaking HTML or lines", () => {
     const shortList = promoTelegramMessages("morning", products.slice(0, 4));
     expect(shortList).toHaveLength(1);
-    expect(shortList[0]).toBe(`${promoMessages("morning", products.slice(0, 4)).full}\n\n${TELEGRAM_PROMO_FOOTER}`);
+    expect(shortList[0]).toBe(`${promoMessages("morning", products.slice(0, 4)).full}`);
     expect(shortList[0].length).toBeLessThanOrEqual(4096);
 
     const manyProducts = Array.from({ length: 120 }, (_, i) => ({
@@ -131,7 +130,7 @@ describe("Telegram promo digest helpers", () => {
     for (let idx = 0; idx < chunks.length; idx++) {
       expect(chunks[idx].trim().endsWith("</b>")).toBe(false);
     }
-    expect(chunks[chunks.length - 1]).toContain(TELEGRAM_PROMO_FOOTER);
+    expect(chunks.join("\n")).not.toContain("/stop");
     expect(chunks[chunks.length - 1]).toContain("Order melalui Website:");
   });
 
@@ -152,7 +151,7 @@ describe("Telegram promo digest helpers", () => {
     const [msg, ...rest] = promoChannelMessages("morning", products.slice(0, 4));
     expect(rest).toHaveLength(0);
     expect(msg).not.toContain("Order melalui");
-    expect(msg).not.toContain(TELEGRAM_PROMO_FOOTER);
+    expect(msg).not.toContain("/stop");
     expect(msg.trimEnd().endsWith("— Rp4.000")).toBe(true);
     const [dm] = promoTelegramMessages("morning", products.slice(0, 4));
     expect(dm).toContain("Order melalui Website:");

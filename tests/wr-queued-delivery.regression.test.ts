@@ -219,7 +219,7 @@ describe("Kredensial WR via email dan panel web", () => {
       productNames: "Meitu Premium",
       details: "Email: a@b.c · Password: p",
       invoiceUrl: "https://axvara.tech/pesanan/AXV-20991231-F1700000",
-      supportWa: "089519388264",
+      supportWa: "083177738496",
     });
     expect(t.subject).toContain("sudah siap");
     expect(t.text).toContain("Email: a@b.c");

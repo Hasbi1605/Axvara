@@ -255,7 +255,7 @@ function getStoreSettingsMem(): Row[] {
   if (!g.__AXVARA_STORE_SETTINGS) g.__AXVARA_STORE_SETTINGS = [
     { key: "store_name", value: "AXVARA" },
     { key: "tagline", value: "Toko akun premium, AI gateway, dan tools pro." },
-    { key: "whatsapp_number", value: "089519388264" },
+    { key: "whatsapp_number", value: "083177738496" },
     { key: "support_hours", value: "09.00–23.00 WIB" },
     { key: "footer_text", value: "AXVARA adalah third-party independen, tidak terafiliasi dengan brand manapun." },
     { key: "logo_url", value: "" },

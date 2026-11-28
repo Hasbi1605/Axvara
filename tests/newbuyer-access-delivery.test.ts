@@ -100,7 +100,7 @@ describe("factory pesan: kode hanya bila non-empty, legacy identik", () => {
   it("template email: tanpa kode identik lama; dengan kode ada blok + text line", async () => {
     const base = {
       axvaraOrderCode: NEW_CODE, buyerName: "Buyer", productNames: "CapCut Pro",
-      details: "Email: a@b.c", invoiceUrl: `https://axvara.tech/pesanan/${NEW_CODE}`, supportWa: "089519388264",
+      details: "Email: a@b.c", invoiceUrl: `https://axvara.tech/pesanan/${NEW_CODE}`, supportWa: "083177738496",
     };
     const legacy = buildCredentialReadyTemplate(base);
     expect(legacy.html).not.toContain("KODE AKSES");
@@ -118,7 +118,7 @@ describe("factory pesan: kode hanya bila non-empty, legacy identik", () => {
 
     const readyBase = {
       axvaraOrderCode: NEW_CODE, buyerName: "Buyer",
-      invoiceUrl: `https://axvara.tech/pesanan/${NEW_CODE}`, supportWa: "089519388264",
+      invoiceUrl: `https://axvara.tech/pesanan/${NEW_CODE}`, supportWa: "083177738496",
       items: [{ label: "CapCut Pro", details: "Email: a@b.c" }],
     };
     const readyLegacy = buildOrderReadyTemplate(readyBase);

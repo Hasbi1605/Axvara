@@ -15,7 +15,6 @@ import {
   TELEGRAM_CHANNEL_CONFIG_KEY,
 } from "@/lib/telegram/force-sub";
 import { enqueueDueTelegramPromo, TELEGRAM_PROMO_SETTINGS_KEY } from "@/lib/telegram/promo-broadcast";
-import { TELEGRAM_PROMO_FOOTER } from "@/lib/telegram/promo-digest";
 import { launchBroadcast, reviewBroadcast } from "@/lib/broadcasts/store";
 import { processBroadcasts } from "@/lib/broadcasts/worker";
 
@@ -265,7 +264,7 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
     expect(tgCalls.filter((c) => c.method === "getChatMember")).toHaveLength(0);
   });
 
-  it("never blocks post-purchase / support commands (/orders, /bantuan, /stop) even when user left channel", async () => {
+  it("never blocks post-purchase / support commands (/orders, /bantuan) even when user left channel", async () => {
     await saveTelegramChannelConfig({
       channelUsername: "axvaratech",
       channelTitle: "Axvara Official",
@@ -274,7 +273,7 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
     }, createDatabaseAccess(fx.db));
     fx.sql.exec("INSERT INTO telegram_users(user_id, chat_id, first_name, locale) VALUES ('7002', '7002', 'Siti', 'id')");
 
-    for (const [idx, text] of ["/orders", "/bantuan", "/stop"].entries()) {
+    for (const [idx, text] of ["/orders", "/bantuan"].entries()) {
       tgCalls.length = 0;
       const res = await webhookPost(makeWebhookReq({
         update_id: 2001 + idx,
@@ -370,7 +369,7 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
     expect(promoMsg).toBeTruthy();
     expect(tgCalls.some((c) => c.body.chat_id === "801")).toBe(false);
     expect(String(promoMsg?.body.text)).toContain("PRODUK AXVARA READY PAGI INI");
-    expect(String(promoMsg?.body.text)).not.toContain(TELEGRAM_PROMO_FOOTER);
+    expect(String(promoMsg?.body.text)).not.toContain("/stop");
     expect(promoMsg?.body.link_preview_options).toMatchObject({
       url: "https://axvara.tech/banners/ready-promo.jpg",
       prefer_large_media: true,

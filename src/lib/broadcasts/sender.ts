@@ -420,9 +420,7 @@ export async function sendBroadcast(
     }
     const result = await sendMessage({
       chat_id: row.destination,
-      text: isChannel
-        ? snapshot.title + '\n\n' + snapshot.body
-        : snapshot.title + '\n\n' + snapshot.body + '\n\nBerhenti siaran: /stop',
+      text: snapshot.title + '\n\n' + snapshot.body,
       ...(snapshot.cta_url ? { reply_markup: { inline_keyboard: [[{ text: snapshot.cta_label, url: snapshot.cta_url }]] } } : {}),
     });
     if (result.ok && result.result?.message_id) return { state: 'sent', providerId: String(result.result.message_id) };

@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
+import { SITE } from "@/lib/site";
 
 function read(p: string): string {
   return fs.readFileSync(path.join(process.cwd(), p), "utf-8");
@@ -27,21 +28,29 @@ describe("Halaman /link — tombol link-in-bio", () => {
     expect(src).toContain("supportTelegramLink()");
   });
 
-  it("badge trust: Order Tanpa Login, Bergaransi, Fast Respon", () => {
+  it("badge trust dan tagline lama dihapus; baris ikon sosial menggantikannya", () => {
     const src = read("src/app/(shop)/link/link-bio-client.tsx");
-    expect(src).toContain("Order Tanpa Login");
-    expect(src).toContain("Bergaransi");
-    expect(src).toContain("Fast Respon");
+    for (const gone of ["Order Tanpa Login", "Bergaransi", "Fast Respon", "Order Without Login", "Warranty Included", "Fast Response", "AI, streaming", "Satu gerbang, semua tools premium", "One gateway, all premium tools"]) {
+      expect(src).not.toContain(gone);
+    }
     expect(src).not.toContain("QRIS otomatis");
-  });
-
-  it("hierarki tagline dua baris tanpa strip + footer tanpa embel-embel", () => {
-    const src = read("src/app/(shop)/link/link-bio-client.tsx");
-    expect(src).toContain('"Satu gerbang, semua tools premium"}</p>');
-    expect(src).toContain('"AI, streaming, desain, dan musik."}</p>');
-    expect(src).not.toContain("semua tools premium — AI");
+    expect(src).toContain("Tools premium, top up game & sosmed — satu tempat.");
+    expect(src).toContain("Premium tools, game top ups & social growth — one place.");
     expect(src).toContain("© 2026 {settings.name}</p>");
     expect(src).not.toContain("third-party independen.</p>");
+  });
+
+  it("ikon sosial: Instagram, TikTok, YouTube, Threads dengan href SITE.social, label, rel dan target 44px", () => {
+    const src = read("src/app/(shop)/link/link-bio-client.tsx");
+    expect(SITE.social.youtube).toBe("https://youtube.com/playlist?list=PLMV1r1jSRmIQ&si=X2cotYx53_MJxJaE");
+    for (const [k, label] of [["instagram", "Instagram AXVARA"], ["tiktok", "TikTok AXVARA"], ["youtube", "YouTube AXVARA"], ["threads", "Threads AXVARA"]]) {
+      expect(src).toContain(`href: SITE.social.${k}`);
+      expect(src).toContain(`label: "${label}"`);
+      expect((SITE.social as Record<string, string>)[k]).toMatch(/^https:\/\//);
+    }
+    expect(src.indexOf("Instagram AXVARA")).toBeLessThan(src.indexOf("TikTok AXVARA"));
+    expect(src).toContain('rel="noreferrer"');
+    expect(src).toContain("h-11 w-11");
   });
 
   it("semua 6 pill outline biru glossy tipis seragam (rollback: revert commit ini)", () => {
@@ -49,7 +58,7 @@ describe("Halaman /link — tombol link-in-bio", () => {
     expect(src).toContain("border-[#00E5FF]/25");
     expect(src).toContain("bg-[#00E5FF]/[0.08]");
     expect(src).toContain("hover:border-[#00E5FF]/50");
-    expect(src).toContain('hint: "Semua tools premium"');
+    expect(src).toContain('hint: "Tools premium, top up game & sosmed"');
     expect(src).not.toContain("checkout QRIS");
   });
 

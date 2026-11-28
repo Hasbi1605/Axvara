@@ -101,13 +101,6 @@ export async function handleCommand(
   const trimmed = canonicalMenuLabel(text.trim());
   const cmd = trimmed.toLowerCase().split(/\s+/)[0]?.split("@")[0] ?? "";
 
-  if ((cmd === '/stop' || cmd === '/siaran_on') && from && chatType === 'private' && chatId === from.id) {
-    const { execRun } = await import('@/lib/db');
-    await execRun("UPDATE telegram_users SET broadcast_opt_out=? WHERE user_id=? AND chat_id=?", cmd === '/stop' ? 1 : 0, String(from.id), String(chatId));
-    await sendMessage({ chat_id: chatId, text: cmd === '/stop' ? 'Promo dihentikan (notif pesanan tetap aktif). Aktifkan: /siaran_on' : 'Promo diaktifkan kembali. Berhenti: /stop' });
-    return;
-  }
-
   // Cancel conversational input explicitly, before leaf slash-command filters.
   // Durable `creating` intents are NEVER cleared here — R2 clears them only
   // after a recoverable TX exists or the order is terminal.

@@ -16,11 +16,11 @@ it('sends individual escaped emails with stable idempotency and one-click unsubs
  expect((request.headers as Record<string,string>)['Idempotency-Key']).toBe('broadcast/'+row.campaign_id+'/1');
  const second=fetcher.mock.calls[1] as unknown as [string,RequestInit];expect(second[0]).toBe(url);expect(second[1].body).toBe(request.body);expect(second[1].headers).toEqual(request.headers);
 });
-it('preserves Telegram retry_after, treats network outcomes as unknown and offers opt-out',async()=>{
+it('preserves Telegram retry_after, treats network outcomes as unknown and sends no /stop opt-out line',async()=>{
  vi.stubEnv('TELEGRAM_BOT_ENABLED','true');vi.stubEnv('TELEGRAM_BOT_TOKEN','fixture');
  vi.mocked(sendMessage).mockResolvedValueOnce({ok:false,error_code:429,parameters:{retry_after:123}});
  expect(await sendBroadcast('telegram',{...row,destination:'11'},snapshot)).toMatchObject({state:'retry',retryAfter:123,consumeAttempt:false});
- expect(vi.mocked(sendMessage).mock.calls[0][0]).toMatchObject({chat_id:'11',text:expect.stringContaining('/stop')});expect(vi.mocked(sendMessage).mock.calls[0][0]).not.toHaveProperty('parse_mode');
+ expect(vi.mocked(sendMessage).mock.calls[0][0]).toMatchObject({chat_id:'11',text:'<Promo>\n\n<script>alert(1)</script>\nBaris 2'});expect(vi.mocked(sendMessage).mock.calls[0][0]).not.toHaveProperty('parse_mode');
  vi.mocked(sendMessage).mockResolvedValueOnce({ok:false,description:'timeout'});expect(await sendBroadcast('telegram',{...row,destination:'11'},snapshot)).toMatchObject({state:'unknown'});
 });
 it('binds WhatsApp broadcasts to the reviewed group, phone/revision and durable campaign key',async()=>{
@@ -38,7 +38,7 @@ it('sends Telegram promo photo first then HTML chunks and never resends photo on
    kind:'telegram_promo' as const,businessDate:'2026-11-19',slot:'morning' as const,
    bannerUrl:'https://axvara.tech/banners/ready-promo.jpg',
    captionHtml:'🔥 <b>PRODUK AXVARA READY PAGI INI</b>',
-   messagesHtml:['<b>Part 1</b>','<b>Part 2</b>\n\nKetik /stop untuk berhenti menerima promo.'],
+   messagesHtml:['<b>Part 1</b>','<b>Part 2</b>'],
    expiresAt:'2099-11-19T12:00:00+07:00',
   },
  };

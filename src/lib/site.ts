@@ -8,8 +8,8 @@
 export const SITE = {
   name: "AXVARA",
   tagline: "Toko akun premium, AI gateway, dan tools pro.",
-  adminWaLocal: "089519388264",
-  adminWaIntl: "6289519388264",
+  adminWaLocal: "083177738496",
+  adminWaIntl: "6283177738496",
   adminTelegram: "Axvara_bot",
   supportTelegram: "axvara_support",
   channelTelegram: "axvaratech",
@@ -25,6 +25,7 @@ export const SITE = {
     threads: "https://www.threads.com/@axvara.tech",
     tiktok: "https://www.tiktok.com/@axvara.tech",
     facebook: "https://www.facebook.com/Axvara.tech/",
+    youtube: "https://youtube.com/playlist?list=PLMV1r1jSRmIQ&si=X2cotYx53_MJxJaE",
   },
 } as const;
 
@@ -45,8 +46,7 @@ export type AxvaraService = typeof AXVARA_SERVICES[number]["id"];
  *  bukan disembunyikan. Urutan = urutan tampil. */
 export const SUPPORT_WA_NUMBERS = [
   { label: "AXVARA 1", local: "083177738496", intl: "6283177738496", status: "active" as const, hint: "Fast respon" },
-  { label: "AXVARA 2", local: "089519388264", intl: "6289519388264", status: "suspended" as const, hint: "Suspend sementara" },
-  { label: "AXVARA 3", local: "083826039171", intl: "6283826039171", status: "active" as const, hint: "Fast respon" },
+  { label: "AXVARA 2", local: "083826039171", intl: "6283826039171", status: "active" as const, hint: "Fast respon" },
 ] as const;
 
 export type StoreSettings = {
