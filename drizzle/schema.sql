@@ -2680,3 +2680,13 @@ ALTER TABLE product_variants
     custom_buyer_fields_json IS NULL
     OR (length(custom_buyer_fields_json) <= 4096 AND json_valid(custom_buyer_fields_json))
   );
+
+-- Migration 0170: snapshot teks supplier terakhir untuk alert diff tinjauan S&K.
+CREATE TABLE IF NOT EXISTS supplier_copy_seen (
+  variant_id INTEGER PRIMARY KEY,
+  supplier_key TEXT NOT NULL,
+  terms TEXT,
+  delivery_terms TEXT,
+  copy_status TEXT NOT NULL,
+  seen_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

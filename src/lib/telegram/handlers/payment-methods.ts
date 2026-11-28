@@ -153,15 +153,17 @@ async function startLegacyQrisFromOffer(
     buyerFields = { custom_values: customValues };
     customFlowId = state.source.customFlowId;
   } else if (state.source.pvFlowId) {
-    const { clearPixelverifStash, loadCompletedPixelverifStash } = await import("./buyer-input");
+    const { clearPixelverifStash, loadCompletedPixelverifStash, PV_BLOCKED_EMAIL_MESSAGE_EN } = await import("./buyer-input");
     const pv = await loadCompletedPixelverifStash(String(from.id), state.source.variantId, state.source.pvFlowId);
     if (!pv) {
       await clearPixelverifStash(String(from.id));
       await sendMessage({
         chat_id: chatId,
-        text: "Sesi data akun Google kedaluwarsa. Silakan ulangi dari /katalog.",
+        text: state.locale === "en"
+          ? "Your Google account data session has expired. Please restart from /katalog."
+          : "Sesi data akun Google kedaluwarsa. Silakan ulangi dari /katalog.",
         parse_mode: "HTML",
-        reply_markup: minimalMenuKeyboard(),
+        reply_markup: minimalMenuKeyboard({ locale: state.locale }),
       });
       return;
     }
@@ -170,9 +172,11 @@ async function startLegacyQrisFromOffer(
       await clearPixelverifStash(String(from.id));
       await sendMessage({
         chat_id: chatId,
-        text: `${PIXELVERIF_BLOCKED_EMAIL_MESSAGE} Silakan ulangi dari /katalog dengan akun Gmail lain.`,
+        text: state.locale === "en"
+          ? `${PV_BLOCKED_EMAIL_MESSAGE_EN} Please restart from /katalog with a different Gmail account.`
+          : `${PIXELVERIF_BLOCKED_EMAIL_MESSAGE} Silakan ulangi dari /katalog dengan akun Gmail lain.`,
         parse_mode: "HTML",
-        reply_markup: minimalMenuKeyboard(),
+        reply_markup: minimalMenuKeyboard({ locale: state.locale }),
       });
       return;
     }

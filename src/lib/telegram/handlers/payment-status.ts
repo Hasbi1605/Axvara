@@ -100,7 +100,7 @@ async function renderProviderInvoiceStatus(
     orderCode.toUpperCase(), String(from.id),
   ).catch(() => null);
   if (!order) {
-    await sendMessage({ chat_id: chatId, text: "❌ Pesanan tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
+    await sendMessage({ chat_id: chatId, text: locale === "en" ? "❌ Order not found." : "❌ Pesanan tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
     return;
   }
   const savedLocale: Locale = order.locale === "en" ? "en" : order.locale === "id" ? "id" : locale;
@@ -339,7 +339,8 @@ export async function handleRefreshProviderStatus(
     normalized, String(from.id),
   ).catch(() => null);
   if (!owned) {
-    await sendMessage({ chat_id: chatId, text: "❌ Pesanan ini bukan milikmu.", parse_mode: "HTML" });
+    const ownerLocale: Locale = (await tgCtxFor(from.id).catch(() => ({ locale: "id" as Locale }))).locale;
+    await sendMessage({ chat_id: chatId, text: ownerLocale === "en" ? "❌ This order is not yours." : "❌ Pesanan ini bukan milikmu.", parse_mode: "HTML" });
     return;
   }
   await showProviderInvoiceStatus(chatId, 0, normalized, from);

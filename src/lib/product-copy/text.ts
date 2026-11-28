@@ -76,7 +76,8 @@ export function cleanSupplierLines(raw: string | null | undefined): CleanLine[] 
   for (const original of raw.split(/\r?\n/)) {
     const decorated = stripDecoration(original);
     const numbered = NUMBERED_PREFIX.test(decorated);
-    let text = decorated.replace(/\s+/g, " ").trim();
+    // Penanda tebal markdown ("Garansi:** 2 Hari") tidak ikut tampil.
+    let text = decorated.replace(/\*{2,}/g, "").replace(/\s+/g, " ").trim();
     text = text.replace(BULLET_PREFIX, "").trim();
     text = text.replace(/([!?.])\1+/g, "$1").replace(/\s+([!?.,:;])/g, "$1");
     text = capitalizeFirst(deshout(text));

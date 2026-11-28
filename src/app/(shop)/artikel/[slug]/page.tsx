@@ -9,6 +9,7 @@ import { queryFirst } from "@/lib/db";
 import { absoluteUrl } from "@/lib/site-seo";
 import { parseExpiry } from "@/lib/expiry";
 import { formatWibDateTime } from "@/lib/utils";
+import { requestLocale } from "@/lib/i18n/server-locale";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -60,8 +61,9 @@ async function getArticle(slug: string): Promise<Article | null> {
  */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
+  const en = (await requestLocale()) === "en";
   const article = await getArticle(slug).catch(() => null);
-  if (!article) return { title: "Artikel tidak ditemukan | AXVARA", robots: { index: false } };
+  if (!article) return { title: en ? "Article not found | AXVARA" : "Artikel tidak ditemukan | AXVARA", robots: { index: false } };
   const canonical = `/artikel/${article.slug}`;
   const description = String(article.excerpt || article.title).replace(/\s+/g, " ").trim().slice(0, 160);
   const images = article.cover_url ? [{ url: absoluteUrl(article.cover_url) }] : [{ url: "/og/axvara-og.png", width: 1200, height: 630 }];
@@ -75,7 +77,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       type: "article",
       url: canonical,
       siteName: "AXVARA",
-      locale: "id_ID",
+      locale: en ? "en_US" : "id_ID",
       title: article.title,
       description,
       publishedTime: publishedMs !== null ? new Date(publishedMs).toISOString() : undefined,

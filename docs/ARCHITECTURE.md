@@ -7050,6 +7050,8 @@ migrasi remote atau deploy;0123 tetap migrasi TUNVN, AIVault memakai0124.
 
 ### 16.53 Pengingat perubahan teks supplier untuk tinjauan S&K — 17 November 2026 (lokal)
 
+> Revisi 28 November 2026: lihat §16.66 (diff baris, tabel `supplier_copy_seen`, budget 5 statement). Butir di bawah adalah snapshot 17 November.
+
 - `src/lib/product-copy/review-alert.ts` menyeleksi varian aktif dari produk
   aktif/non-Arsip, JOIN sumber WR/SK sekali (WR nonblank lalu SK), lalu memakai
   `resolveVariantCopyDetailed(...).reviewKind === "changed"`. Varian `raw`,
@@ -7348,3 +7350,46 @@ yang dikirim AXVARA.
   Error upstream disanitasi (`channel_unavailable`, `amount_out_of_range`, `topup_daily_limit`, `ref_id_already_exist`, `auth_401`, `sk_request_timeout`, `storebat_underpaid`, `storebat_review_required`, dll) → `502`, tanpa body/key/token mentah. `payment_json` hanya memuat instruksi non-secret (link/QR atau address/network/exact_amount/instruction/pay_currency/upstream_status).
 - **Modul:** `src/lib/sekalipay/topup.ts` (adapter SK), `src/lib/storebat/topup.ts` (adapter StoreBat), `src/lib/supplier/topup.ts` (orkestrasi + `supplier_topups` via `DatabaseAccess`); transport deposit di `src/lib/tunvn/client.ts` (`callTunvnDeposit`, `callTunvnDepositStatus`, `parseTunvnDeposit`, `parseTunvnDepositStatus`) & `src/lib/storebat/client.ts` (`/wallet/*`). Tidak mengubah order/dispatch/fulfillment, cron, env, proxy, atau route saldo existing.
 - **UI:** `/admin?section=topup` → `src/components/admin/SupplierTopupManager.tsx` (lazy) + `src/components/admin/supplier-topup/{model,TopupDialog}.tsx`.
+
+### 16.66 Pengelompokan S&K, bahasa Inggris pembeli dan manajemen perubahan teks supplier — 28 November 2026 (lokal, menunggu CI)
+
+- **Finalisasi salinan (semua sumber):** `resolveVariantCopyDetailed` menjalankan `finalizeVariantCopy` (`src/lib/product-copy/finalize.ts`, helper murni `lines.ts`) untuk `copy` dan `auto`, ID dan EN, termasuk suntingan admin dan kurasi:
+  - Pernyataan cakupan garansi murni pindah dari Detail paket/Proses ke Garansi.
+  - Disclaimer murni pindah dari Garansi ke Aturan pakai.
+  - Kelompok aktivasi berjudul "Ketentuan/Terms/Syarat & Ketentuan/Rules" pindah ke Aturan (cakupan garansi ke Garansi).
+  - Baris yang persis sama (setelah normalisasi) tampil sekali dengan prioritas paket → proses → aturan → garansi → aktivasi → catatan.
+  - Teks baris tidak diubah. Syarat batal garansi ("garansi hangus bila…") tetap di Aturan.
+- **Parser teks pemasok** (`format.ts`):
+  - Blok inline "Terms:/Syarat:/Ketentuan:/S&K:/Rules:" keluar dari aktivasi.
+  - Baris aktivasi berakhiran ":" menjadi judul kelompok, bukan langkah bernomor.
+  - `**` markdown dibuang di `cleanSupplierLines`.
+- **Bot "Baca sebelum bayar"** (`buildReviewCopySections`):
+  - Label garansi varian dan poin garansi di-dedupe berbasis himpunan token (angka/negasi wajib sama).
+  - Detail paket+proses membuang baris hampir sama (≥80% token).
+- **Locale pembeli EN end-to-end:**
+  - `credentialMessages` menerima `orders.locale` di semua jalur (stok sendiri, WR, SK, serah terima).
+  - `resolveCredentialTerms*` menerima locale dan membaca `admin_terms_en`/`admin_activation_en`.
+  - `/garansi` + aturan klaim EN (`warrantyClaimRulesEn`).
+  - Teks chat Telegram dari `notify-buyer` mengikuti locale order.
+  - Alur beli/input aktivasi bot memiliki cabang EN.
+  - Tombol maintenance pembayaran bot kini dwibahasa ("Katalog / Catalog", "Pesanan / Orders") karena gerbang itu tanpa baca DB.
+- **Web:**
+  - Error server checkout/lacak/reissue diterjemahkan di klien lewat kamus `checkoutMessage` (respons server tidak berubah).
+  - Render pertama `/pesanan/[code]` mengikuti locale tampilan.
+  - Preset field aktivasi checkout punya `*_en`.
+  - Skeleton, NavigationProgress, CrossAppTransition, banner maintenance, /link, /wa, order Pedia dan label region Games EN.
+  - Metadata halaman tetap statis ID (generateMetadata berbasis cookie ditolak karena membuat route statis dinamis).
+- **Kamus label** (`i18n/variant-copy.ts`): Lifetime/Permanent/hours/No warranty/New account. `catalogWarranty` EN menerjemahkan `warranty_label` admin.
+- **Migrasi 0170 `supplier_copy_seen`** `(variant_id PK, supplier_key, terms, delivery_terms, copy_status, seen_at)`: snapshot teks supplier terakhir per varian.
+  - `checkCopyReviewChanges` kini membandingkan snapshot dan mengirim satu pesan plain text ke `TELEGRAM_ADMIN_CHAT_ID` berisi diff baris (+/−, maks 4 baris × 8 varian) dengan tag `Kurasi lepas` / `EN perlu dicek` / `Suntingan admin`.
+  - Alert lama `changed` digabung ke pesan yang sama.
+  - Run pertama/varian baru di-seed diam-diam.
+  - Snapshot disimpan hanya setelah Telegram `ok:true`.
+  - Budget naik dari `canSpend(4)` ke `canSpend(5)` (settings read, CAS, SELECT+snapshot join, map write, satu upsert batch).
+  - Desain kurasi tetap: kurasi lepas saat fingerprint berubah agar aturan baru supplier tidak tertutup.
+- **Admin Produk:** filter/badge "EN belum ada" (`isEnglishCopyMissing`: tanpa suntingan EN admin dan salinan EN otomatis identik dengan ID), `copyEnMissing` di `/api/products`, `enMissing` di entri variant-copy.
+- **Verifikasi:**
+  - Vitest fokus per area + full suite lokal; tsc bersih.
+  - Browser dev EN untuk /lacak-pesanan (error ter-mapping) dan /link.
+  - Uji kirim pratinjau hanya ke grup Axvara Staging.
+  - Belum terbukti deploy.

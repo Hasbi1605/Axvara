@@ -127,6 +127,21 @@ export function gamesTypeLabel(typeName: unknown): string | null {
   return TYPE_LABELS[raw.toLowerCase()] ?? raw;
 }
 
+/** Nama region Indonesia → Inggris (tampilan saja; kunci filter tetap label ID). */
+const TYPE_LABELS_EN: Record<string, string> = {
+  Filipina: "Philippines",
+  Rusia: "Russia",
+  Turki: "Turkey",
+  Singapura: "Singapore",
+  Brasil: "Brazil",
+};
+
+/** Label tipe untuk tampilan menurut locale; ID tidak berubah, label asing apa adanya. */
+export function gamesTypeLabelForLocale<T extends string | null | undefined>(label: T, locale: "id" | "en"): T | string {
+  if (locale !== "en" || !label) return label;
+  return TYPE_LABELS_EN[label] ?? label;
+}
+
 /** ISO-2/"GLOBAL" hanya bila tipe varian adalah negara/global; selain itu null. */
 export function gamesRegionCode(typeName: unknown): string | null {
   const raw = String(typeName ?? "").trim().toLowerCase();

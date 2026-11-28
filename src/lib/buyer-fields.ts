@@ -15,15 +15,20 @@ export type CustomBuyerFieldType = (typeof CUSTOM_BUYER_FIELD_TYPES)[number];
 export const customBuyerFieldDefSchema = z.object({
   key: z.string().trim().regex(/^[a-z0-9_]{1,40}$/, "Key kolom harus huruf kecil, angka, atau underscore (1–40 karakter)."),
   label: z.string().trim().min(1, "Label kolom wajib diisi.").max(60, "Label kolom maksimal 60 karakter."),
+  label_en: z.string().trim().max(60, "Label kolom maksimal 60 karakter.").optional(),
   type: z.enum(CUSTOM_BUYER_FIELD_TYPES).default("text"),
   placeholder: z.string().trim().max(80, "Placeholder maksimal 80 karakter.").optional(),
+  placeholder_en: z.string().trim().max(80, "Placeholder maksimal 80 karakter.").optional(),
   helper: z.string().trim().max(120, "Keterangan maksimal 120 karakter.").optional(),
+  helper_en: z.string().trim().max(120, "Keterangan maksimal 120 karakter.").optional(),
   required: z.boolean().optional().default(true),
 }).strict();
 
 export const customBuyerFieldsConfigSchema = z.object({
   title: z.string().trim().max(80, "Judul seksi maksimal 80 karakter.").optional(),
+  title_en: z.string().trim().max(80, "Judul seksi maksimal 80 karakter.").optional(),
   note: z.string().trim().max(160, "Catatan singkat maksimal 160 karakter.").optional(),
+  note_en: z.string().trim().max(160, "Catatan singkat maksimal 160 karakter.").optional(),
   fields: z.array(customBuyerFieldDefSchema).min(1, "Minimal 1 kolom khusus.").max(6, "Maksimal 6 kolom khusus per varian."),
 }).strict().superRefine((cfg, ctx) => {
   const seen = new Set<string>();
@@ -44,8 +49,10 @@ export const CUSTOM_FIELD_TEMPLATES: { id: string; name: string; config: CustomB
     name: "Email Invite",
     config: {
       title: "Data Invite",
+      title_en: "Invite Details",
       note: "Masukkan email akun yang akan menerima undangan paket ini.",
-      fields: [{ key: "invite_email", label: "Email yang ingin di-invite", type: "email", placeholder: "nama@gmail.com", required: true }],
+      note_en: "Enter the account email that will receive this plan's invitation.",
+      fields: [{ key: "invite_email", label: "Email yang ingin di-invite", label_en: "Email to invite", type: "email", placeholder: "nama@gmail.com", required: true }],
     },
   },
   {
@@ -53,10 +60,12 @@ export const CUSTOM_FIELD_TEMPLATES: { id: string; name: string; config: CustomB
     name: "Login Akun",
     config: {
       title: "Data Akun untuk Aktivasi",
+      title_en: "Account Details for Activation",
       note: "Data hanya dipakai oleh admin untuk memproses aktivasi akun kamu.",
+      note_en: "This data is only used by the admin to activate your account.",
       fields: [
-        { key: "account_email", label: "Email akun", type: "email", placeholder: "nama@gmail.com", required: true },
-        { key: "account_password", label: "Password akun", type: "password", placeholder: "Password login akun", required: true },
+        { key: "account_email", label: "Email akun", label_en: "Account email", type: "email", placeholder: "nama@gmail.com", required: true },
+        { key: "account_password", label: "Password akun", label_en: "Account password", type: "password", placeholder: "Password login akun", placeholder_en: "Account login password", required: true },
       ],
     },
   },
@@ -65,11 +74,13 @@ export const CUSTOM_FIELD_TEMPLATES: { id: string; name: string; config: CustomB
     name: "Aktivasi Akun + 2FA",
     config: {
       title: "Data Akun yang Diaktivasi",
+      title_en: "Account Details to Activate",
       note: "Dipakai sekali oleh admin untuk proses aktivasi paket di akun kamu.",
+      note_en: "Used once by the admin to activate the plan on your account.",
       fields: [
-        { key: "account_email", label: "Email Gmail", type: "email", placeholder: "nama@gmail.com", required: true },
-        { key: "account_password", label: "Password Gmail", type: "password", placeholder: "Password login akun Google", required: true },
-        { key: "totp_key", label: "Kunci Setup 2FA / Backup Code", type: "text", placeholder: "JBSW Y3DP EHPK 3PXP", required: true },
+        { key: "account_email", label: "Email Gmail", label_en: "Gmail address", type: "email", placeholder: "nama@gmail.com", required: true },
+        { key: "account_password", label: "Password Gmail", label_en: "Gmail password", type: "password", placeholder: "Password login akun Google", placeholder_en: "Google account login password", required: true },
+        { key: "totp_key", label: "Kunci Setup 2FA / Backup Code", label_en: "2FA Setup Key / Backup Code", type: "text", placeholder: "JBSW Y3DP EHPK 3PXP", required: true },
       ],
     },
   },
@@ -99,13 +110,18 @@ export function serializeCustomBuyerFieldsConfig(raw: unknown): string {
   const parsed = customBuyerFieldsConfigSchema.parse(obj);
   const cleaned: CustomBuyerFieldsConfig = {
     ...(parsed.title ? { title: parsed.title } : {}),
+    ...(parsed.title_en ? { title_en: parsed.title_en } : {}),
     ...(parsed.note ? { note: parsed.note } : {}),
+    ...(parsed.note_en ? { note_en: parsed.note_en } : {}),
     fields: parsed.fields.map((f) => ({
       key: f.key,
       label: f.label,
+      ...(f.label_en ? { label_en: f.label_en } : {}),
       type: f.type,
       ...(f.placeholder ? { placeholder: f.placeholder } : {}),
+      ...(f.placeholder_en ? { placeholder_en: f.placeholder_en } : {}),
       ...(f.helper ? { helper: f.helper } : {}),
+      ...(f.helper_en ? { helper_en: f.helper_en } : {}),
       required: f.required !== false,
     })),
   };

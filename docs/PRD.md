@@ -1515,7 +1515,25 @@ Pedia menyediakan coba ulang harga secara eksplisit setelah gagal, tanpa menguba
 jumlah, layanan atau draf. Tidak membuat quote/order saat mencoba ulang harga;
 validasi, consent nominal, penguncian retry pembayaran dan proof tetap existing.
 
+## Garansi rapi, bahasa Inggris pembeli dan perubahan teks supplier — 28 November 2026 (lokal)
+
+- **S&K di web, bot dan pesan kredensial ditata otomatis:**
+  - Garansi ada di bagian Garansi.
+  - Disclaimer dan blok "Ketentuan" ada di Aturan pakai.
+  - Langkah aktivasi tanpa judul bernomor.
+  - Baris yang sama tidak tampil dua kali.
+  - Di bot, label garansi tidak dobel dengan poin garansi.
+  - Isi teks tidak diubah.
+- **Pembeli mode EN menerima bahasa Inggris** pada: pesan "Product ready", /garansi, kabar status bot, alur beli bot, error checkout/lacak, halaman pesanan sejak render pertama, label varian/garansi, dan UI sekunder. Teks produk tanpa terjemahan EN tetap tampil Indonesia; admin melihat filter "EN belum ada".
+- **Saat supplier mengubah teks:**
+  - Tampilan tetap tertata otomatis.
+  - Admin menerima pesan Telegram berisi baris yang ditambah/dihapus dengan tanda "Kurasi lepas", "EN perlu dicek" atau "Suntingan admin".
+  - Kurasi lama tidak dipertahankan agar aturan baru supplier tidak tertutup.
+
 ## Pengingat tinjauan S&K supplier — 17 November 2026 (lokal)
+
+> Revisi 28 November 2026: lihat bagian di atas.
+
 
 Admin menerima satu pesan Telegram ketika teks WR/SK berubah sejak suntingan
 atau tanda tinjau (`reviewKind=changed`) pada varian aktif dari produk aktif

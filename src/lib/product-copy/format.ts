@@ -4,6 +4,7 @@
 // fallback "teks pemasok dirapikan" untuk S&K/cara aktivasi yang belum
 // dikurasi. Data kurasi Axvara TIDAK diimpor di sini (lihat resolve.ts).
 import { cleanSupplierLines, type CleanLine } from "./text";
+import { classifyEnglishWarranty, isUsageDisclaimerLine, isWarrantyCoverageLine, splitInlineTerms } from "./lines";
 import type { Locale } from "@/lib/i18n/locale";
 
 export type CopySectionKind = "paket" | "proses" | "aturan" | "garansi";
@@ -48,7 +49,13 @@ const STEP_RE = /^(?:buka|klik|tap|ketuk|pilih|masukkan|masukan|isi|ketik|login|
 export function classifyTermLine(line: string): CopySectionKind {
   // "Dilarang ganti password (ketahuan = nogar)" tetap aturan, bukan garansi.
   if (RULE_START_RE.test(line.trim())) return "aturan";
+  // Disclaimer/batas perangkat murni ("OneDrive hanya bonus: …di luar tanggung
+  // jawab kami", "Only 1 device allowed") bukan garansi walau ditulis di dekatnya.
+  if (isUsageDisclaimerLine(line)) return "aturan";
   if (GARANSI_RE.test(line)) return "garansi";
+  // Teks pemasok berbahasa Inggris: "Full warranty" → garansi; "No warranty if…" → aturan.
+  const english = classifyEnglishWarranty(line);
+  if (english) return english;
   if (ATURAN_RE.test(line)) return "aturan";
   if (PAKET_RE.test(line)) return "paket";
   if (PROSES_RE.test(line)) return "proses";
@@ -122,6 +129,13 @@ export function classifyTermLines(lines: readonly string[]): CopySection[] {
   return buildSections(buckets);
 }
 
+// Judul kelompok langkah di teks aktivasi ("Jika login di browser lain:"):
+// berakhir ":" dan lebih longgar dari judul S&K editor (tetap satu baris).
+const ACTIVATION_HEADING_MAX = 80;
+function isActivationHeading(text: string): boolean {
+  return text.length <= ACTIVATION_HEADING_MAX && /:$/.test(text);
+}
+
 function splitDelivery(lines: CleanLine[], seen: Set<string>): { groups: ActivationGroup[]; rules: string[]; notes: string[] } {
   const groups: ActivationGroup[] = [];
   const rules: string[] = [];
@@ -130,22 +144,41 @@ function splitDelivery(lines: CleanLine[], seen: Set<string>): { groups: Activat
   // Penanda judul-saja di teks aktivasi memindahkan baris berikutnya ke
   // bagian/notes sampai judul lain (16 November 2026).
   let mode: "auto" | "aturan" | "notes" = "auto";
-  for (const line of lines) {
+  const handle = (line: CleanLine) => {
     const marker = supplierHeadingMarker(line.text);
-    if (marker === "notes") { mode = "notes"; current = null; continue; }
-    if (marker) { mode = "aturan"; current = null; rules.push(line.text); continue; }
-    if (isHeading(line.text)) {
+    if (marker === "notes") { mode = "notes"; current = null; return; }
+    if (marker) { mode = "aturan"; current = null; rules.push(line.text); return; }
+    if (isActivationHeading(line.text)) {
       mode = "auto";
       current = { title: stripHeading(line.text), steps: [] };
       groups.push(current);
-      continue;
+      return;
+    }
+    // Sub-blok "Terms: 1. … 2. …" di ujung baris langkah: isinya ketentuan,
+    // bukan langkah (Netflix 1 Profile 2 User, 28 November 2026).
+    const inline = splitInlineTerms(line.text);
+    if (inline) {
+      if (inline.before) handle({ text: inline.before, numbered: line.numbered });
+      mode = "aturan";
+      current = null;
+      rules.push("Terms");
+      for (const item of inline.items) {
+        const itemKey = lineKey(item);
+        if (!itemKey || seen.has(itemKey)) continue;
+        seen.add(itemKey);
+        rules.push(item);
+      }
+      return;
     }
     const key = lineKey(line.text);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return;
     seen.add(key);
     if (mode === "notes") {
       notes.push(line.text);
     } else if (mode === "aturan") {
+      rules.push(line.text);
+    } else if (isWarrantyCoverageLine(line.text)) {
+      // Pernyataan garansi murni bukan langkah ("Garansi penuh", "Garansi: 2 Hari").
       rules.push(line.text);
     } else if (current) {
       current.steps.push(line.text);
@@ -155,7 +188,8 @@ function splitDelivery(lines: CleanLine[], seen: Set<string>): { groups: Activat
     } else {
       rules.push(line.text);
     }
-  }
+  };
+  for (const line of lines) handle(line);
   return { groups: groups.filter((g) => g.steps.length > 0), rules, notes };
 }
 
@@ -502,6 +536,8 @@ export type VariantCopyEntry = {
   reviewKind: "changed" | "raw" | null;
   /** Teks supplier apa adanya sudah ditandai oke oleh admin (sidik jari cocok, tanpa suntingan). */
   reviewed: boolean;
+  /** Pembeli EN melihat teks yang sama dengan ID (tanpa suntingan EN admin dan tanpa kurasi EN). */
+  enMissing?: boolean;
   hasOverride: boolean;
   adminTerms: string;
   adminActivation: string;

@@ -437,12 +437,15 @@ export async function sendToRecipient(
   }
   if (channel !== "telegram") throw new Error("unsupported_delivery_channel");
   const { resolveCredentialTermsForVariants, resolveCredentialTermsByItem } = await import("@/lib/orders/credential-terms");
+  const { normalizeLocale } = await import("@/lib/i18n/locale");
+  const localeRow = await database.queryFirst(`SELECT locale FROM orders WHERE code=?`, orderCode).catch(() => null);
+  const locale = normalizeLocale(localeRow?.locale);
   const copies = variantId
-    ? await resolveCredentialTermsForVariants([variantId], database)
-    : await resolveCredentialTermsByItem(orderCode, database);
+    ? await resolveCredentialTermsForVariants([variantId], database, locale)
+    : await resolveCredentialTermsByItem(orderCode, database, locale);
   const { credentialMessages } = await import("@/lib/telegram/messages/credential");
   const messages = credentialMessages({
-    orderCode, plaintext, productName, copy: copies.get(variantId || 0),
+    orderCode, plaintext, productName, copy: copies.get(variantId || 0), locale,
   });
   if (automatic) {
     if (!/^[1-9]\d*$/.test(target) || !Number.isSafeInteger(Number(target))) throw new Error("no_private_telegram_chat");

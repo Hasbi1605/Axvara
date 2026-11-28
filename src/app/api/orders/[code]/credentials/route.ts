@@ -23,6 +23,7 @@ import { clearDeviceCookie, readDeviceCookie, setDeviceCookie } from "@/lib/orde
 import { resolveCredentialTermsByItem } from "@/lib/orders/credential-terms";
 import { requireAdmin } from "@/lib/auth";
 import type { VariantCopy } from "@/lib/product-copy/format";
+import { normalizeLocale, type Locale } from "@/lib/i18n/locale";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -35,7 +36,7 @@ function privateJson(body: unknown, init?: Parameters<typeof NextResponse.json>[
 async function orderReady(code: string) {
   const db = createDatabaseAccess();
   const order = await db
-    .queryFirst(`SELECT code, quote_id, customer_wa, customer_email, status, payment_status, buyer_access_version,buyer_access_format FROM orders WHERE code=?`, code)
+    .queryFirst(`SELECT code, quote_id, customer_wa, customer_email, status, payment_status, buyer_access_version,buyer_access_format, locale FROM orders WHERE code=?`, code)
     .catch(() => null);
   if (!order) return { error: "not_found" as const, status: 404 };
   if (String(order.status) !== "lunas" || String(order.payment_status) !== "paid") {
@@ -68,9 +69,9 @@ type CredentialOut = {
  * generik memakai itemIndex-nya sendiri. Gagal resolusi = tanpa S&K,
  * kredensial tetap tampil.
  */
-async function attachTerms(code: string, db: DatabaseAccess, creds: CredentialOut[]): Promise<CredentialOut[]> {
+async function attachTerms(code: string, db: DatabaseAccess, creds: CredentialOut[], locale: Locale = "id"): Promise<CredentialOut[]> {
   if (!creds.length) return creds;
-  const byIndex = await resolveCredentialTermsByItem(code, db).catch(() => new Map<number, VariantCopy>());
+  const byIndex = await resolveCredentialTermsByItem(code, db, locale).catch(() => new Map<number, VariantCopy>());
   if (!byIndex.size) return creds;
   return creds.map((cred, position) => ({
     ...cred,
@@ -79,7 +80,7 @@ async function attachTerms(code: string, db: DatabaseAccess, creds: CredentialOu
 }
 
 /** Baca kredensial order lunas — hanya dipanggil SETELAH verifikasi WA/token. */
-async function readVerifiedDetails(code: string, db: DatabaseAccess) {
+async function readVerifiedDetails(code: string, db: DatabaseAccess, locale: Locale = "id") {
   const rows = await db
     .queryAll(
       `SELECT l.wr_account_details, l.wr_account_iv, l.completed_at
@@ -110,7 +111,7 @@ async function readVerifiedDetails(code: string, db: DatabaseAccess) {
     };
     out.push(entry);
   }
-  return attachTerms(code, db, out);
+  return attachTerms(code, db, out, locale);
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ code: string }> }) {
@@ -169,7 +170,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const freshToken = await issueCredentialToken(code, db, isBuyerPinOrder(order) ? { buyerAccessVersion: Number(order.buyer_access_version) } : undefined);
   const current = await db.queryFirst("SELECT buyer_access_version,buyer_access_format FROM orders WHERE code=?", code);
   if (!current || current.buyer_access_version !== order.buyer_access_version || current.buyer_access_format !== order.buyer_access_format) return privateJson({ error: "verification_failed" }, { status: 409 });
-  const credentials = await readVerifiedDetails(code, db);
+  const credentials = await readVerifiedDetails(code, db, normalizeLocale(order.locale));
   const response = privateJson({ ok: true, credentials, capability_token: freshToken }, { headers: { "Cache-Control": "private, no-store" } });
   // c1 or contact+PIN success remembers this browser for 30 days; a device-cookie
   // success keeps its original fixed window.
@@ -202,5 +203,5 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     ...generic.map((d) => ({ label: d.label, details: d.details, completed_at: d.completed_at, itemIndex: d.itemIndex })),
   ];
   if (!credentials.length) return privateJson({ error: "invalid_token" }, { status: 403 });
-  return privateJson({ ok: true, credentials: await attachTerms(code, ready.db, credentials) }, { headers: { "Cache-Control": "private, no-store" } });
+  return privateJson({ ok: true, credentials: await attachTerms(code, ready.db, credentials, normalizeLocale(ready.order.locale)) }, { headers: { "Cache-Control": "private, no-store" } });
 }

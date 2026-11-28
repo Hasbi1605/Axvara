@@ -9,6 +9,7 @@ import { queryAll, queryFirst, execRun, getD1, isD1Mode } from "@/lib/db";
 import { isVariantsReadEnabled } from "@/lib/catalog";
 import { effectiveVariantStockSql, purchasableStockSql } from "@/lib/catalog-availability";
 import { needsCopyReview, resolveVariantCopyDetailed } from "@/lib/product-copy/resolve";
+import { isEnglishCopyMissing } from "@/lib/product-copy/en-missing";
 import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
 import { rateLimit, rateLimitKey } from "@/lib/rateLimit";
@@ -262,6 +263,8 @@ async function readProducts(req: NextRequest) {
   const copyReviewByProduct = new Map<string, number>();
   const copyReviewChangedByProduct = new Map<string, number>();
   const copyReviewRawByProduct = new Map<string, number>();
+  // Varian aktif yang S&K Inggrisnya belum ada (pembeli EN melihat teks yang sama dengan ID).
+  const copyEnMissingByProduct = new Map<string, number>();
   if (isAdminRequest && isD1Mode()) {
     const copyRows = await queryAll(
       `SELECT pv.product_id, pv.admin_terms, pv.admin_activation, pv.admin_terms_en, pv.admin_activation_en, pv.admin_copy_fingerprint,
@@ -285,8 +288,19 @@ async function readProducts(req: NextRequest) {
           fingerprint: row.admin_copy_fingerprint == null ? null : String(row.admin_copy_fingerprint),
         },
       );
-      if (!needsCopyReview(resolution)) continue;
       const key = String(row.product_id);
+      if (isEnglishCopyMissing(
+        (row.wr_terms as string | null)?.trim() ? row.wr_terms as string : row.sk_description as string | null,
+        (row.wr_delivery_terms as string | null)?.trim() ? row.wr_delivery_terms as string : row.sk_seller_note as string | null,
+        {
+          terms: row.admin_terms as string | null,
+          activation: row.admin_activation as string | null,
+          termsEn: row.admin_terms_en as string | null,
+          activationEn: row.admin_activation_en as string | null,
+          fingerprint: null,
+        },
+      )) copyEnMissingByProduct.set(key, (copyEnMissingByProduct.get(key) ?? 0) + 1);
+      if (!needsCopyReview(resolution)) continue;
       copyReviewByProduct.set(key, (copyReviewByProduct.get(key) ?? 0) + 1);
       if (resolution.reviewKind === "changed") copyReviewChangedByProduct.set(key, (copyReviewChangedByProduct.get(key) ?? 0) + 1);
       else copyReviewRawByProduct.set(key, (copyReviewRawByProduct.get(key) ?? 0) + 1);
@@ -341,6 +355,7 @@ async function readProducts(req: NextRequest) {
       copyReview: isAdminRequest && isD1Mode() ? (copyReviewByProduct.get(String(r.id)) ?? 0) : undefined,
       copyReviewChanged: isAdminRequest && isD1Mode() ? (copyReviewChangedByProduct.get(String(r.id)) ?? 0) : undefined,
       copyReviewRaw: isAdminRequest && isD1Mode() ? (copyReviewRawByProduct.get(String(r.id)) ?? 0) : undefined,
+      copyEnMissing: isAdminRequest && isD1Mode() ? (copyEnMissingByProduct.get(String(r.id)) ?? 0) : undefined,
       // Badge asal supplier — HANYA admin (keputusan owner 2026-09-30).
       // Storefront tidak menerima field ini sehingga tidak bisa bocor ke pembeli.
       supplier: isAdminRequest ? (supplierByProduct.get(String(r.id)) ?? "Manual") : undefined,

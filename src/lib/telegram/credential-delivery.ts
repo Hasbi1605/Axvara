@@ -159,6 +159,16 @@ export async function sendTelegramCredential(
   throw new Error(`telegram_delivery_failed ${errors.join(" | ")}`.slice(0, 300));
 }
 
+/** Saved Telegram language of this private chat; any failure -> "id". */
+async function savedChatLocale(chatId: number): Promise<"id" | "en"> {
+  try {
+    const { readTgPreferences } = await import("@/lib/telegram/preferences");
+    return (await readTgPreferences(String(chatId))).locale === "en" ? "en" : "id";
+  } catch {
+    return "id";
+  }
+}
+
 /**
  * Tombol "📦 Ambil Detail Produk": kirim ulang SEMUA detail yang sudah siap
  * untuk order milik pembeli ini ke chat pribadi tempat tombol ditekan.
@@ -191,20 +201,22 @@ export async function resendTelegramCredentials(
         code,
       ) : [];
   } catch {
+    const fallbackLocale = await savedChatLocale(chatId);
     await sendMessage({
       chat_id: chatId,
-      text: "Detail produk gagal dibaca. Coba lagi atau hubungi admin.",
+      text: fallbackLocale === "en" ? "Product details failed to read. Try again or contact admin." : "Detail produk gagal dibaca. Coba lagi atau hubungi admin.",
       parse_mode: "HTML",
-      reply_markup: credentialResendOutcomeKeyboard(code, "transient"),
+      reply_markup: credentialResendOutcomeKeyboard(code, "transient", fallbackLocale === "en" ? { locale: "en" } : undefined),
     });
     return 0;
   }
   if (!order) {
+    const fallbackLocale = await savedChatLocale(chatId);
     await sendMessage({
       chat_id: chatId,
-      text: "Pesanan tidak ditemukan.",
+      text: fallbackLocale === "en" ? "Order not found." : "Pesanan tidak ditemukan.",
       parse_mode: "HTML",
-      reply_markup: minimalMenuKeyboard(),
+      reply_markup: minimalMenuKeyboard(fallbackLocale === "en" ? { locale: "en" } : undefined),
     });
     return 0;
   }
@@ -245,7 +257,7 @@ export async function resendTelegramCredentials(
   const { resolveCredentialTermsForVariants } = await import("@/lib/orders/credential-terms");
   let copies;
   try {
-    copies = await resolveCredentialTermsForVariants(ready.map(row => Number(row.variant_id)), database);
+    copies = await resolveCredentialTermsForVariants(ready.map(row => Number(row.variant_id)), database, locale);
   } catch {
     await sendMessage({
       chat_id: chatId,

@@ -168,7 +168,7 @@ export async function handleCommand(
         if (await handleExtraStartPayload(payload, chatId, from)) return;
       }
     }
-    const firstName = from?.first_name ?? "Pengguna";
+    const firstName = from?.first_name ?? (prefs.locale === "en" ? "there" : "Pengguna");
     await sendTgHome({
       chatId,
       firstName,
@@ -298,11 +298,12 @@ export async function handleCommand(
 
   if (cmd === "/garansi") {
     await clearPendingUnlessCreating(from);
+    const warrantyLocale = from ? (await readTgPreferences(String(from.id)).catch(() => ({ locale: null as Locale | null }))).locale ?? "id" : "id";
     await sendMessage({
       chat_id: chatId,
-      text: warrantyFullMessage(),
+      text: warrantyFullMessage({ locale: warrantyLocale }),
       parse_mode: "HTML",
-      reply_markup: warrantyKeyboard(),
+      reply_markup: warrantyKeyboard({ locale: warrantyLocale }),
     });
     return;
   }
@@ -368,11 +369,12 @@ export async function handleCommand(
 
   if (trimmed === MENU_LABEL_WARRANTY || trimmed === MENU_LABEL_EN.warranty) {
     await clearPendingUnlessCreating(from);
+    const warrantyLocale = from ? (await readTgPreferences(String(from.id)).catch(() => ({ locale: null as Locale | null }))).locale ?? "id" : "id";
     await sendMessage({
       chat_id: chatId,
-      text: warrantyFullMessage(),
+      text: warrantyFullMessage({ locale: warrantyLocale }),
       parse_mode: "HTML",
-      reply_markup: warrantyKeyboard(),
+      reply_markup: warrantyKeyboard({ locale: warrantyLocale }),
     });
     return;
   }
@@ -494,7 +496,7 @@ export async function handleCommand(
   await sendMessage({
     chat_id: chatId,
     text: fallbackCtx.locale === "en"
-      ? welcomeMessageLocalized(fallbackCtx.locale, from?.first_name ?? "Pengguna")
+      ? welcomeMessageLocalized(fallbackCtx.locale, from?.first_name ?? "there")
       : welcomeMessage(from?.first_name ?? "Pengguna"),
     parse_mode: "HTML",
     reply_markup: homeKeyboard(fallbackCtx.locale, categories),

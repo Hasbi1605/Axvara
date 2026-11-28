@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SITE, adminWaLink, supportTelegramLink } from "@/lib/site";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { useToast } from "@/components/ui/Toast";
+import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 
 const TG_BOT_HREF = `https://t.me/${SITE.adminTelegram}?start=beli`;
 const LINK_URL = `${SITE.webUrl}/link`;
@@ -14,6 +15,16 @@ type BioLink = {
   label: string;
   hint: string;
   icon: "globe" | "telegram" | "whatsapp" | "track" | "support-wa" | "support-tg" | "pedia";
+};
+
+/** Salinan EN per tautan (kunci = label ID; hint Telegram support = handle, tetap). */
+const LINK_EN: Record<string, { label: string; hint?: string }> = {
+  "Katalog Web": { label: "Web Catalog", hint: "All premium tools" },
+  "Bot Telegram": { label: "Telegram Bot", hint: "24-hour auto order" },
+  "Grup WhatsApp": { label: "WhatsApp Group", hint: "Promo & restock info" },
+  "Lacak Pesanan": { label: "Track Order", hint: "Check status with code + WA/email" },
+  "Support WhatsApp": { label: "WhatsApp Support", hint: "Pick an active number" },
+  "Support Telegram": { label: "Telegram Support" },
 };
 
 function iconSrc(icon: BioLink["icon"]): string {
@@ -37,6 +48,7 @@ function IconBadge({ icon }: { icon: BioLink["icon"] }) {
 export function LinkBioClient() {
   const settings = useStoreSettings();
   const toast = useToast();
+  const en = useDisplayLocale() === "en";
   const [shared, setShared] = useState(false);
 
   useEffect(() => {
@@ -44,7 +56,7 @@ export function LinkBioClient() {
   }, []);
 
   const share = useCallback(async () => {
-    const data = { title: "AXVARA • Link Bio", text: "Semua link AXVARA — katalog, bot Telegram, grup WA, dan bantuan.", url: LINK_URL };
+    const data = { title: "AXVARA • Link Bio", text: en ? "All AXVARA links — catalog, Telegram bot, WA group, and help." : "Semua link AXVARA — katalog, bot Telegram, grup WA, dan bantuan.", url: LINK_URL };
     try {
       if (typeof navigator !== "undefined" && "share" in navigator) {
         await (navigator as Navigator & { share: (d: typeof data) => Promise<void> }).share(data);
@@ -56,15 +68,15 @@ export function LinkBioClient() {
       try {
         await navigator.clipboard.writeText(LINK_URL);
         setShared(true);
-        toast.success("Tautan disalin — tempel di bio atau chat.");
+        toast.success(en ? "Link copied — paste it in your bio or chat." : "Tautan disalin — tempel di bio atau chat.");
         setTimeout(() => setShared(false), 2500);
       } catch {
-        toast.error("Gagal membagikan — salin manual: axvara.tech/link");
+        toast.error(en ? "Could not share — copy manually: axvara.tech/link" : "Gagal membagikan — salin manual: axvara.tech/link");
       }
     }
-  }, [toast]);
+  }, [toast, en]);
 
-  const links: BioLink[] = [
+  const baseLinks: BioLink[] = [
     { href: "/", label: "Katalog Web", hint: "Semua tools premium", icon: "globe" },
     // 2026-10-08 (owner): kartu Pedia DISEMBUNYIKAN dari /link. Kode disimpan —
     // kembalikan 1 baris ini saat owner memutuskan memunculkan:
@@ -76,6 +88,7 @@ export function LinkBioClient() {
     { href: adminWaLink("Halo AXVARA, saya butuh bantuan."), label: "Support WhatsApp", hint: "Pilih nomor aktif", icon: "support-wa" },
     { href: supportTelegramLink(), external: true, label: "Support Telegram", hint: `@${SITE.supportTelegram}`, icon: "support-tg" },
   ];
+  const links = en ? baseLinks.map((link) => ({ ...link, ...(LINK_EN[link.label] ?? {}) })) : baseLinks;
 
   return (
     <div className="relative mx-auto w-full max-w-[480px] overflow-x-clip px-5 pb-14 pt-10 sm:pt-14">
@@ -94,7 +107,7 @@ export function LinkBioClient() {
         <button
           type="button"
           onClick={share}
-          aria-label="Bagikan halaman link AXVARA"
+          aria-label={en ? "Share the AXVARA link page" : "Bagikan halaman link AXVARA"}
           className="absolute right-5 top-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/70 transition hover:border-[#00E5FF]/40 hover:text-white sm:right-2"
         >
           <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -105,7 +118,7 @@ export function LinkBioClient() {
         <span className="flex h-[76px] w-[84px] items-center justify-center rounded-[26px] border border-white/10 bg-white/[0.05] shadow-[0_12px_40px_rgba(0,229,255,0.18)] backdrop-blur-xl">
           {settings.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={settings.logoUrl} alt="Logo AXVARA" className="h-[52px] w-[58px] object-contain" draggable={false} />
+            <img src={settings.logoUrl} alt={en ? "AXVARA logo" : "Logo AXVARA"} className="h-[52px] w-[58px] object-contain" draggable={false} />
           ) : (
             <svg viewBox="0 0 120 110" className="h-[52px] w-[58px] text-white" fill="none" stroke="currentColor" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" shapeRendering="geometricPrecision" aria-hidden>
               <path d="M60 4 L6.5 104 L113.5 104 Z" /><path d="M60 4 L60 49.5" /><path d="M60 49.5 L35.8 78.5 L84.2 78.5 Z" /><path d="M35.8 78.5 L84.2 78.5" /><path d="M35.8 78.5 L6.5 104" /><path d="M84.2 78.5 L113.5 104" />
@@ -113,16 +126,16 @@ export function LinkBioClient() {
           )}
         </span>
         <h1 className="mt-4 font-display text-[22px] font-bold tracking-[-0.01em] text-white">@axvara.tech</h1>
-        <p className="mt-1.5 text-[15px] font-semibold leading-6 text-white/85">Satu gerbang, semua tools premium</p>
-        <p className="mt-1 text-[13px] leading-6 text-white/55">AI, streaming, desain, dan musik.</p>
+        <p className="mt-1.5 text-[15px] font-semibold leading-6 text-white/85">{en ? "One gateway, all premium tools" : "Satu gerbang, semua tools premium"}</p>
+        <p className="mt-1 text-[13px] leading-6 text-white/55">{en ? "AI, streaming, design, and music." : "AI, streaming, desain, dan musik."}</p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">Order Tanpa Login</span>
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">Bergaransi</span>
-          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">Fast Respon</span>
+          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Order Without Login" : "Order Tanpa Login"}</span>
+          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Warranty Included" : "Bergaransi"}</span>
+          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/60">{en ? "Fast Response" : "Fast Respon"}</span>
         </div>
       </div>
 
-      <nav aria-label="Link AXVARA" className="mt-7 flex flex-col gap-2.5">
+      <nav aria-label={en ? "AXVARA links" : "Link AXVARA"} className="mt-7 flex flex-col gap-2.5">
         {links.map((link, i) => (
           <a
             key={link.label}
@@ -153,7 +166,7 @@ export function LinkBioClient() {
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           {shared ? <path d="M4.5 12.5 10 18 19.5 6.5" /> : <><circle cx="6" cy="12" r="2.4" /><circle cx="17.5" cy="5.5" r="2.4" /><circle cx="17.5" cy="18.5" r="2.4" /><path d="m8.2 10.8 7-4M8.2 13.2l7 4" /></>}
         </svg>
-        {shared ? "Tautan disalin" : "Bagikan halaman ini"}
+        {shared ? (en ? "Link copied" : "Tautan disalin") : (en ? "Share this page" : "Bagikan halaman ini")}
       </button>
 
       <p className="mt-6 text-center text-xs text-white/35">© 2026 {settings.name}</p>

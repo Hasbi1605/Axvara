@@ -379,7 +379,9 @@ describe("P0-3: Bantuan, payment offer, and order status keyboards", () => {
 
     resetLog();
     await handleCommand(MENU_LABEL_EN.warranty, buyer.id, "private", buyer);
-    expect(String(lastMsg().text)).toContain("WAJIB BACA");
+    // EN buyer gets the EN warranty terms (was the ID text before the locale fix).
+    expect(String(lastMsg().text)).toContain("READ BEFORE BUYING");
+    expect(String(lastMsg().text)).not.toContain("WAJIB BACA");
   });
 
   it("includes Daftar Pesanan button on pending, paid, and terminal order status screens", async () => {

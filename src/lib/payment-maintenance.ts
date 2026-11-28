@@ -7,6 +7,7 @@ export function isPaymentMaintenanceEnabled(): boolean {
 }
 
 export const PAYMENT_MAINTENANCE_MESSAGE = "Pembayaran otomatis sedang maintenance. Jika butuh bantuan, hubungi admin. Pemesanan hanya lewat website atau bot Telegram.";
+export const PAYMENT_MAINTENANCE_MESSAGE_EN = "Automatic payments are under maintenance. If you need help, contact the admin. Orders are only accepted via the website or the Telegram bot.";
 export const PAYMENT_MANUAL_ORDER_URL = `${SITE.webUrl}${waHubLink("Halo AXVARA, saya perlu bantuan saat pembayaran maintenance.")}`;
 
 export function paymentMaintenanceResponse(): Response {

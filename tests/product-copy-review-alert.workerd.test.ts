@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { supplierFingerprint } from "@/lib/product-copy/text";
 import { createD1Fixture } from "./helpers/d1-fixture";
 
-it("runs the four-statement alert, retry, CAS and prune on native D1/workerd with a mocked sender", async () => {
+it("runs the five-statement alert, retry, CAS and prune on native D1/workerd with a mocked sender", async () => {
   const compiled = await build({
     stdin: { resolveDir: process.cwd(), loader: "ts", contents: `
       import {checkCopyReviewChanges} from './src/lib/product-copy/review-alert';
@@ -12,7 +12,7 @@ it("runs the four-statement alert, retry, CAS and prune on native D1/workerd wit
       export default {async fetch(request,env){
         const input=await request.json();
         globalThis.__sent=[]; globalThis.__sendOk=input.sendOk!==false;
-        const run=async()=>{const b=createBudgetedDatabase(4,0,env.DB);
+        const run=async()=>{const b=createBudgetedDatabase(5,0,env.DB);
           return {result:await checkCopyReviewChanges(b.access,input.now),used:b.used};};
         const runs=await Promise.all(Array.from({length:input.concurrent?2:1},run));
         return Response.json({runs,messages:globalThis.__sent});
@@ -49,7 +49,7 @@ it("runs the four-statement alert, retry, CAS and prune on native D1/workerd wit
     expect(await db.prepare("SELECT value FROM store_settings WHERE key='copy_review_alerted'").first()).toBeNull();
     const retry = await call({ now: now + windowMs, concurrent: true });
     expect(retry.runs.filter(run => run.result.checked)).toHaveLength(1);
-    expect(retry.runs.every(run => run.used <= 4)).toBe(true);
+    expect(retry.runs.every(run => run.used <= 5)).toBe(true);
     expect(retry.messages).toHaveLength(1);
     expect(retry.messages[0].text).toContain("• Native D1 — 1 Month (SK)");
     const key = supplierFingerprint("Changed supplier rules", null);

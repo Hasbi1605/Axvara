@@ -9,6 +9,7 @@ import type { InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup } 
 import { supportTelegramLink, SITE } from "@/lib/site";
 import type { DisplayCurrency, Locale } from "@/lib/i18n/locale";
 import { MARKET_CATEGORY_NAMES, marketCategoryName } from "@/lib/i18n/market-categories";
+import { translateVariantLabel } from "@/lib/i18n/variant-copy";
 import type { FxSnapshot } from "@/lib/payments/fx";
 import { tgDisplayPrice } from "./render-prefs";
 import { formatIdr } from "@/lib/i18n/format";
@@ -582,7 +583,7 @@ export function variantButtonDuration(
   }
   const dl = v.duration_label?.trim();
   if (dl) {
-    return dl === v.warranty_label?.trim() ? null : dl;
+    return dl === v.warranty_label?.trim() ? null : translateVariantLabel(dl, locale);
   }
   const isWr = v.wr_variant_id != null && String(v.wr_variant_id).trim() !== "";
   if (isWr) return formatDurationForButton(v.duration_value, v.duration_unit, locale);
@@ -781,12 +782,13 @@ export function confirmPurchaseKeyboard(productId: number): InlineKeyboardMarkup
   };
 }
 
-export function warrantyKeyboard(): InlineKeyboardMarkup {
+export function warrantyKeyboard(ctx?: TgLocaleCtx): InlineKeyboardMarkup {
+  const en = ctx?.locale === "en";
   return {
     inline_keyboard: [
       [
-        { text: "🛍️ Lanjut Belanja", callback_data: cb.catalog() },
-        { text: "🏠 Menu Utama", callback_data: cb.home() },
+        { text: en ? "🛍️ Continue Shopping" : "🛍️ Lanjut Belanja", callback_data: cb.catalog() },
+        { text: en ? "🏠 Main Menu" : "🏠 Menu Utama", callback_data: cb.home() },
       ],
     ],
   };

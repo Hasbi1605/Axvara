@@ -86,6 +86,17 @@ function isProtectedCallbackMessage(msg: Record<string, unknown> | undefined): b
   return false;
 }
 
+/** Saved Telegram language of this user; unknown/unreadable -> "id" (default). */
+async function savedLocaleFor(userId: number | undefined): Promise<"id" | "en"> {
+  if (userId == null) return "id";
+  try {
+    const { readTgPreferences } = await import("@/lib/telegram/preferences");
+    return (await readTgPreferences(String(userId))).locale === "en" ? "en" : "id";
+  } catch {
+    return "id";
+  }
+}
+
 export async function POST(request: NextRequest) {
   // 1. Only POST + JSON
   const contentType = request.headers.get("content-type") ?? "";
@@ -258,7 +269,7 @@ export async function POST(request: NextRequest) {
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
           await sendMessage({
             chat_id: chatId,
-            text: groupCheckoutRedirectMessage(SITE.adminTelegram),
+            text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await savedLocaleFor(from?.id) }),
             parse_mode: "HTML",
           });
         }
@@ -273,7 +284,7 @@ export async function POST(request: NextRequest) {
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
           await sendMessage({
             chat_id: chatId,
-            text: groupCheckoutRedirectMessage(SITE.adminTelegram),
+            text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await savedLocaleFor(from?.id) }),
             parse_mode: "HTML",
           });
           await markDone(updateId);
@@ -305,7 +316,7 @@ export async function POST(request: NextRequest) {
       };
 
       if (cq.data === "soldout") {
-        await answerCallbackQuery(cq.id, "Varian ini sedang habis.", true);
+        await answerCallbackQuery(cq.id, (await savedLocaleFor(cq.from?.id)) === "en" ? "This variant is sold out." : "Varian ini sedang habis.", true);
       } else if (typeof cq.data === "string" && (cq.data === "lang:id" || cq.data === "lang:en" || cq.data.startsWith("lang:") || cq.data.startsWith("cur:") || cq.data.startsWith("fsub:"))) {
         await handleCallback(cq.data, cqChatId, messageId, cq.from, cq.id, sourceMeta);
       } else {

@@ -21,6 +21,7 @@ import { usePaymentConsent } from "@/hooks/usePaymentConsent";
 import { asPayLocale, cancelCopy, normalizePaymentView, orderPanelCopy, paymentCancelHidden, paymentHeading, paymentMethodLabel, resumeInfo, usdFor, type PayLocale, type PaymentView } from "@/lib/payment-ui";
 import { normalizeOrderAccessCode } from "@/lib/order-access-format";
 import { orderCopy } from "@/lib/i18n/order-copy";
+import { checkoutMessage } from "@/lib/i18n/checkout-copy";
 import { translateProductName } from "@/lib/i18n/product-name";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { isValidOrderContact, orderAccessHeaders, readOrderContact, rememberBuyerAccessSession, rememberOrderContact } from "@/lib/order-access-client";
@@ -104,7 +105,7 @@ function fromApi(value: Record<string, unknown>): TrackedOrder {
     if (Array.isArray(parsed)) {
       items = parsed.map((entry) => {
         const row = entry as Record<string, unknown>;
-        return { name: String(row.name ?? "Produk"), price: Number(row.price ?? 0), qty: Number(row.qty ?? 1) };
+        return { name: String(row.name ?? (asPayLocale(value.locale) === "en" ? "Product" : "Produk")), price: Number(row.price ?? 0), qty: Number(row.qty ?? 1) };
       });
     }
   } catch {
@@ -324,7 +325,9 @@ export default function LacakPesananClient() {
     }
   }, [searchParams, lookup, adminView]);
 
-  const ui = orderCopy(order?.locale ?? displayLocale);
+  const uiLocale = order?.locale ?? displayLocale;
+  const ui = orderCopy(uiLocale);
+  const en = uiLocale === "en";
   const steps = [
     { id: "created", title: ui.lacak.stepCreated, hint: ui.lacak.stepCreatedHint },
     { id: "paid", title: ui.lacak.stepPaid, hint: ui.lacak.stepPaidHint },
@@ -492,7 +495,7 @@ export default function LacakPesananClient() {
       </p>}
 
       {/* Form utama dulu; daftar perangkat diringkas di bawah agar hemat ruang. */}
-      {!adminView && <form onSubmit={submit} className={`ax-glass-card mt-6 rounded-[24px] p-5 sm:p-6${widePaidResult ? " lg:px-7 lg:py-5" : ""}`} aria-label="Formulir lacak pesanan">
+      {!adminView && <form onSubmit={submit} className={`ax-glass-card mt-6 rounded-[24px] p-5 sm:p-6${widePaidResult ? " lg:px-7 lg:py-5" : ""}`} aria-label={en ? "Order tracking form" : "Formulir lacak pesanan"}>
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/10">
             <IosIcon name="search" size={20} tint="#00E5FF" />
@@ -517,7 +520,7 @@ export default function LacakPesananClient() {
               className={`h-12 w-full rounded-xl border bg-white/[0.06] px-4 font-mono text-sm font-bold tracking-[0.06em] text-white placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-white/55 focus:outline-none ${codeError ? "border-red-500/50 focus:border-red-400/60" : "border-white/10 focus:border-[#00E5FF]/40"}`}
             />
             {codeError && <p className="mt-1.5 text-xs text-red-300">{codeError}</p>}
-            {pediaTyped && <p role="status" className="mt-1.5 text-xs leading-5 text-white/65">Kode AXP adalah pesanan Pedia. <a href={pediaTrackUrl(code)} className="font-semibold text-[#00E5FF] underline underline-offset-2">Lacak di Pedia →</a> Kontak diisi di halaman Pedia.</p>}
+            {pediaTyped && <p role="status" className="mt-1.5 text-xs leading-5 text-white/65">{en ? "AXP codes are Pedia orders." : "Kode AXP adalah pesanan Pedia."} <a href={pediaTrackUrl(code)} className="font-semibold text-[#00E5FF] underline underline-offset-2">{en ? "Track on Pedia →" : "Lacak di Pedia →"}</a> {en ? "Enter your contact on the Pedia page." : "Kontak diisi di halaman Pedia."}</p>}
           </div>
           <div className="min-w-0">
             <label htmlFor="track-wa" title={ui.lacak.contactLabel} className={`mb-1 block text-xs font-medium text-white/60${widePaidResult ? " lg:truncate" : ""}`}>{ui.lacak.contactLabel}</label>
@@ -575,7 +578,7 @@ export default function LacakPesananClient() {
             </div>
           )}
         </div>
-        {error && <p role="alert" className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">{error}</p>}
+        {error && <p role="alert" className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">{checkoutMessage(error, uiLocale)}</p>}
         <button
           type="submit"
           disabled={!canSubmit}
@@ -618,13 +621,13 @@ export default function LacakPesananClient() {
       {!adminView && !order && <DeviceOrders />}
 
       {pediaPointer && !order && (
-        <div className="ax-glass-card mt-6 rounded-[28px] p-6 text-center sm:p-8" aria-live="polite" aria-label="Pesanan Pedia">
-          <h2 className="font-display text-2xl font-bold text-white">Pesanan Pedia</h2>
+        <div className="ax-glass-card mt-6 rounded-[28px] p-6 text-center sm:p-8" aria-live="polite" aria-label={en ? "Pedia order" : "Pesanan Pedia"}>
+          <h2 className="font-display text-2xl font-bold text-white">{en ? "Pedia order" : "Pesanan Pedia"}</h2>
           <p className="mt-2 break-all font-mono text-sm font-bold tracking-[0.08em] text-[#00E5FF]">{pediaPointer.code}</p>
-          {pediaPointer.status && <p className="mt-2 text-sm text-white/65">Status: {pediaPointer.status}</p>}
+          {pediaPointer.status && <p className="mt-2 text-sm text-white/65">{en ? "Status" : "Status"}: {pediaPointer.status}</p>}
           {adminView
             ? <a href="/admin?section=pedia&tab=orders" className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#00E5FF] px-5 font-bold text-[#080C1E]">Buka di Admin → Pedia → Pesanan</a>
-            : <a href={pediaOrderUrl(pediaPointer.code)} className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#00E5FF] px-5 font-bold text-[#080C1E]">Buka status pesanan</a>}
+            : <a href={pediaOrderUrl(pediaPointer.code)} className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#00E5FF] px-5 font-bold text-[#080C1E]">{en ? "Open order status" : "Buka status pesanan"}</a>}
         </div>
       )}
 
@@ -648,7 +651,7 @@ export default function LacakPesananClient() {
                 onClick={() => void copy(order.code, "code")}
                 className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-white/15 px-3 text-xs font-semibold text-white/70 transition hover:bg-white/10"
               >
-                <IosIcon name="copy" size={13} tint="white" /> {copied === "code" ? "Disalin" : "Salin"}
+                <IosIcon name="copy" size={13} tint="white" /> {copied === "code" ? (en ? "Copied" : "Disalin") : (en ? "Copy" : "Salin")}
               </button>
             </div>
             <div className={`mt-3${widePaidResult ? " lg:col-start-3 lg:row-start-2 lg:mt-0.5 lg:flex lg:justify-end" : ""}`}>
@@ -663,7 +666,7 @@ export default function LacakPesananClient() {
             {checkedAt && (
               <p className={`mt-2 text-[11px] text-white/65${widePaidResult ? " lg:col-start-2 lg:row-start-2 lg:mt-0" : ""}`}>
                 {ui.lacak.statusUpdated(checkedAt.toLocaleTimeString(order.locale === "en" ? "en-US" : "id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" }))} WIB
-                {pollError ? ` • ${ui.lacak.lastUpdateFailed}: ${pollError}` : ""}
+                {pollError ? ` • ${ui.lacak.lastUpdateFailed}: ${checkoutMessage(pollError, uiLocale)}` : ""}
               </p>
             )}
           </div>
@@ -684,7 +687,7 @@ export default function LacakPesananClient() {
           <div className={widePaidResult ? "lg:mt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:grid-rows-[auto_1fr] lg:items-start lg:gap-x-6 lg:gap-y-4" : undefined}>
             {/* Mobile urutan 1 / Desktop kanan atas (lunas): Alur status pesanan */}
             <div className={widePaidResult ? "min-w-0 lg:col-start-2 lg:row-start-1" : undefined}>
-              <ol className={`mt-6 space-y-0 text-left${widePaidResult ? " lg:mt-0 lg:rounded-2xl lg:border lg:border-white/10 lg:bg-white/[0.03] lg:p-4" : ""}`} aria-label="Alur status pesanan">
+              <ol className={`mt-6 space-y-0 text-left${widePaidResult ? " lg:mt-0 lg:rounded-2xl lg:border lg:border-white/10 lg:bg-white/[0.03] lg:p-4" : ""}`} aria-label={en ? "Order status flow" : "Alur status pesanan"}>
                 {steps.map((step, index) => {
                   const state = stepState(index);
                   const dot = state === "done"

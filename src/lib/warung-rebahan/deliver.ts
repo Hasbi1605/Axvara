@@ -1318,7 +1318,7 @@ export async function processDueCredentialDeliveries(
 async function deliverTelegramCredential(orderCode: string, plaintext: string, db: DatabaseAccess, wrVariantId: string): Promise<void> {
   const order = await db
     .queryFirst(
-      `SELECT o.code, o.items, o.telegram_chat_id, o.telegram_user_id, pv.id AS delivery_variant_id
+      `SELECT o.code, o.items, o.locale, o.telegram_chat_id, o.telegram_user_id, pv.id AS delivery_variant_id
        FROM orders o LEFT JOIN product_variants pv ON pv.wr_variant_id=? WHERE o.code=?`,
       wrVariantId, orderCode,
     )
@@ -1330,8 +1330,10 @@ async function deliverTelegramCredential(orderCode: string, plaintext: string, d
   const { credentialMessages } = await import("@/lib/telegram/messages/credential");
   const { resolveCredentialTermsForVariants } = await import("@/lib/orders/credential-terms");
   const variantId = Number(order.delivery_variant_id);
-  const copies = await resolveCredentialTermsForVariants([variantId], db);
-  await sendTelegramCredential(order, credentialMessages({ orderCode, productName: parseProductNames(order.items), plaintext, copy: copies.get(variantId) }), db);
+  const { normalizeLocale } = await import("@/lib/i18n/locale");
+  const locale = normalizeLocale(order.locale);
+  const copies = await resolveCredentialTermsForVariants([variantId], db, locale);
+  await sendTelegramCredential(order, credentialMessages({ orderCode, productName: parseProductNames(order.items), plaintext, copy: copies.get(variantId), locale }), db);
 }
 
 /**

@@ -57,6 +57,11 @@ const FORCE_SUB_GATED_CALLBACKS = new Set([
   "pdh", "pda", "pdsrc", "pdp", "pdt",
 ]);
 
+/** Saved Telegram language for this user (read lazily, only on the rare branches that need it). */
+async function savedLocaleOf(userId: number): Promise<"id" | "en"> {
+  return (await readTgPreferences(String(userId)).catch(() => ({ locale: null as "id" | "en" | null }))).locale === "en" ? "en" : "id";
+}
+
 export async function handleCallback(
   data: string,
   chatId: number,
@@ -146,7 +151,14 @@ export async function handleCallback(
         targetCode, String(from.id),
       );
       if (!owned) {
-        await sendMessage({ chat_id: chatId, text: "❌ Pesanan ini bukan milikmu. Buka chat pribadi bot dan buat pesanan sendiri.", parse_mode: "HTML" });
+        const ownerLocale = await savedLocaleOf(from.id);
+        await sendMessage({
+          chat_id: chatId,
+          text: ownerLocale === "en"
+            ? "❌ This order is not yours. Open the bot's private chat and place your own order."
+            : "❌ Pesanan ini bukan milikmu. Buka chat pribadi bot dan buat pesanan sendiri.",
+          parse_mode: "HTML",
+        });
         return;
       }
     }
@@ -156,7 +168,8 @@ export async function handleCallback(
     if (!Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) {
       const { SITE } = await import("@/lib/site");
       const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
-      await sendMessage({ chat_id: chatId, text: groupCheckoutRedirectMessage(SITE.adminTelegram), parse_mode: "HTML" });
+      const groupLocale = await savedLocaleOf(from.id);
+      await sendMessage({ chat_id: chatId, text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: groupLocale }), parse_mode: "HTML" });
       return;
     }
   }
@@ -754,9 +767,15 @@ export async function handleCallback(
       await handleOrderRefresh(chatId, messageId, params[0], from.id);
       break;
 
-    case "cancel":
-      await sendMessage({ chat_id: chatId, text: `Batalkan pesanan ${String(params[0]).toUpperCase()}?`, reply_markup: cancelConfirmationKeyboard(params[0]) });
+    case "cancel": {
+      const cancelLocale = await savedLocaleOf(from.id);
+      await sendMessage({
+        chat_id: chatId,
+        text: cancelLocale === "en" ? `Cancel order ${String(params[0]).toUpperCase()}?` : `Batalkan pesanan ${String(params[0]).toUpperCase()}?`,
+        reply_markup: cancelConfirmationKeyboard(params[0], { locale: cancelLocale }),
+      });
       break;
+    }
 
     case "cancelok":
       await handleOrderCancel(chatId, messageId, params[0], from);
@@ -782,14 +801,16 @@ export async function handleCallback(
       break;
     }
 
-    case "warranty":
+    case "warranty": {
+      const warrantyLocale = await savedLocaleOf(from.id);
       await sendMessage({
         chat_id: chatId,
-        text: warrantyFullMessage(),
+        text: warrantyFullMessage({ locale: warrantyLocale }),
         parse_mode: "HTML",
-        reply_markup: warrantyKeyboard(),
+        reply_markup: warrantyKeyboard({ locale: warrantyLocale }),
       });
       break;
+    }
 
     case "help": {
       const { readTgPreferences: readHelpPrefs } = await import("@/lib/telegram/preferences");

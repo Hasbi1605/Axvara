@@ -20,6 +20,7 @@ import { minimalMenuKeyboard, TELEGRAM_MAX_QTY } from "@/lib/telegram/keyboards"
 import { escapeHtml } from "@/lib/telegram/messages/format";
 import { MAX_UNIQUE_UNITS_PER_ORDER } from "@/lib/fulfillment/units";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
+import { readTgPreferences } from "@/lib/telegram/preferences";
 import { productDisplayName } from "@/lib/i18n/product-name";
 import type { Locale } from "@/lib/i18n/locale";
 import { setPendingActionUnlessCreating } from "./shared";
@@ -50,12 +51,14 @@ type CustomStashPayload = {
  * manually instead of implying it is gone. The flow continues: the chat is the
  * buyer's own private chat with the bot (owner decision 2026-11-22).
  */
-async function deleteSecretMessage(chatId: number, messageId: number): Promise<boolean> {
+async function deleteSecretMessage(chatId: number, messageId: number, en = false): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await deleteMessage(chatId, messageId).catch(() => null);
     if (result?.ok) return true;
   }
-  await sendMessage({ chat_id: chatId, text: "⚠️ Pesan berisi password/kunci 2FA belum berhasil dihapus otomatis. Mohon hapus pesan tersebut secara manual dari chat ini." }).catch(() => undefined);
+  await sendMessage({ chat_id: chatId, text: en
+    ? "⚠️ The message containing your password/2FA key could not be deleted automatically. Please delete that message manually from this chat."
+    : "⚠️ Pesan berisi password/kunci 2FA belum berhasil dihapus otomatis. Mohon hapus pesan tersebut secara manual dari chat ini." }).catch(() => undefined);
   return false;
 }
 
@@ -416,6 +419,29 @@ async function openSinglePaymentOfferAfterInput(
   });
 }
 
+/** Saved Telegram language of this buyer; unreadable/unset -> "id". */
+async function savedBuyerLocale(userId: number): Promise<Locale> {
+  return (await readTgPreferences(String(userId)).catch(() => ({ locale: null }))).locale === "en" ? "en" : "id";
+}
+
+/** The Pixel validators throw fixed Indonesian messages; map them for EN buyers. */
+function pixelverifErrorEn(message: string): string {
+  if (message.startsWith("Email harus alamat @gmail.com")) return "The email must be a valid @gmail.com address.";
+  if (message.startsWith("Password Gmail wajib diisi")) return "The Gmail password is required.";
+  if (message.startsWith("Kunci setup 2FA")) return "The 2FA setup key (TOTP secret) is invalid.";
+  return "The Google account details are invalid.";
+}
+
+export const PV_BLOCKED_EMAIL_MESSAGE_EN =
+  "This Gmail was previously found ineligible for the Google AI Pro 3-month offer and cannot be ordered again. Use a different Gmail.";
+
+const PV_INTRO_EN =
+  "🔐 <b>Google account details for activation</b>\n\n" +
+  "Send the <b>Gmail address</b> to be activated (example: name@gmail.com).\n" +
+  "The message containing your password/2FA key will be <b>deleted automatically</b> after it is read. " +
+  "Your data is stored encrypted, used once for activation, then deleted.\n\n" +
+  "/batal to cancel.";
+
 const PV_INTRO =
   "🔐 <b>Data akun Google untuk aktivasi</b>\n\n" +
   "Kirim <b>email Gmail</b> yang akan diaktivasi (contoh: nama@gmail.com).\n" +
@@ -427,22 +453,26 @@ export async function requestBuyerInput(chatId:number,from:{ id:number },product
   const variant = await getActiveVariant(variantId);
   if (variant?.pixelverif_input) {
     if (chatId !== from.id) return true;
+    const pvLocale = await savedBuyerLocale(from.id);
+    const pvEn = pvLocale === "en";
     if (!Number.isSafeInteger(qty) || qty !== 1 || variant.product_id !== productId) {
-      await sendMessage({ chat_id:chatId,text:"Produk ini hanya bisa dibeli 1 unit per pesanan.",reply_markup:minimalMenuKeyboard() }); return true;
+      await sendMessage({ chat_id:chatId,text:pvEn ? "This product can only be bought 1 unit per order." : "Produk ini hanya bisa dibeli 1 unit per pesanan.",reply_markup:minimalMenuKeyboard({ locale: pvLocale }) }); return true;
     }
     await clearPixelverifStash(String(from.id));
     if (!await setPendingActionUnlessCreating(String(from.id),chatId,`pvinput:${productId}:${variantId}:email`)) return true;
-    await sendMessage({ chat_id:chatId,text:PV_INTRO,parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:"nama@gmail.com" } });
+    await sendMessage({ chat_id:chatId,text:pvEn ? PV_INTRO_EN : PV_INTRO,parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:pvEn ? "name@gmail.com" : "nama@gmail.com" } });
     return true;
   }
   if (!variant?.buyer_field_key) return false;
   if (chatId !== from.id) return true;
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > (variant.max_qty ?? 100) || variant.product_id !== productId) {
     const cap = variant.max_qty ?? 100;
+    const qtyLocale = await savedBuyerLocale(from.id);
+    const qtyEn = qtyLocale === "en";
     const msg = variant.buyer_field_key === "muse_invite_code"
-      ? "Jumlah tidak valid. Pilih 1–30 untuk Buff Muse."
-      : `Jumlah tidak valid. Maksimal ${cap} unit per pesanan.`;
-    await sendMessage({ chat_id:chatId,text:msg,reply_markup:minimalMenuKeyboard() }); return true;
+      ? (qtyEn ? "Invalid quantity. Choose 1–30 for Muse Buff." : "Jumlah tidak valid. Pilih 1–30 untuk Buff Muse.")
+      : (qtyEn ? `Invalid quantity. Maximum ${cap} units per order.` : `Jumlah tidak valid. Maksimal ${cap} unit per pesanan.`);
+    await sendMessage({ chat_id:chatId,text:msg,reply_markup:minimalMenuKeyboard({ locale: qtyLocale }) }); return true;
   }
   if (variant.buyer_field_key === "custom") {
     const config = variant.custom_buyer_fields;
@@ -496,11 +526,12 @@ export async function requestBuyerInput(chatId:number,from:{ id:number },product
     return true;
   }
   if (!await setPendingActionUnlessCreating(String(from.id),chatId,`buyerinput:${productId}:${variantId}:${qty}`)) return true;
+  const inviteEn = (await savedBuyerLocale(from.id)) === "en";
   if (variant.buyer_field_key === "invite_email") {
-    await sendMessage({ chat_id:chatId,text:"Kirim email yang ingin di-invite (contoh: nama@gmail.com). /batal untuk batal.",reply_markup:{ force_reply:true,input_field_placeholder:"nama@gmail.com" } });
+    await sendMessage({ chat_id:chatId,text:inviteEn ? "Send the email you want to invite (example: name@gmail.com). /batal to cancel." : "Kirim email yang ingin di-invite (contoh: nama@gmail.com). /batal untuk batal.",reply_markup:{ force_reply:true,input_field_placeholder:inviteEn ? "name@gmail.com" : "nama@gmail.com" } });
     return true;
   }
-  await sendMessage({ chat_id:chatId,text:"Kirim Kode Invite Muse (6 huruf/angka, case-sensitive; 1–30 = 1–30B token). /batal untuk batal.",reply_markup:{ force_reply:true,input_field_placeholder:"6 huruf/angka" } });
+  await sendMessage({ chat_id:chatId,text:inviteEn ? "Send your Muse Invite Code (6 letters/digits, case-sensitive; 1–30 = 1–30B tokens). /batal to cancel." : "Kirim Kode Invite Muse (6 huruf/angka, case-sensitive; 1–30 = 1–30B token). /batal untuk batal.",reply_markup:{ force_reply:true,input_field_placeholder:inviteEn ? "6 letters/digits" : "6 huruf/angka" } });
   return true;
 }
 
@@ -512,23 +543,26 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
   if (!match) return false;
   const [, productIdRaw, variantIdRaw, step] = match;
   const productId = Number(productIdRaw), variantId = Number(variantIdRaw);
+  const pvLocale = await savedBuyerLocale(from.id);
+  const pvEn = pvLocale === "en";
+  const pvMenu = minimalMenuKeyboard({ locale: pvLocale });
   const variant = await getActiveVariant(variantId);
   if (!variant?.pixelverif_input || variant.product_id !== productId) {
     await clearPixelverifStash(userId);
     await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action).catch(() => {});
-    await sendMessage({ chat_id:chatId,text:"Varian berubah. Silakan pilih ulang dari katalog.",reply_markup:minimalMenuKeyboard() });
+    await sendMessage({ chat_id:chatId,text:pvEn ? "The variant changed. Please select again from the catalog." : "Varian berubah. Silakan pilih ulang dari katalog.",reply_markup:pvMenu });
     return true;
   }
 
   if (step === "email") {
     const emailNormalized = text.trim().toLowerCase();
     if (!PIXELVERIF_GMAIL_REGEX.test(emailNormalized)) {
-      await sendMessage({ chat_id:chatId,text:"Email tidak valid. Kirim alamat @gmail.com yang akan diaktivasi, atau /batal." });
+      await sendMessage({ chat_id:chatId,text:pvEn ? "Invalid email. Send the @gmail.com address to be activated, or /batal." : "Email tidak valid. Kirim alamat @gmail.com yang akan diaktivasi, atau /batal." });
       return true;
     }
     const { isPixelverifEmailBlocked, PIXELVERIF_BLOCKED_EMAIL_MESSAGE } = await import("@/lib/pixelverif/blocklist");
     if (await isPixelverifEmailBlocked(emailNormalized, 3)) {
-      await sendMessage({ chat_id:chatId,text:`${PIXELVERIF_BLOCKED_EMAIL_MESSAGE} Kirim alamat @gmail.com lain, atau /batal.` });
+      await sendMessage({ chat_id:chatId,text:pvEn ? `${PV_BLOCKED_EMAIL_MESSAGE_EN} Send a different @gmail.com address, or /batal.` : `${PIXELVERIF_BLOCKED_EMAIL_MESSAGE} Kirim alamat @gmail.com lain, atau /batal.` });
       return true;
     }
     // Persist encrypted across stateless Workers isolates with a hard 10-minute
@@ -539,7 +573,7 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
       const ok = await saveEncryptedStash(userId, variantId, flowId, { email: emailNormalized, variantId, flowId }, expiresAt);
       if (!ok) throw new Error("stash_unavailable");
     } catch {
-      await sendMessage({ chat_id:chatId,text:"Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:minimalMenuKeyboard() });
+      await sendMessage({ chat_id:chatId,text:pvEn ? "Could not save your input temporarily. Please restart from the catalog." : "Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:pvMenu });
       return true;
     }
     const stored = await execRun("UPDATE telegram_users SET pending_action=?, updated_at=datetime('now') WHERE user_id=? AND pending_action=?",`pvinput:${productId}:${variantId}:password`,userId,user!.pending_action);
@@ -547,22 +581,22 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
       await clearPixelverifStash(userId);
       return true;
     }
-    await sendMessage({ chat_id:chatId,text:"Sekarang kirim <b>password Gmail</b> tersebut. Pesan Anda akan dihapus setelah dibaca.",parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:"Password Gmail" } });
+    await sendMessage({ chat_id:chatId,text:pvEn ? "Now send the <b>Gmail password</b> for that account. Your message will be deleted after it is read." : "Sekarang kirim <b>password Gmail</b> tersebut. Pesan Anda akan dihapus setelah dibaca.",parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:pvEn ? "Gmail password" : "Password Gmail" } });
     return true;
   }
 
   if (step === "password") {
     // Preserve raw password text (no .trim()), matching web checkout schema.
-    if (messageId) await deleteSecretMessage(chatId, messageId);
+    if (messageId) await deleteSecretMessage(chatId, messageId, pvEn);
     if (!text || text.length > 200) {
-      await sendMessage({ chat_id:chatId,text:"Password tidak valid. Kirim ulang password Gmail, atau /batal." });
+      await sendMessage({ chat_id:chatId,text:pvEn ? "Invalid password. Send the Gmail password again, or /batal." : "Password tidak valid. Kirim ulang password Gmail, atau /batal." });
       return true;
     }
     const existing = await loadEncryptedStash(userId, variantId);
     if (!existing) {
       await clearPixelverifStash(userId);
       await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action).catch(() => {});
-      await sendMessage({ chat_id:chatId,text:"Sesi input kedaluwarsa. Silakan ulangi dari katalog.",reply_markup:minimalMenuKeyboard() });
+      await sendMessage({ chat_id:chatId,text:pvEn ? "Input session expired. Please restart from the catalog." : "Sesi input kedaluwarsa. Silakan ulangi dari katalog.",reply_markup:pvMenu });
       return true;
     }
     try {
@@ -578,7 +612,7 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
     } catch {
       await clearPixelverifStash(userId);
       await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action).catch(() => {});
-      await sendMessage({ chat_id:chatId,text:"Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:minimalMenuKeyboard() });
+      await sendMessage({ chat_id:chatId,text:pvEn ? "Could not save your input temporarily. Please restart from the catalog." : "Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:pvMenu });
       return true;
     }
     const stored = await execRun("UPDATE telegram_users SET pending_action=?, updated_at=datetime('now') WHERE user_id=? AND pending_action=?",`pvinput:${productId}:${variantId}:totp`,userId,user!.pending_action);
@@ -586,17 +620,17 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
       await clearPixelverifStash(userId);
       return true;
     }
-    await sendMessage({ chat_id:chatId,text:"Terakhir, kirim <b>kunci setup 2FA</b> (TOTP secret dari aplikasi authenticator, bukan kode 6 digit). Pesan Anda akan dihapus setelah dibaca.",parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:"Kunci setup 2FA" } });
+    await sendMessage({ chat_id:chatId,text:pvEn ? "Lastly, send the <b>2FA setup key</b> (the TOTP secret from your authenticator app, not the 6-digit code). Your message will be deleted after it is read." : "Terakhir, kirim <b>kunci setup 2FA</b> (TOTP secret dari aplikasi authenticator, bukan kode 6 digit). Pesan Anda akan dihapus setelah dibaca.",parse_mode:"HTML",reply_markup:{ force_reply:true,input_field_placeholder:pvEn ? "2FA setup key" : "Kunci setup 2FA" } });
     return true;
   }
 
   // step === "totp"
-  if (messageId) await deleteSecretMessage(chatId, messageId);
+  if (messageId) await deleteSecretMessage(chatId, messageId, pvEn);
   const existing = await loadEncryptedStash(userId, variantId);
   if (!existing || !existing.payload.password) {
     await clearPixelverifStash(userId);
     await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action).catch(() => {});
-    await sendMessage({ chat_id:chatId,text:"Sesi input kedaluwarsa. Silakan ulangi dari katalog.",reply_markup:minimalMenuKeyboard() });
+    await sendMessage({ chat_id:chatId,text:pvEn ? "Input session expired. Please restart from the catalog." : "Sesi input kedaluwarsa. Silakan ulangi dari katalog.",reply_markup:pvMenu });
     return true;
   }
   let fields;
@@ -604,7 +638,7 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
     fields = parsePixelverifInput({ pv_email: existing.payload.email, pv_password: existing.payload.password, pv_totp_secret: text.trim() });
   } catch (error) {
     // Keep the durable stash intact so the buyer can retry the TOTP step across isolates.
-    await sendMessage({ chat_id:chatId,text:`${(error as Error).message} Kirim ulang kunci setup 2FA, atau /batal.` });
+    await sendMessage({ chat_id:chatId,text:pvEn ? `${pixelverifErrorEn((error as Error).message)} Send the 2FA setup key again, or /batal.` : `${(error as Error).message} Kirim ulang kunci setup 2FA, atau /batal.` });
     return true;
   }
   // Persist completed triple in the encrypted stash (10-min TTL matching payq1 offer);
@@ -622,7 +656,7 @@ async function handlePixelverifInput(text:string,chatId:number,from:{ id:number 
   } catch {
     await clearPixelverifStash(userId);
     await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action).catch(() => {});
-    await sendMessage({ chat_id:chatId,text:"Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:minimalMenuKeyboard() });
+    await sendMessage({ chat_id:chatId,text:pvEn ? "Could not save your input temporarily. Please restart from the catalog." : "Sesi input tidak dapat disimpan sementara. Silakan ulangi dari katalog.",reply_markup:pvMenu });
     return true;
   }
   const claim = await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",userId,user!.pending_action);
@@ -681,7 +715,7 @@ async function handleCustomBuyerInput(
   // Immediately delete user's chat message on password steps, before validation,
   // matching Pixel Verification's secret-handling invariant.
   if (field.type === "password" && messageId) {
-    await deleteSecretMessage(chatId, messageId);
+    await deleteSecretMessage(chatId, messageId, en);
   }
 
   const existing = await loadEncryptedCustomStash(userId, variantId, qty);
@@ -862,6 +896,7 @@ export async function handleBuyerInput(text:string,chatId:number,from:{ id:numbe
   const variantId = Number(match[2]);
   const qty = Number(match[3]);
   const variant = await getActiveVariant(variantId);
+  const inputEn = (await savedBuyerLocale(from.id)) === "en";
   let validated: BuyerFields;
   try {
     if (!variant?.buyer_field_key || variant.pixelverif_input || variant.product_id !== productId) throw new Error("stale");
@@ -871,8 +906,12 @@ export async function handleBuyerInput(text:string,chatId:number,from:{ id:numbe
     validated = validateBuyerFields(variant, candidate, qty);
   } catch {
     const errText = variant?.buyer_field_key === "invite_email"
-      ? "Format email tidak valid atau varian berubah. Kirim email yang ingin di-invite (contoh: nama@gmail.com), atau /batal."
-      : "Kode tidak valid atau varian berubah. Kirim 6 huruf/angka ASCII, atau /batal.";
+      ? (inputEn
+        ? "Invalid email format or the variant changed. Send the email you want to invite (example: name@gmail.com), or /batal."
+        : "Format email tidak valid atau varian berubah. Kirim email yang ingin di-invite (contoh: nama@gmail.com), atau /batal.")
+      : (inputEn
+        ? "Invalid code or the variant changed. Send 6 ASCII letters/digits, or /batal."
+        : "Kode tidak valid atau varian berubah. Kirim 6 huruf/angka ASCII, atau /batal.");
     await sendMessage({ chat_id:chatId,text:errText }); return true;
   }
   const claim = await execRun("UPDATE telegram_users SET pending_action=NULL WHERE user_id=? AND pending_action=?",String(from.id),user!.pending_action);

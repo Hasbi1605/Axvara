@@ -4,6 +4,13 @@
 // navigasi (NavigationProgress) SEKALIGUS state loading di halaman itu
 // sendiri, jadi peralihan skeleton → skeleton → konten tidak melompat.
 import { SLOW_MS, useLoadingStage } from "@/hooks/useLoadingStage";
+import { useDisplayLocale } from "@/hooks/useDisplayPrices";
+
+/** Pilih salinan ID/EN dari locale tampilan (default ID tanpa provider). */
+function useText(): (id: string, en: string) => string {
+  const locale = useDisplayLocale();
+  return (id, en) => (locale === "en" ? en : id);
+}
 
 export function Bone({ className = "" }: { className?: string }) {
   return <div aria-hidden className={`ax-skeleton ${className}`} />;
@@ -30,13 +37,14 @@ export function BrandMini({ label, mark = "/brand/axvara-mark.svg" }: { label: s
 }
 
 /** Muncul setelah 8 dtk menunggu agar layar tidak terlihat macet tanpa kabar. */
-export function SlowNetworkHint({ active = true, message = "Koneksi sepertinya lambat — halaman masih dimuat, jangan ditutup." }: { active?: boolean; message?: string }) {
+export function SlowNetworkHint({ active = true, message }: { active?: boolean; message?: string }) {
+  const text = useText();
   const stage = useLoadingStage(active, [SLOW_MS]);
   if (stage < 1) return null;
   return (
     <p role="status" className="mt-4 flex items-center justify-center gap-2 text-center text-xs text-[#FFD66B]/90">
       <InlineSpinner className="w-3.5 h-3.5" />
-      {message}
+      {message ?? text("Koneksi sepertinya lambat — halaman masih dimuat, jangan ditutup.", "Your connection seems slow — the page is still loading, please keep it open.")}
     </p>
   );
 }
@@ -46,8 +54,9 @@ function Status({ label }: { label: string }) {
 }
 
 export function CatalogGridSkeleton({ count = 8, className = "mt-6" }: { count?: number; className?: string }) {
+  const text = useText();
   return (
-    <div className={`${className} grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5`} aria-label="Memuat katalog">
+    <div className={`${className} grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5`} aria-label={text("Memuat katalog", "Loading catalog")}>
       {Array.from({ length: count }, (_, index) => (
         <div key={index} className="ax-glass-card rounded-[16px] sm:rounded-[22px] p-1.5 sm:p-2">
           <Bone className="aspect-[4/3] rounded-[12px] sm:rounded-[16px]" />
@@ -64,9 +73,10 @@ export function CatalogGridSkeleton({ count = 8, className = "mt-6" }: { count?:
 }
 
 export function HomeSkeleton({ slowHint = true }: { slowHint?: boolean }) {
+  const text = useText();
   return (
     <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-10">
-      <Status label="Memuat beranda…" />
+      <Status label={text("Memuat beranda…", "Loading home…")} />
       <div className="max-w-3xl space-y-3">
         <Bone className="h-10 sm:h-14 w-[85%] rounded-2xl" />
         <Bone className="h-10 sm:h-14 w-[70%] rounded-2xl" />
@@ -82,9 +92,10 @@ export function HomeSkeleton({ slowHint = true }: { slowHint?: boolean }) {
 }
 
 export function ProductDetailSkeleton({ slowHint = true }: { slowHint?: boolean }) {
+  const text = useText();
   return (
     <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 py-6 sm:py-8" aria-busy="true">
-      <Status label="Memuat detail produk…" />
+      <Status label={text("Memuat detail produk…", "Loading product details…")} />
       <Bone className="h-5 w-24 rounded-full" />
       <div className="mt-6 grid lg:grid-cols-[1fr_38%] xl:grid-cols-[1fr_minmax(360px,420px)] gap-6 lg:gap-8 items-start">
         <div className="ax-glass-card rounded-[24px] p-2 sm:p-3">
@@ -106,7 +117,9 @@ export function ProductDetailSkeleton({ slowHint = true }: { slowHint?: boolean 
   );
 }
 
-export function CheckoutSkeleton({ label = "Memuat checkout…", slowHint = true }: { label?: string; slowHint?: boolean }) {
+export function CheckoutSkeleton({ label, slowHint = true }: { label?: string; slowHint?: boolean }) {
+  const text = useText();
+  label ??= text("Memuat checkout…", "Loading checkout…");
   return (
     <div className="mx-auto max-w-[1100px] px-4 sm:px-6 lg:px-8 py-6 sm:py-8" aria-busy="true">
       <Status label={label} />
@@ -133,7 +146,9 @@ export function CheckoutSkeleton({ label = "Memuat checkout…", slowHint = true
   );
 }
 
-export function OrderStatusSkeleton({ label = "Memuat pesanan…", slowHint = true }: { label?: string; slowHint?: boolean }) {
+export function OrderStatusSkeleton({ label, slowHint = true }: { label?: string; slowHint?: boolean }) {
+  const text = useText();
+  label ??= text("Memuat pesanan…", "Loading order…");
   return (
     <div className="mx-auto max-w-[640px] px-4 py-10 sm:px-6" aria-busy="true">
       <div className="ax-glass-card rounded-[28px] p-6 sm:p-8 flex flex-col items-center">
@@ -143,16 +158,17 @@ export function OrderStatusSkeleton({ label = "Memuat pesanan…", slowHint = tr
         <Bone className="mt-3 h-7 w-52 rounded-full" />
         <Bone className="mt-6 aspect-square w-full max-w-[300px] rounded-2xl" />
         <p role="status" className="mt-5 flex items-center gap-2 text-sm text-white/55"><InlineSpinner />{label}</p>
-        {slowHint && <SlowNetworkHint message="Koneksi sepertinya lambat — status pesanan masih dimuat, jangan ditutup." />}
+        {slowHint && <SlowNetworkHint message={text("Koneksi sepertinya lambat — status pesanan masih dimuat, jangan ditutup.", "Your connection seems slow — the order status is still loading, please keep this page open.")} />}
       </div>
     </div>
   );
 }
 
 export function ContentPageSkeleton({ slowHint = true }: { slowHint?: boolean }) {
+  const text = useText();
   return (
     <div className="mx-auto max-w-[920px] px-4 py-10 sm:px-6 sm:py-14" aria-busy="true">
-      <Status label="Memuat halaman…" />
+      <Status label={text("Memuat halaman…", "Loading page…")} />
       <Bone className="h-9 w-[60%] rounded-2xl" />
       <Bone className="mt-4 h-4 w-[80%] rounded-full" />
       <Bone className="mt-2 h-4 w-[55%] rounded-full" />
@@ -168,9 +184,10 @@ const CONTENT_ROUTES = ["/artikel", "/lacak-pesanan", "/cara-order", "/garansi-r
 
 /** Skeleton katalog Pedia: grid kartu bergambar 16:10 (bentuk ProductCard baru). */
 export function PediaCatalogSkeleton({ count = 6 }: { count?: number }) {
+  const text = useText();
   return (
     <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-10" aria-busy="true">
-      <Status label="Memuat AXVARA Pedia…" />
+      <Status label={text("Memuat AXVARA Pedia…", "Loading AXVARA Pedia…")} />
       <div className="max-w-3xl space-y-3">
         <Bone className="h-10 sm:h-14 w-[80%] rounded-2xl" />
         <Bone className="h-10 sm:h-14 w-[55%] rounded-2xl" />
@@ -195,7 +212,9 @@ export function PediaCatalogSkeleton({ count = 6 }: { count?: number }) {
 }
 
 /** Skeleton halaman order/pesanan Pedia (kerangka kartu status Market). */
-export function PediaOrderSkeleton({ label = "Memuat pesanan…" }: { label?: string }) {
+export function PediaOrderSkeleton({ label }: { label?: string }) {
+  const text = useText();
+  label ??= text("Memuat pesanan…", "Loading order…");
   return (
     <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 pt-6" aria-busy="true">
       <div className="mx-auto max-w-xl">

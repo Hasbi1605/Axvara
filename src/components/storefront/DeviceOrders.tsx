@@ -15,6 +15,7 @@ import { readLocalOrders, removeLocalOrder, settleLocalOrder, type LocalOrder } 
 import { asPayLocale, normalizePaymentView, resumeAmount, resumeInfo, type PayLocale, type PaymentView } from "@/lib/payment-ui";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { orderCopy } from "@/lib/i18n/order-copy";
+import { productDisplayName } from "@/lib/i18n/product-name";
 
 export const DEVICE_ORDERS_MAX = 5;
 const MAX_AGE_MS = 30 * 24 * 60 * 60_000;
@@ -135,7 +136,7 @@ export function DeviceOrders() {
         {rows.map(({ local, live }) => {
           const liveOk = live !== "loading" && live !== "error" ? live : null;
           const view = deviceOrderStatus(live, liveOk?.locale ?? locale);
-          const items = (local.items ?? []).map((item) => `${item.name ?? "Produk"} ×${Math.max(1, Number(item.qty ?? 1) || 1)}`).join(", ") || t.itemFallback;
+          const items = (local.items ?? []).map((item) => `${productDisplayName({ name: item.name ?? (locale === "en" ? "Product" : "Produk"), nameEn: (item as { nameEn?: string | null }).nameEn }, locale)} ×${Math.max(1, Number(item.qty ?? 1) || 1)}`).join(", ") || t.itemFallback;
           const total = liveOk && liveOk.total != null ? liveOk.total : Number(local.subtotal ?? 0);
           // Jumlah dalam mata uang ASLI pesanan: crypto = USD server (teks persis), gateway = total akhir bila ada; QRIS tetap Rupiah.
           const amountText = liveOk?.payment ? resumeAmount(liveOk.payment, Number(liveOk.subtotal ?? local.subtotal ?? 0), liveOk.locale ?? "id").text : formatRupiah(total);

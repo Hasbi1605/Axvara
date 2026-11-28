@@ -467,6 +467,11 @@ export function variantLabelDuration(v: VariantLabelInput): string | null {
 export function formatVariantLabel(v: VariantLabelInput, locale: Locale = "id"): string {
   const label = String(v.label || "").trim();
   const duration = variantLabelDuration(v);
+  if (locale === "en" && duration) {
+    const en = translateVariantLabel(label, "en");
+    const enDuration = translateVariantLabel(duration, "en");
+    if (en.toLowerCase().includes(enDuration.toLowerCase())) return en;
+  }
   return translateVariantLabel(duration ? `${label} - ${duration}` : label, locale);
 }
 

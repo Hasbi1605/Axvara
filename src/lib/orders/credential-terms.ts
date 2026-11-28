@@ -17,6 +17,7 @@
 
 import type { DatabaseAccess } from "@/lib/db-access";
 import type { VariantCopy } from "@/lib/product-copy/format";
+import type { Locale } from "@/lib/i18n/locale";
 import { resolveVariantCopy } from "@/lib/product-copy/resolve";
 import { sanitizeSupplierCopy } from "@/lib/product-copy/sanitize";
 import { mergeProductCopy, parseProductDescription } from "@/lib/product-copy/format";
@@ -48,6 +49,7 @@ export type CredentialTermsByIndex = Map<number, VariantCopy>;
 export async function resolveCredentialTermsByItem(
   orderCode: string,
   db: DatabaseAccess,
+  locale: Locale = "id",
 ): Promise<CredentialTermsByIndex> {
   const out: CredentialTermsByIndex = new Map();
   const order = await db
@@ -63,7 +65,7 @@ export async function resolveCredentialTermsByItem(
     if(!byIndex.has(0)&&Number(order.variant_id)>0)byIndex.set(0,Number(order.variant_id));
   }
   const uniqueIds = [...new Set(byIndex.values())];
-  const copyByVariant = await resolveCredentialTermsForVariants(uniqueIds, db);
+  const copyByVariant = await resolveCredentialTermsForVariants(uniqueIds, db, locale);
   byIndex.forEach((vid, index) => {
     const copy = copyByVariant.get(vid);
     if (copy) out.set(index, copy);
@@ -75,6 +77,7 @@ export async function resolveCredentialTermsByItem(
 export async function resolveCredentialTermsForVariants(
   variantIds: number[],
   db: DatabaseAccess,
+  locale: Locale = "id",
 ): Promise<Map<number, VariantCopy>> {
   const out = new Map<number, VariantCopy>();
   const uniqueIds = [...new Set(variantIds.filter(id => Number.isSafeInteger(id) && id > 0))];
@@ -83,6 +86,7 @@ export async function resolveCredentialTermsForVariants(
     .queryAll(
       `SELECT pv.id AS variant_id,
               pv.admin_terms, pv.admin_activation, pv.admin_copy_fingerprint,
+              pv.admin_terms_en, pv.admin_activation_en,
               p.description, p.admin_description_override,
               wv.wr_terms AS wr_terms, wv.wr_delivery_terms AS wr_delivery_terms,
               sp.sk_description AS sk_description, sp.sk_seller_note AS sk_seller_note
@@ -102,7 +106,9 @@ export async function resolveCredentialTermsForVariants(
       terms: row.admin_terms as string | null,
       activation: row.admin_activation as string | null,
       fingerprint: row.admin_copy_fingerprint as string | null,
-    });
+      termsEn: row.admin_terms_en as string | null,
+      activationEn: row.admin_activation_en as string | null,
+    }, locale);
     return { row, vid, variantCopy };
   });
   const links = resolved.some((item) => item.variantCopy?.source === "pemasok")

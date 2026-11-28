@@ -311,7 +311,7 @@ export async function sendSkCredentialTelegram(
   if (!ciphertext || !iv) throw new Error("sk_credential_empty");
 
   const order = await db
-    .queryFirst(`SELECT items, telegram_user_id, telegram_chat_id FROM orders WHERE code=?`, code)
+    .queryFirst(`SELECT items, locale, telegram_user_id, telegram_chat_id FROM orders WHERE code=?`, code)
     .catch(() => null);
   if (!order) throw new Error("order_not_found");
   const { telegramPrivateTargets, sendTelegramCredential } = await import("@/lib/telegram/credential-delivery");
@@ -327,11 +327,13 @@ export async function sendSkCredentialTelegram(
   const { resolveCredentialTermsForVariants } = await import("@/lib/orders/credential-terms");
   const label = orderLineLabel(order.items, Number(item.item_index ?? 0));
   try {
-    const copies = await resolveCredentialTermsForVariants([Number(item.variant_id)], db);
+    const { normalizeLocale } = await import("@/lib/i18n/locale");
+    const locale = normalizeLocale(order.locale);
+    const copies = await resolveCredentialTermsForVariants([Number(item.variant_id)], db, locale);
     // Target berurutan + fallback (lihat credential-delivery.ts).
     const sent = await sendTelegramCredential(
       order,
-      credentialMessages({ orderCode: code, productName: label, plaintext: plaintext || "(detail kosong — hubungi admin)", copy: copies.get(Number(item.variant_id)) }),
+      credentialMessages({ orderCode: code, productName: label, plaintext: plaintext || (locale === "en" ? "(details empty — contact admin)" : "(detail kosong — hubungi admin)"), copy: copies.get(Number(item.variant_id)), locale }),
       db,
     );
     await settleNotice(db, key, true, sent.messageId || undefined);

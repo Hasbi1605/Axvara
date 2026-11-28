@@ -1,6 +1,7 @@
 // src/lib/warranty-policy.ts — Canonical warranty policy for all channels
 // Single source of truth. Telegram and WhatsApp formatters produce
 // channel-appropriate markup from the same content.
+import type { Locale } from "@/lib/i18n/locale";
 
 export const warrantyTerms = {
   intro: "AXVARA adalah third-party store, BUKAN official store dan tidak terafiliasi dengan brand manapun.",
@@ -71,13 +72,57 @@ export const warrantyClaimRules = [
   },
 ];
 
+/** Buyer-facing EN copy of `warrantyClaimRules` (same six rules, same limits). */
+export const warrantyClaimRulesEn = [
+  {
+    title: "Warranty is provided as a replacement / repair.",
+    detail: `${marketWarrantyClaimEn.notes[1]} ${marketRefundNotice.en}`,
+  },
+  {
+    title: "You must include the invoice or order proof and a screenshot of the issue.",
+    detail: "No proof = claim rejected.",
+  },
+  {
+    title: "Claims are only valid during the active warranty period stated in the product description,",
+    detail: "counted from the time the product was delivered.",
+  },
+  {
+    title: "Warranty is VOID if:",
+    detail: "the password/email is changed without permission, multiple devices/IPs log in at the same time, the usage rules in the description are violated, the account is suspended because of a user violation, or the order has already been confirmed as completed.",
+  },
+  {
+    title: marketWarrantyClaimEn.notes[0],
+    detail: "Please wait in the queue.",
+  },
+  {
+    title: "One order = one claim,",
+    detail: "except 30-day products (max 2–3 replacements, see the description).",
+  },
+];
+
 // ---- Telegram HTML formatter ----
 
-export function formatWarrantyTelegram(): string {
-  return [formatWarrantyTermsTelegram(), "", formatWarrantyClaimsTelegram()].join("\n");
+export function formatWarrantyTelegram(locale: Locale = "id"): string {
+  return [formatWarrantyTermsTelegram(locale), "", formatWarrantyClaimsTelegram(locale)].join("\n");
 }
 
-export function formatWarrantyTermsTelegram(): string {
+export function formatWarrantyTermsTelegram(locale: Locale = "id"): string {
+  if (locale === "en") {
+    return [
+      "📜 <b>AXVARA TERMS — READ BEFORE BUYING</b>",
+      "━━━━━━━━━━━━━━━━━━━━━",
+      "",
+      `AXVARA is a <b>third-party store, NOT an official store</b>, and is not affiliated with any brand.`,
+      "",
+      `Prices here are much cheaper, but there is <b>no 100% permanent warranty.</b> If the official party changes its system/policy, the product may be affected at any time.`,
+      "",
+      `AXVARA warranty <b>still applies, but varies: 1×24 hours to 30 days</b> depending on the product you choose. Different warranty = different price.`,
+      "",
+      `Choose a product that fits your needs &amp; warranty expectations. <b>DYOR, DWYOR.</b>`,
+      "",
+      `By continuing to buy = you <b>UNDERSTAND &amp; AGREE</b> to these terms. Thank you 🙏`,
+    ].join("\n");
+  }
   return [
     "📜 <b>KETENTUAN AXVARA — WAJIB BACA SEBELUM BELI</b>",
     "━━━━━━━━━━━━━━━━━━━━━",
@@ -94,16 +139,19 @@ export function formatWarrantyTermsTelegram(): string {
   ].join("\n");
 }
 
-export function formatWarrantyClaimsTelegram(): string {
+export function formatWarrantyClaimsTelegram(locale: Locale = "id"): string {
+  const en = locale === "en";
+  const rules = en ? warrantyClaimRulesEn : warrantyClaimRules;
   const lines = [
-    "🛡 <b>SYARAT KLAIM GARANSI</b>",
+    en ? "🛡 <b>WARRANTY CLAIM TERMS</b>" : "🛡 <b>SYARAT KLAIM GARANSI</b>",
     "━━━━━━━━━━━━━━━━━━━━━",
     "",
   ];
   const emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"];
-  warrantyClaimRules.forEach((rule, i) => {
-    lines.push(`${emojis[i]} ${rule.title.includes("BUKAN") || rule.title.includes("HANGUS") ? `<b>${rule.title}</b>` : rule.title} ${rule.detail}`);
-    if (i < warrantyClaimRules.length - 1) lines.push("");
+  rules.forEach((rule, i) => {
+    const bold = en ? rule.title.includes("VOID") : rule.title.includes("BUKAN") || rule.title.includes("HANGUS");
+    lines.push(`${emojis[i]} ${bold ? `<b>${rule.title}</b>` : rule.title} ${rule.detail}`);
+    if (i < rules.length - 1) lines.push("");
   });
   return lines.join("\n");
 }

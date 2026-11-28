@@ -72,7 +72,7 @@ const OFFICE_PACKAGE = [
   LIFETIME,
   "Can be reinstalled multiple times",
 ];
-const OFFICE_WARRANTY = "OneDrive is only a bonus: OneDrive issues are outside our responsibility, keep important files offline";
+const ONEDRIVE_BONUS = "OneDrive is only a bonus: OneDrive issues are outside our responsibility, keep important files offline";
 const OFFICE_APPS = [
   "Office already installed? Log in directly in Word",
   "On a tablet or phone, download Microsoft 365 from the App Store or Play Store",
@@ -472,8 +472,7 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
   },
   "1q6ymq7voq1": {
     paket: OFFICE_PACKAGE,
-    aturan: [maxUse(5)],
-    garansi: [OFFICE_WARRANTY],
+    aturan: [maxUse(5), ONEDRIVE_BONUS],
     langkah: [
       "Open axvara.tech/go/office-login",
       "Enter the email and password we send",
@@ -486,16 +485,14 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
   "1h1cv30d09z": {
     paket: OFFICE_PACKAGE,
     proses: ["Send your chosen username to the admin via WhatsApp after ordering"],
-    aturan: [maxUse(5)],
-    garansi: [OFFICE_WARRANTY],
+    aturan: [maxUse(5), ONEDRIVE_BONUS],
     langkah: OFFICE_APPS,
     catatan: [OFFICE_TUTORIAL],
   },
   "afyqev2tjv": {
     paket: OFFICE_PACKAGE,
     proses: ["Send your chosen username to the admin via WhatsApp after ordering"],
-    aturan: [maxUse(5)],
-    garansi: [OFFICE_WARRANTY],
+    aturan: [maxUse(5), ONEDRIVE_BONUS],
     langkah: OFFICE_APPS,
     catatan: [OFFICE_TUTORIAL],
   },
@@ -814,7 +811,6 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
   "gzz7rpib4v": {
     paket: [
       "Private Netflix account from the admin, duration 28-30 days counted as 1 month",
-      "Legal account with full warranty",
       "You may change the profile name and its PIN",
     ],
     aturan: [
@@ -823,7 +819,7 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
       "Before logging in you must clear data or reinstall the Netflix app, then change network",
       "Login in a browser: clear cookies first at www.netflix.com/clearcookies, then open www.netflix.com/youraccount",
     ],
-    garansi: ["Full warranty until the active period ends"],
+    garansi: ["Legal account with full warranty", "Full warranty until the active period ends"],
     grupLangkah: [
       { judul: "Get the access code", langkah: [NETFLIX_MAILBOX, NETFLIX_GUIDE] },
       { judul: "Login on phone", langkah: ["Reinstall the app or clear its data", "Change network, then log in"] },
@@ -905,14 +901,13 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
   "22guuit2j3f": {
     paket: [
       "CapCut sharing account from the admin for 2 users, 7-day duration",
-      "Legal account with warranty",
     ],
     aturan: [
       "Log in using the account provided",
       "You must reinstall the app first before logging in",
       "Log in on 1 device only; caught with multiple logins and it can be banned",
     ],
-    garansi: ["Warranty applies under the store terms during the active period"],
+    garansi: ["Legal account with warranty", "Warranty applies under the store terms during the active period"],
     langkah: [
       "Reinstall the CapCut app before logging in",
       "Log in using the account provided, on 1 device only",
@@ -956,7 +951,6 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
     paket: [
       "Private Prime Video account from the admin, 5 profiles",
       "Active period 25-30 days counted as 1 month",
-      "Legal account with warranty",
     ],
     aturan: [
       "Do not change the account region or tamper with payment while premium",
@@ -965,7 +959,7 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
       "Hit age verification? Create a new profile first; if it still happens, enter 1999/01/01",
       "Access email via axvara.tech/go/mail-olies",
     ],
-    garansi: ["Warranty applies during the active period under the store terms"],
+    garansi: ["Legal account with warranty", "Warranty applies during the active period under the store terms"],
     langkah: [
       "Log in with the account from the admin; access email via axvara.tech/go/mail-olies",
       "Hit age verification? Create a new profile first, or enter 1999/01/01",
@@ -975,7 +969,6 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
     paket: [
       "Prime Video sharing account from the admin, 1 profile",
       "Active period 25-30 days counted as 1 month",
-      "Legal account with warranty",
     ],
     aturan: [
       "Do not change the account region or tamper with payment while premium",
@@ -984,7 +977,7 @@ export const CURATED_VARIANT_COPY_EN: Record<string, CuratedVariantCopyEn> = {
       "Hit age verification? Create a new profile first; if it still happens, enter 1999/01/01",
       "Access email via axvara.tech/go/mail-olies",
     ],
-    garansi: ["Warranty applies during the active period under the store terms"],
+    garansi: ["Legal account with warranty", "Warranty applies during the active period under the store terms"],
     langkah: [
       "Log in with the account from the admin; access email via axvara.tech/go/mail-olies",
       "Hit age verification? Create a new profile first, or enter 1999/01/01",

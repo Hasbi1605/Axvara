@@ -30,14 +30,14 @@ export function helpMessage(opts?: { locale?: Locale }): string {
 // WARRANTY & CLAIMS
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-export function warrantyTermsMessage(): string {
-  return formatWarrantyTermsTelegram();
+export function warrantyTermsMessage(opts?: { locale?: Locale }): string {
+  return formatWarrantyTermsTelegram(opts?.locale ?? "id");
 }
 
-export function warrantyClaimMessage(): string {
-  return formatWarrantyClaimsTelegram();
+export function warrantyClaimMessage(opts?: { locale?: Locale }): string {
+  return formatWarrantyClaimsTelegram(opts?.locale ?? "id");
 }
 
-export function warrantyFullMessage(): string {
-  return [warrantyTermsMessage(), "", warrantyClaimMessage()].join("\n");
+export function warrantyFullMessage(opts?: { locale?: Locale }): string {
+  return [warrantyTermsMessage(opts), "", warrantyClaimMessage(opts)].join("\n");
 }

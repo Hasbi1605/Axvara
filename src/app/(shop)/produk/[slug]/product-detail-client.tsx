@@ -24,6 +24,7 @@ import { useDisplayPrices } from "@/hooks/useDisplayPrices";
 import { catalogCopy, catalogDeliveryBadge, catalogWarranty, localizedProductDescription } from "@/lib/i18n/catalog-copy";
 import { marketCategoryName } from "@/lib/i18n/market-categories";
 import { badgeLabel } from "@/lib/i18n/badge-copy";
+import { checkoutMessage } from "@/lib/i18n/checkout-copy";
 import { productDisplayName } from "@/lib/i18n/product-name";
 import { Price, PriceNote } from "@/components/storefront/Price";
 
@@ -314,7 +315,7 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
   if (detailError) {
     return (
       <div className="mx-auto max-w-[640px] px-4 py-16 text-center">
-        <p className="text-red-300 text-sm bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 inline-block">{t.loadFailed(detailError)}</p>
+        <p className="text-red-300 text-sm bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 inline-block">{t.loadFailed(checkoutMessage(detailError, prices.locale))}</p>
         <div className="mt-4 flex justify-center gap-3">
           <button onClick={()=> location.reload()} className="h-9 px-4 rounded-full bg-white text-[#070a1e] text-sm font-bold">{t.reload}</button>
           <Link prefetch={false} href="/" className="h-9 px-4 rounded-full ax-glass-card text-sm inline-flex items-center">{t.back}</Link>

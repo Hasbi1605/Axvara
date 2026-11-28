@@ -39,6 +39,9 @@ function seed(id = 1, supplier: "WR" | "SK" = "WR", override = true) {
   }
   return supplierFingerprint(terms, null);
 }
+function seenCount() {
+  return Number(fx.sql.prepare("SELECT COUNT(*) AS n FROM supplier_copy_seen").get()?.n ?? 0);
+}
 function setting(key: string) {
   return fx.sql.prepare("SELECT value FROM store_settings WHERE key=?").get(key)?.value;
 }
@@ -48,7 +51,7 @@ function setSetting(key: string, value: string) {
 const run = (now = t0) => checkCopyReviewChanges(createDatabaseAccess(fx.db), now);
 
 describe("copy review Telegram alerts", () => {
-  it("alerts changed WR overrides + reviewed SK text in one message and <=4 statements, ignoring raw/inactive/archived/manual variants", async () => {
+  it("alerts changed WR overrides + reviewed SK text in one message and <=5 statements, ignoring raw/inactive/archived/manual variants", async () => {
     const wrKey = seed();
     const skKey = seed(2, "SK", false);
     for (let id = 3; id <= 7; id++) seed(id);
@@ -57,14 +60,16 @@ describe("copy review Telegram alerts", () => {
       UPDATE products SET is_active=0 WHERE id=5;
       UPDATE products SET is_active=0,archived_at=datetime('now') WHERE id=6;
       UPDATE product_variants SET wr_variant_id=NULL WHERE id=7;`);
-    const b = createBudgetedDatabase(4, 0, fx.db);
+    const b = createBudgetedDatabase(5, 0, fx.db);
     const reads = vi.spyOn(b.access, "queryAll");
     vi.mocked(sendMessage).mockImplementationOnce(async () => {
       expect(setting(alertedKey)).toBeUndefined(); // persist additions only after success
+      expect(seenCount()).toBe(0);
       return { ok: true };
     });
     expect(await checkCopyReviewChanges(b.access, t0)).toEqual({ checked: true, changed: 2, alerted: 2 });
-    expect(b.used).toBe(4);
+    expect(b.used).toBe(5); // settings, CAS, joined SELECT, dedupe map, seen snapshot
+    expect(seenCount()).toBe(3); // every active supplier variant (1, 2 and the raw 3) is seeded silently
     expect(reads).toHaveBeenCalledTimes(2); // settings + one joined variants SELECT
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
       chat_id: "-1000", disable_web_page_preview: true,
@@ -78,7 +83,7 @@ describe("copy review Telegram alerts", () => {
     seed();
     await run();
     expect(await run(t0 + windowMs - 1)).toEqual({ checked: false, skipped: "interval" });
-    const b = createBudgetedDatabase(4, 0, fx.db);
+    const b = createBudgetedDatabase(5, 0, fx.db);
     expect(await checkCopyReviewChanges(b.access, t0 + windowMs)).toEqual({ checked: true, changed: 1, alerted: 0 });
     expect(b.used).toBe(3);
     expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -88,9 +93,9 @@ describe("copy review Telegram alerts", () => {
     seed(); seed(2, "SK", false);
     await run();
     fx.sql.exec("UPDATE sk_products SET sk_seller_note='New activation instructions' WHERE sk_variant_id='sk-2'");
-    expect(await run(t0 + windowMs)).toEqual({ checked: true, changed: 2, alerted: 1 });
+    expect(await run(t0 + windowMs)).toEqual({ checked: true, changed: 2, alerted: 1, supplier_changed: 1 });
     expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(sendMessage).mock.calls[1][0].text).toContain("(1 varian)\n• Product 2 — Variant 2 (SK)");
+    expect(vi.mocked(sendMessage).mock.calls[1][0].text).toContain("(1 varian)\n• Product 2 — Variant 2 (SK)\n  + New activation instructions");
     expect(JSON.parse(String(setting(alertedKey)))[2]).toBe(supplierFingerprint("Supplier terms 2", "New activation instructions"));
   });
 
@@ -104,7 +109,7 @@ describe("copy review Telegram alerts", () => {
     expect(setting(alertedKey)).toBe("{}");
     expect(sendMessage).toHaveBeenCalledTimes(1);
     fx.sql.exec("UPDATE wr_variants SET wr_terms='Updated after review' WHERE wr_variant_id='wr-1'");
-    expect(await run(t0 + 2 * windowMs)).toEqual({ checked: true, changed: 1, alerted: 1 });
+    expect(await run(t0 + 2 * windowMs)).toEqual({ checked: true, changed: 1, alerted: 1, supplier_changed: 1 });
   });
 
   it.each(["rejected", "throws"])("Telegram %s leaves the entire map unchanged and retries next window", async (failure) => {
@@ -121,7 +126,7 @@ describe("copy review Telegram alerts", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it("skips before any DB work when fewer than four statements remain", async () => {
+  it("skips before any DB work when fewer than five statements remain", async () => {
     seed();
     const b = createBudgetedDatabase(5, 2, fx.db);
     expect(await checkCopyReviewChanges(b.access, t0)).toEqual({ checked: false, skipped: "query_budget" });

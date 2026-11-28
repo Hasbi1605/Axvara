@@ -31,6 +31,7 @@ import { checkoutApprovalTag } from "@/lib/telegram/checkout-approval";
 import { resolveVariantCopy, adminCopyOf } from "@/lib/product-copy/resolve";
 import { sanitizeSupplierCopy } from "@/lib/product-copy/sanitize";
 import { mergeProductCopy, parseProductDescription, copySectionTitles } from "@/lib/product-copy/format";
+import { contentTokens, nearDuplicateShorter, tokensSubset } from "@/lib/product-copy/lines";
 import { loadActiveSupplierLinkMap } from "@/lib/supplier-links";
 import { localizedProductDescription, catalogWarranty } from "@/lib/i18n/catalog-copy";
 import { productDisplayName } from "@/lib/i18n/product-name";
@@ -407,7 +408,7 @@ function copyLineDedupeKey(text: string): string {
     .trim();
 }
 
-function buildReviewCopySections(params: {
+export function buildReviewCopySections(params: {
   locale: Locale;
   variant: NonNullable<Awaited<ReturnType<typeof getActiveVariant>>>;
   merged: ReturnType<typeof mergeProductCopy>;
@@ -424,11 +425,29 @@ function buildReviewCopySections(params: {
   };
 
   const pkgLines: string[] = [];
+  // Detail paket + proses digabung; baris yang hampir sama (mis. undangan Canva
+  // ada di paket dan proses) cukup tampil sekali, versi proses diutamakan.
+  const pkgMerged: { line: string; tokens: Set<string>; source: "paket" | "proses" }[] = [];
   for (const sec of merged.sections) {
     if (sec.kind === "paket" || sec.kind === "proses") {
-      for (const item of sec.items) addUnique(pkgLines, item, true);
+      for (const item of sec.items) {
+        const scratch: string[] = [];
+        addUnique(scratch, item, true);
+        if (scratch.length) pkgMerged.push({ line: scratch[0], tokens: contentTokens(item), source: sec.kind });
+      }
     }
   }
+  const pkgDropped = new Set<number>();
+  for (let i = 0; i < pkgMerged.length; i++) {
+    for (let j = i + 1; j < pkgMerged.length; j++) {
+      if (pkgDropped.has(i) || pkgDropped.has(j)) continue;
+      const shorter = nearDuplicateShorter(pkgMerged[i].tokens, pkgMerged[j].tokens);
+      if (shorter === null) continue;
+      if (pkgMerged[i].source !== pkgMerged[j].source) pkgDropped.add(pkgMerged[i].source === "paket" ? i : j);
+      else pkgDropped.add(shorter === 0 ? i : j);
+    }
+  }
+  pkgMerged.forEach((entry, i) => { if (!pkgDropped.has(i)) pkgLines.push(entry.line); });
   // Fall back to product description bullets ONLY when the variant has no
   // package/process detail of its own; never show both.
   if (pkgLines.length === 0) {
@@ -490,13 +509,33 @@ function buildReviewCopySections(params: {
   }
 
   const warrantyLines: string[] = [];
+  let wLabel: string | null = null;
   if (variant.warranty_type && variant.warranty_type !== "none") {
-    const wLabel = locale === "en" ? catalogWarranty(variant, "en") : buyerWarrantyLabel(variant);
-    if (wLabel) addUnique(warrantyLines, wLabel, true);
+    wLabel = (locale === "en" ? catalogWarranty(variant, "en") : buyerWarrantyLabel(variant)) || null;
   }
+  // Label garansi varian dan butir garansi sering sama ("Full warranty 1 month"
+  // vs "Full warranty for 1 month"): yang isinya termuat di yang lain dibuang,
+  // yang lebih informatif dipertahankan.
+  const droppedWarrantyItems = new Set<string>();
+  let dropLabel = false;
+  if (wLabel) {
+    const labelTokens = contentTokens(wLabel);
+    for (const sec of merged.sections) {
+      if (sec.kind !== "garansi") continue;
+      for (const item of sec.items) {
+        const itemTokens = contentTokens(item);
+        if (tokensSubset(labelTokens, itemTokens)) dropLabel = true;
+        else if (tokensSubset(itemTokens, labelTokens)) droppedWarrantyItems.add(item);
+      }
+    }
+  }
+  if (wLabel && !dropLabel) addUnique(warrantyLines, wLabel, true);
   for (const sec of merged.sections) {
     if (sec.kind === "garansi" || sec.kind === "aturan") {
-      for (const item of sec.items) addUnique(warrantyLines, item, true);
+      for (const item of sec.items) {
+        if (sec.kind === "garansi" && droppedWarrantyItems.has(item)) continue;
+        addUnique(warrantyLines, item, true);
+      }
     }
   }
   for (const note of merged.notes) {

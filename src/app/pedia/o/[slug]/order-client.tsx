@@ -256,14 +256,14 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
       }
       if (!readyQuote || (!attempted && readyQuote.expires <= Date.now())) {
         setQuote(null);
-        setBusy("Memeriksa harga...");
+        setBusy(locale === "en" ? "Checking price..." : "Memeriksa harga...");
         const response = await fetchWithTimeout("/api/pedia/quote", {
           method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ product_slug: product.slug, tier_id: tierId, quantity: qty, target: target.trim(), ...(customComments ? { comments } : {}) }),
         }, 25_000);
         const data = await response.json();
         if (controller.signal.aborted || latestKey.current !== requestKey) return;
-        if (!response.ok) throw new Error(data.message ?? data.error ?? "Harga belum dapat diperiksa. Coba lagi.");
+        if (!response.ok) throw new Error(data.message ?? data.error ?? (locale === "en" ? "The price could not be checked. Try again." : "Harga belum dapat diperiksa. Coba lagi."));
         if (typeof data.quote_token !== "string" || !data.quote_token || !Number.isFinite(data.total) || data.total <= 0 || !Number.isFinite(data.payable) || data.payable < 0 || data.payable > data.total) throw new Error("Respons harga tidak valid. Coba lagi.");
         readyQuote = { key: requestKey, quote_token: data.quote_token, total: data.total, payable: data.payable, expires: Date.now() + 29 * 60_000 };
         setQuote(readyQuote);
@@ -273,7 +273,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
       // An uncertain response must retry this token and these locked contact details.
       orderStarted = true;
       setAttempted(true);
-      setBusy("Membuka pembayaran...");
+      setBusy(locale === "en" ? "Opening payment..." : "Membuka pembayaran...");
       const response = await fetchWithTimeout("/api/pedia/orders", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ customer_wa: wa.trim(), customer_email: email.trim(), quote_token: readyQuote.quote_token, payment_method: method ?? "qris" }),
@@ -310,9 +310,9 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
         }
         // 4xx: alasan pasti dari server (harga berubah, batas, dll.) tetap ditampilkan.
         if (response.status < 500) serverMessage = data.message ?? data.error ?? null;
-        throw new Error(data.message ?? data.error ?? "Pesanan belum dapat dilanjutkan.");
+        throw new Error(data.message ?? data.error ?? (locale === "en" ? "The order cannot be continued yet." : "Pesanan belum dapat dilanjutkan."));
       }
-      if (typeof data.code !== "string" || !/^AXP-[A-Z0-9-]+$/.test(data.code)) throw new Error("Respons pesanan belum lengkap. Coba lanjutkan lagi dengan data yang sama.");
+      if (typeof data.code !== "string" || !/^AXP-[A-Z0-9-]+$/.test(data.code)) throw new Error(locale === "en" ? "The order response is incomplete. Try continuing again with the same details." : "Respons pesanan belum lengkap. Coba lanjutkan lagi dengan data yang sama.");
       try {
         const stored = JSON.parse(localStorage.getItem("axp-orders") ?? "[]");
         const list = Array.isArray(stored) ? stored : [];
@@ -327,7 +327,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
       if (!orderStarted && (controller.signal.aborted || latestKey.current !== requestKey)) return;
       // 2026-11-01 (owner): hasil ambigu (5xx/timeout/respons rusak) memakai satu kalimat
       // sederhana. Retry memakai quote yang sama, jadi tidak membuat tagihan kedua.
-      setError(orderStarted ? serverMessage ?? RETRY_MESSAGE : e instanceof Error ? e.message : t.orderConnectionLost);
+      setError(orderStarted ? serverMessage ?? (locale === "en" ? t.orderRetry : RETRY_MESSAGE) : e instanceof Error ? e.message : t.orderConnectionLost);
     } finally {
       if (!navigating) { inFlight.current = false; setBusy(""); }
     }

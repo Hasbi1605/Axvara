@@ -156,6 +156,15 @@ export function CopyVariantTable({
                             Nonaktif
                           </Badge>
                         )}
+                        {entry?.enMissing && (
+                          <Badge
+                            variant="outline"
+                            title="Pembeli English melihat teks yang sama dengan versi Indonesia."
+                            className="px-2 py-0 text-[11px] text-admin-muted"
+                          >
+                            EN belum ada
+                          </Badge>
+                        )}
                       </div>
                     </TableCell>
 

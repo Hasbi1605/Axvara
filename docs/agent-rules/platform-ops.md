@@ -298,6 +298,10 @@ daily-admin-summary tidak diubah. Cache katalog bersama masih menunggu B-H.
 
 ### Pengingat tinjauan S&K supplier —17 November2026 (lokal)
 
+- Revisi 28 November 2026 (ARCHITECTURE §16.66): cek copy kini `db.canSpend(5)` —
+  settings read, CAS, SELECT varian + JOIN `supplier_copy_seen` (migrasi 0170), map write,
+  satu upsert snapshot batch. Snapshot disimpan hanya setelah kirim `ok:true`; run pertama
+  seed diam-diam. Butir "empat statement" di bawah adalah snapshot 17 November.
 - Job lite `cleanup` lima-menitan existing menjalankan cek perubahan copy WR/SK
   setelah drain grup, sebelum refresh crypto. Budget tetap40; hanya jalan bila
   `db.canSpend(4)`. Empat statement maksimal: setting read/CAS/SELECT varian/map

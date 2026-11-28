@@ -1,4 +1,5 @@
 import type { Locale } from "./locale";
+import { translateVariantLabel } from "./variant-copy";
 import { buyerDeliveryBadge, buyerDeliveryEtaJaspay, buyerDeliveryEtaNonWr, buyerDeliveryEtaPixel, buyerDeliveryKind, formatWarranty, hasAutomaticProcessing, isPixelverifDelivery, supplierVariantOf } from "@/lib/catalog";
 import { deliveryEtaForBuyer, WR_QUEUED_MAX_HOURS } from "@/lib/warung-rebahan/delivery-class";
 
@@ -20,7 +21,10 @@ export function catalogDeliveryEta(v: Parameters<typeof buyerDeliveryBadge>[0] |
 }
 
 export function catalogWarranty(v: Parameters<typeof formatWarranty>[0], locale: Locale): string {
-  if (locale === "id" || (v.warranty_type !== "limited" && v.warranty_label)) return formatWarranty(v);
+  if (locale === "id") return formatWarranty(v);
+  if (v.warranty_type !== "limited" && v.warranty_label) {
+    return translateVariantLabel(formatWarranty(v), "en").replace(/\b(Days?|Months?|Years?|Weeks?|Hours?)\b/g, (unit) => unit.toLowerCase());
+  }
   if (v.warranty_type === "none") return "No warranty";
   if (v.warranty_type !== "limited" && v.warranty_type !== "full") return formatWarranty(v);
   const label = v.warranty_type === "full" ? "Full warranty" : "Warranty";

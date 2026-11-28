@@ -15,7 +15,18 @@ export function privateChatDeepLink(botUsername: string, payload = "beli"): stri
   return `https://t.me/${clean}?start=${encodeURIComponent(payload)}`;
 }
 
-export function groupCheckoutRedirectMessage(botUsername: string): string {
+export function groupCheckoutRedirectMessage(botUsername: string, opts?: { locale?: "id" | "en" }): string {
+  if (opts?.locale === "en") {
+    return [
+      "<b>Continue in the private chat</b>",
+      "",
+      "For your security, purchases and payments are only handled in a private chat with the bot.",
+      "",
+      `<a href="${privateChatDeepLink(botUsername)}">Open the bot's private chat</a>, tap <b>START</b>, then pick a product in /katalog.`,
+      "",
+      "Product credentials are never sent to groups.",
+    ].join("\n");
+  }
   return [
     "<b>Lanjut di chat pribadi</b>",
     "",

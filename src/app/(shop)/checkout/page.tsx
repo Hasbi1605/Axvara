@@ -24,8 +24,9 @@ import { buyerDeliveryEtaJaspay, buyerDeliveryEtaPixel, formatVariantLabel } fro
 import { usePreferences } from "@/hooks/usePreferences";
 import { useDisplayContext } from "@/hooks/useDisplayPrices";
 import { useModalA11y } from "@/hooks/useModalA11y";
-import { translateProductName } from "@/lib/i18n/product-name";
-import { checkoutMessage } from "@/lib/i18n/checkout-copy";
+import { productDisplayName, translateProductName } from "@/lib/i18n/product-name";
+import { translateVariantLabel } from "@/lib/i18n/variant-copy";
+import { checkoutMessage, localizeCustomFieldsConfig } from "@/lib/i18n/checkout-copy";
 import type { BuyerFieldKey, CustomBuyerFieldDef, CustomBuyerFieldsConfig } from "@/lib/buyer-fields";
 
 
@@ -196,7 +197,7 @@ function CheckoutInner() {
   const needsInviteEmail = items.some(item => item.buyerFieldKey === "invite_email");
   const customFieldGroups = useMemo(() => {
     const seen = new Set<number>();
-    const out: { variantId: number; label: string; config: CustomBuyerFieldsConfig }[] = [];
+    const out: { variantId: number; label: string; product: { name: string; nameEn?: string | null }; variantLabel?: string; config: CustomBuyerFieldsConfig }[] = [];
     for (const item of items) {
       if (item.buyerFieldKey !== "custom" || !item.customBuyerFields?.fields?.length || !item.variantId) continue;
       if (seen.has(item.variantId)) continue;
@@ -204,6 +205,8 @@ function CheckoutInner() {
       out.push({
         variantId: item.variantId,
         label: item.variantLabel ? `${item.name} — ${item.variantLabel}` : item.name,
+        product: { name: item.name, nameEn: item.nameEn },
+        variantLabel: item.variantLabel,
         config: item.customBuyerFields,
       });
     }
@@ -299,6 +302,13 @@ function CheckoutInner() {
   const en = uiLocale === "en";
   const text = (id: string, english: string) => en ? english : id;
   const message = (value: string) => checkoutMessage(value, uiLocale);
+  // Label/judul/catatan kolom khusus + nama grup ikut locale; kunci, tipe dan
+  // validasi tidak berubah (customFieldGroups mentah tetap dipakai validasi).
+  const localizedCustomGroups = customFieldGroups.map((group) => ({
+    ...group,
+    label: en && group.variantLabel ? `${productDisplayName(group.product, "en")} — ${translateVariantLabel(group.variantLabel, "en")}` : en ? productDisplayName(group.product, "en") : group.label,
+    config: localizeCustomFieldsConfig(group.config, uiLocale),
+  }));
   // Validasi inline input aktivasi hanya tampil setelah user berinteraksi dan
   // keluar dari field (blur), lalu hilang langsung saat diperbaiki.
   const pvEmailError = activationFieldState.email === "blurred" && !pvEmailValid
@@ -332,7 +342,7 @@ function CheckoutInner() {
     return text(`${field.label} terlalu panjang.`, `${field.label} is too long.`);
   };
   const firstCustomError = (() => {
-    for (const group of customFieldGroups) {
+    for (const group of localizedCustomGroups) {
       for (const field of group.config.fields) {
         const err = getCustomFieldError(group.variantId, field);
         if (err) return `${field.label}: ${err}`;
@@ -457,7 +467,8 @@ function CheckoutInner() {
   const belowMinIssues = quoteIssues.filter((i) => i.type === "below_minimum");
   const issueText = (issue: QuoteIssue) => {
     if (!en) return issue.message;
-    const name = items.find((item) => rowMatchesIssue(item, issue))?.name;
+    const matched = items.find((item) => rowMatchesIssue(item, issue));
+    const name = matched ? productDisplayName(matched, "en") : undefined;
     const stock = issue.message.match(/stok tersisa (\d+) \(diminta (\d+)\)/);
     const known: Record<string, string> = {
       missing: "Item not found.", inactive: "Item unavailable.", out_of_stock: "Item sold out.",
@@ -554,9 +565,26 @@ function CheckoutInner() {
     );
     return matched?.slug ?? "";
   };
+  // Nama baris quote = "<produk> — <varian>" berbahasa ID. Untuk pembeli EN,
+  // pakai name_en admin dari baris keranjang yang cocok (bila ada) dan
+  // terjemahkan label varian; nilai tersimpan/server tidak berubah.
+  const cartMatchOf = (ref: { product_id?: number; variant_id?: number }) => items.find((it) =>
+    (ref.variant_id !== undefined && it.variantId === ref.variant_id)
+    || (ref.product_id !== undefined && String(it.id) === String(ref.product_id)),
+  );
+  const localLineName = (name: string, ref?: { product_id?: number; variant_id?: number }): string => {
+    if (!en) return name;
+    const match = ref ? cartMatchOf(ref) : undefined;
+    if (match && name.startsWith(match.name)) {
+      const rest = name.slice(match.name.length).match(/^(\s*[—–-]?\s*)([\s\S]*)$/);
+      return `${productDisplayName(match, "en")}${rest ? `${rest[1]}${translateVariantLabel(rest[2], "en")}` : ""}`;
+    }
+    return translateProductName(name, "en");
+  };
   const displayItems: DisplayLine[] = quotedItems.length > 0
     ? quotedItems.map((qi) => ({ id: qi.product_id, slug: slugOfQuoted(qi), variantId: qi.variant_id, name: qi.name, price: qi.price, qty: qi.qty, image: qi.image, basePrice: qi.base_price, tierMin: qi.applied_tier_min_qty, variantQty: quoteVariantQty(quotedItems, qi) }))
     : items;
+  const shownLineName = (it: { id: unknown; variantId?: number; name: string }) => localLineName(it.name, { product_id: Number(it.id), variant_id: it.variantId });
   // Hemat grosir HANYA dari quote server (base_price hadir bila tier berlaku);
   // total sudah terdiskon, jadi tidak ada baris pengurang tambahan.
   const bulkCopyId = bulkCopy(uiLocale);
@@ -575,9 +603,9 @@ function CheckoutInner() {
   const rowKeyOf = (it: { id: unknown; slug?: unknown; variantId?: unknown }) => `${String(it.slug ?? "")}|${String(it.id)}|${String(it.variantId ?? "")}`;
   // Nama produk Made By Order (dari quote server, bukan
   // tebakan client) — dipakai untuk peringatan waktu sebelum bayar.
-  const queuedNames = quotedItems.filter((qi) => qi.queued_delivery === true && qi.automatic_processing !== true).map((qi) => qi.name);
+  const queuedNames = quotedItems.filter((qi) => qi.queued_delivery === true && qi.automatic_processing !== true).map((qi) => localLineName(qi.name, qi));
   const automaticItems = quotedItems.filter((qi) => qi.queued_delivery === true && qi.automatic_processing === true);
-  const automaticNames = automaticItems.map((qi) => qi.name);
+  const automaticNames = automaticItems.map((qi) => localLineName(qi.name, qi));
   const automaticPixelOnly = automaticItems.length > 0 && automaticItems.every((qi) => Boolean(qi.buyer_fields?.pv_fingerprint));
   const displaySubtotal = quotedItems.length > 0 ? quotedSubtotal : subtotal;
   // Total dan biaya metode terpilih: angka dari quote server saja, tanpa
@@ -961,9 +989,9 @@ function CheckoutInner() {
                 {displayItems.map((it) => (
                   <div key={rowKeyOf(it)} className="flex gap-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={it.image} alt={translateProductName(it.name, uiLocale)} className="w-12 h-12 rounded-xl object-cover" />
+                    <img src={it.image} alt={shownLineName(it)} className="w-12 h-12 rounded-xl object-cover" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-[13px] text-white leading-4 line-clamp-2">{translateProductName(it.name, uiLocale)}</p>
+                      <p className="text-[13px] text-white leading-4 line-clamp-2">{shownLineName(it)}</p>
                       {/* Subline qty: "Qty N × unit" hanya informatif bila
                           qty > 1 (kedua angka beda). Untuk qty 1, angka kanan
                           sudah = harga — jangan ulang lagi. */}
@@ -1136,7 +1164,7 @@ function CheckoutInner() {
               </div>
             )}
 
-            {customFieldGroups.map((group, groupIdx) => {
+            {localizedCustomGroups.map((group, groupIdx) => {
               const hasSecret = group.config.fields.some((f) => f.type === "password");
               return (
                 <div
@@ -1148,7 +1176,7 @@ function CheckoutInner() {
                     <h2 className="text-sm font-semibold text-white">
                       {formatStepHeading(customStepStart + groupIdx, group.config.title?.trim() || text("Data Tambahan", "Additional Details"))}
                     </h2>
-                    {customFieldGroups.length > 1 && (
+                    {localizedCustomGroups.length > 1 && (
                       <span className="text-xs text-white/45">{group.label}</span>
                     )}
                   </div>
@@ -1450,9 +1478,9 @@ function CheckoutInner() {
               {displayItems.map((it) => (
                 <div key={rowKeyOf(it)} className="flex gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={it.image} alt={translateProductName(it.name, uiLocale)} className="w-14 h-14 rounded-xl object-cover" />
+                  <img src={it.image} alt={shownLineName(it)} className="w-14 h-14 rounded-xl object-cover" />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm text-white leading-4 line-clamp-2">{translateProductName(it.name, uiLocale)}</p>
+                    <p className="text-sm text-white leading-4 line-clamp-2">{shownLineName(it)}</p>
                     <p className="text-xs text-white/50">
                       Qty {it.qty} × {formatRupiah(it.price)}
                       {it.slug && (
@@ -1509,7 +1537,7 @@ function CheckoutInner() {
               ))}
               {priceChanges.map((change) => (
                 <li key={`price-${change.product_id}-${change.variant_id ?? 0}`} className="text-sm text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2">
-                  {change.name}: {formatRupiah(change.previous_price)} → {formatRupiah(change.current_price)}
+                  {localLineName(change.name, change)}: {formatRupiah(change.previous_price)} → {formatRupiah(change.current_price)}
                 </li>
               ))}
             </ul>

@@ -15,14 +15,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SITE } from "@/lib/site";
+import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 
 type Dest = "market" | "pedia" | "games";
 
-const DEST_INFO: Record<Dest, { label: string; mark: string }> = {
-  market: { label: "Memuat AXVARA Market", mark: SITE.marketMark },
-  pedia: { label: "Memuat AXVARA Pedia", mark: SITE.pediaMark },
-  games: { label: "Memuat AXVARA Games", mark: SITE.gamesMark },
+const DEST_INFO: Record<Dest, { label: string; labelEn: string; mark: string }> = {
+  market: { label: "Memuat AXVARA Market", labelEn: "Loading AXVARA Market", mark: SITE.marketMark },
+  pedia: { label: "Memuat AXVARA Pedia", labelEn: "Loading AXVARA Pedia", mark: SITE.pediaMark },
+  games: { label: "Memuat AXVARA Games", labelEn: "Loading AXVARA Games", mark: SITE.gamesMark },
 };
 
 function crossAppTarget(anchor: HTMLAnchorElement): Dest | null {
@@ -43,6 +44,7 @@ function crossAppTarget(anchor: HTMLAnchorElement): Dest | null {
 }
 
 export function CrossAppTransition() {
+  const locale = useDisplayLocale();
   const [dest, setDest] = useState<Dest | null>(null);
   const navigating = useRef(false);
 
@@ -82,7 +84,7 @@ export function CrossAppTransition() {
       data-testid="cross-app-transition"
       className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#080C1E]/95 backdrop-blur-md animate-[axFadeIn_0.18s_ease-out]"
     >
-      <BrandLoader mark={info.mark} label={info.label} logoClassName="brightness-0 invert" testId="cross-app-loader" />
+      <BrandLoader mark={info.mark} label={locale === "en" ? info.labelEn : info.label} logoClassName="brightness-0 invert" testId="cross-app-loader" />
     </div>
   );
 }

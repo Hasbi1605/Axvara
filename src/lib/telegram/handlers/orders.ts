@@ -22,17 +22,29 @@ import { isCriticalSendResult } from "@/lib/telegram/webhook-errors";
 import { reissueGopayQrisInvoice } from "@/lib/payments/qris";
 import { markInvoiceSent, isAmbiguousSendResult, settleAmbiguousInvoiceSend, claimProviderInvoiceSend, releaseInvoiceSendClaim } from "@/lib/telegram/invoice-retry";
 import { SITE } from "@/lib/site";
-import { marketWarrantyClaim, marketWarrantyClaimEn, warrantyClaimRules } from "@/lib/warranty-policy";
+import { marketWarrantyClaim, marketWarrantyClaimEn, warrantyClaimRules, warrantyClaimRulesEn } from "@/lib/warranty-policy";
+import { translateProductName } from "@/lib/i18n/product-name";
 import { escapeHtml } from "@/lib/telegram/messages/format";
 
-function orderItemsSummary(raw: unknown): string {
+function orderItemsSummary(raw: unknown, locale: Locale = "id"): string {
+  const fallback = locale === "en" ? "Product" : "Produk";
   try {
     const items = JSON.parse(String(raw ?? "[]"));
     if (Array.isArray(items) && items.length) {
-      return items.map(item => `${String(item?.name || "Produk")} x${Math.max(1, Number(item?.qty) || 1)}`).join("\n");
+      return items.map(item => `${translateProductName(String(item?.name || fallback), locale)} x${Math.max(1, Number(item?.qty) || 1)}`).join("\n");
     }
   } catch { /* Historical snapshots may be incomplete. */ }
-  return "Produk";
+  return fallback;
+}
+
+/** Saved Telegram language of the buyer, for screens shown when no order row could be read. */
+async function buyerLocale(userId: number): Promise<Locale> {
+  try {
+    const { readTgPreferences } = await import("@/lib/telegram/preferences");
+    return (await readTgPreferences(String(userId))).locale === "en" ? "en" : "id";
+  } catch {
+    return "id";
+  }
 }
 
 async function ownedOrder(chatId: number, orderCode: string, fromUserId: number) {
@@ -126,16 +138,18 @@ export async function handleOrderStatus(chatId: number, orderCode: string, fromU
   try {
     order = await ownedOrder(chatId, orderCode, fromUserId);
   } catch {
-    await sendMessage({ chat_id: chatId, text: "Status pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const failLocale = await buyerLocale(fromUserId);
+    await sendMessage({ chat_id: chatId, text: failLocale === "en" ? "Order status could not be loaded. Try again." : "Status pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: failLocale }) });
     return;
   }
 
   if (!order) {
+    const missingLocale = await buyerLocale(fromUserId);
     await sendMessage({
       chat_id: chatId,
-      text: "❌ Pesanan tidak ditemukan. Pastikan kode pesanan benar.",
+      text: missingLocale === "en" ? "❌ Order not found. Make sure the order code is correct." : "❌ Pesanan tidak ditemukan. Pastikan kode pesanan benar.",
       parse_mode: "HTML",
-      reply_markup: minimalMenuKeyboard(),
+      reply_markup: minimalMenuKeyboard({ locale: missingLocale }),
     });
     return;
   }
@@ -249,7 +263,7 @@ export async function handleOrderStatus(chatId: number, orderCode: string, fromU
       ];
   const baseText = orderStatusMessage({
     orderCode: String(order.code),
-    productName: orderItemsSummary(order.items),
+    productName: orderItemsSummary(order.items, locale),
     paymentStatus: String(order.payment_status || "unpaid"),
     fulfillmentStatus: String(order.fulfillment_status || "not_required"),
     payableAmount: Number(order.payable_amount ?? order.subtotal),
@@ -289,11 +303,13 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
   try {
     order = await ownedOrder(chatId, orderCode, fromUserId);
   } catch {
-    await sendMessage({ chat_id: chatId, text: "Status pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const failLocale = await buyerLocale(fromUserId);
+    await sendMessage({ chat_id: chatId, text: failLocale === "en" ? "Order status could not be loaded. Try again." : "Status pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: failLocale }) });
     return;
   }
   if (!order) {
-    await sendMessage({ chat_id: chatId, text: "Pesanan tidak ditemukan. Pastikan kode pesanan benar.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const missingLocale = await buyerLocale(fromUserId);
+    await sendMessage({ chat_id: chatId, text: missingLocale === "en" ? "Order not found. Make sure the order code is correct." : "Pesanan tidak ditemukan. Pastikan kode pesanan benar.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: missingLocale }) });
     return;
   }
   // R2 status/cancel for new rails uses the SAME native guards as QRIS:
@@ -335,8 +351,9 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
         await createKlikQrisInvoice(orderCode, Number(order.requested_amount));
       } else {
         const result = await reconcileKlikQrisPayment(orderCode);
-        if (result === "manual_review") paymentNotice = "Pembayaran perlu diperiksa admin. Hubungi admin dengan kode pesanan ini.";
-        if (result === "expired") paymentNotice = "QR pembayaran sudah kedaluwarsa. Cek status lagi atau hubungi admin.";
+        const noticeEn = orderLocaleOf(order) === "en";
+        if (result === "manual_review") paymentNotice = noticeEn ? "The payment needs admin review. Contact the admin with this order code." : "Pembayaran perlu diperiksa admin. Hubungi admin dengan kode pesanan ini.";
+        if (result === "expired") paymentNotice = noticeEn ? "The payment QR has expired. Check the status again or contact the admin." : "QR pembayaran sudah kedaluwarsa. Cek status lagi atau hubungi admin.";
       }
     } catch { checkFailed = true; }
   }
@@ -346,7 +363,8 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
     if (!refreshed) throw new Error("order_missing");
     order = refreshed;
   } catch {
-    await sendMessage({ chat_id: chatId, text: "Status terbaru gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const failLocale = orderLocaleOf(order);
+    await sendMessage({ chat_id: chatId, text: failLocale === "en" ? "The latest status could not be loaded. Try again." : "Status terbaru gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: failLocale }) });
     return;
   }
 
@@ -472,7 +490,7 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
     chat_id: chatId, message_id: messageId,
     text: orderStatusMessage({
       orderCode: String(order.code),
-      productName: orderItemsSummary(order.items),
+      productName: orderItemsSummary(order.items, locale),
       paymentStatus: String(order.payment_status || "unpaid"),
       fulfillmentStatus: String(order.fulfillment_status || "not_required"),
       payableAmount: Number(order.payable_amount ?? order.subtotal),
@@ -587,17 +605,19 @@ export async function handleOrderCancel(chatId: number, messageId: number, order
       orderCode,
     );
   } catch {
-    await sendMessage({ chat_id: chatId, text: "Pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const failLocale = await buyerLocale(from.id);
+    await sendMessage({ chat_id: chatId, text: failLocale === "en" ? "The order could not be loaded. Try again." : "Pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: failLocale }) });
     return;
   }
   if (!order) {
-    await sendMessage({ chat_id: chatId, text: "❌ Pesanan tidak dapat dibatalkan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const missingLocale = await buyerLocale(from.id);
+    await sendMessage({ chat_id: chatId, text: missingLocale === "en" ? "❌ This order cannot be cancelled." : "❌ Pesanan tidak dapat dibatalkan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: missingLocale }) });
     return;
   }
 
   // Only the owner can cancel
   if (String(order.telegram_user_id) !== String(from.id)) {
-    await sendMessage({ chat_id: chatId, text: "❌ Kamu tidak bisa membatalkan pesanan orang lain.", parse_mode: "HTML" });
+    await sendMessage({ chat_id: chatId, text: orderLocaleOf(order) === "en" ? "❌ You cannot cancel someone else's order." : "❌ Kamu tidak bisa membatalkan pesanan orang lain.", parse_mode: "HTML" });
     return;
   }
 
@@ -709,8 +729,8 @@ function orderRowButtonLabel(row: OrdersListRow, locale: Locale): string {
   const name = row.order_kind === "games"
     ? (row.games_label || (en ? "Games Top Up" : "Top Up Games"))
     : row.order_kind === "pedia"
-      ? (row.pedia_label || orderItemsSummary(row.items).split("\n")[0] || (en ? "Pedia Order" : "Pesanan Pedia"))
-      : (orderItemsSummary(row.items).split("\n")[0] ?? (en ? "Product" : "Produk"));
+      ? (row.pedia_label || orderItemsSummary(row.items, locale).split("\n")[0] || (en ? "Pedia Order" : "Pesanan Pedia"))
+      : (orderItemsSummary(row.items, locale).split("\n")[0] ?? (en ? "Product" : "Produk"));
   const date = wibDateTimeText(row.created_at, locale)?.split(" • ")[0] ?? "";
   // Potong rapi: jangan biarkan pemisah ("—", "/", "·") menggantung di ujung.
   const short = name.length > 26
@@ -817,7 +837,7 @@ export async function handleMyOrdersPaged(
     const row = (countRows[0] ?? {}) as Record<string, unknown>;
     counts = { a: Number(row.a ?? 0), s: Number(row.s ?? 0), g: Number(row.g ?? 0) };
   } catch {
-    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: "Daftar pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
+    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: locale === "en" ? "The order list could not be loaded. Try again." : "Daftar pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
     return;
   }
 
@@ -860,7 +880,7 @@ export async function handleMyOrdersPaged(
       payable_amount: row.payable_amount == null ? null : Number(row.payable_amount),
     }));
   } catch {
-    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: "Daftar pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
+    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: locale === "en" ? "The order list could not be loaded. Try again." : "Daftar pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
     return;
   }
 
@@ -904,11 +924,13 @@ export async function handleWarrantyClaim(chatId: number, messageId: number, ord
       code, String(from.id),
     );
   } catch {
-    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: "Pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const failLocale = await buyerLocale(from.id);
+    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: failLocale === "en" ? "The order could not be loaded. Try again." : "Pesanan gagal dibaca. Coba lagi.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: failLocale }) });
     return;
   }
   if (!order) {
-    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: "❌ Pesanan tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const missingLocale = await buyerLocale(from.id);
+    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: missingLocale === "en" ? "❌ Order not found." : "❌ Pesanan tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: missingLocale }) });
     return;
   }
   const locale = orderLocaleOf(order);
@@ -942,12 +964,12 @@ export async function handleWarrantyClaim(chatId: number, messageId: number, ord
     return;
   }
   const policy = en ? marketWarrantyClaimEn : marketWarrantyClaim;
-  const rules = warrantyClaimRules.slice(0, 4).map((rule, i) => `${i + 1}. ${rule.title} ${rule.detail}`);
+  const rules = (en ? warrantyClaimRulesEn : warrantyClaimRules).slice(0, 4).map((rule, i) => `${i + 1}. ${rule.title} ${rule.detail}`);
   const lines = [
     en ? "<b>🛡 Warranty Claim</b>" : "<b>🛡 Klaim Garansi</b>",
     `<code>${escapeHtml(code)}</code>`,
     "",
-    `${en ? "Product" : "Produk"}: ${orderItemsSummary(order.items).replace(/\n/g, ", ")}`,
+    `${en ? "Product" : "Produk"}: ${orderItemsSummary(order.items, locale).replace(/\n/g, ", ")}`,
     warranty.line ? `${warranty.line}` : (en ? "🛡 No active warranty" : "🛡 Tidak ada garansi aktif"),
     "",
     `<i>${escapeHtml(policy.eligibility)}</i>`,
@@ -976,7 +998,7 @@ export async function handleWarrantyClaimStart(chatId: number, messageId: number
   ).catch(() => null);
   const locale = orderLocaleOf(owned);
   if (!owned || telegramOrderKindOf(owned) !== "apps") {
-    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: "❌ Pesanan lunas tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
+    await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: locale === "en" ? "❌ Paid order not found." : "❌ Pesanan lunas tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale }) });
     return;
   }
   const guard = await claimSubmissionGuard(String(from.id), code).catch(() => ({ allowed: true as const }));
@@ -1053,7 +1075,8 @@ export async function handlePendingWarrantyClaimInput(
   ).catch(() => null);
   if (!order) {
     await clearState();
-    await sendMessage({ chat_id: chatId, text: "❌ Pesanan lunas tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    const missingLocale = await buyerLocale(from.id);
+    await sendMessage({ chat_id: chatId, text: missingLocale === "en" ? "❌ Paid order not found." : "❌ Pesanan lunas tidak ditemukan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: missingLocale }) });
     return true;
   }
   const locale = orderLocaleOf(order);
@@ -1071,7 +1094,7 @@ export async function handlePendingWarrantyClaimInput(
   const lines = [
     locale === "en" ? `<b>🛡 Warranty claim ${escapeHtml(ref)}</b>` : `<b>🛡 Klaim garansi ${escapeHtml(ref)}</b>`,
     `<code>${escapeHtml(code)}</code>`,
-    `${locale === "en" ? "Product" : "Produk"}: ${escapeHtml(orderItemsSummary(order.items).replace(/\n/g, ", "))}`,
+    `${locale === "en" ? "Product" : "Produk"}: ${escapeHtml(orderItemsSummary(order.items, locale).replace(/\n/g, ", "))}`,
     warranty.line ? escapeHtml(warranty.line) : "",
     `${locale === "en" ? "Buyer" : "Pembeli"}: ${escapeHtml(username)} (id ${from.id})`,
     body ? `${locale === "en" ? "Issue" : "Kendala"}: ${escapeHtml(body).slice(0, 1500)}` : (locale === "en" ? "Issue: (screenshot only)" : "Kendala: (hanya screenshot)"),

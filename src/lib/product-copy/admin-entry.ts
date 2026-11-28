@@ -1,5 +1,6 @@
 import { serializeVariantCopy, type VariantCopyEntry } from "./format";
 import { needsCopyReview, resolveVariantCopyDetailed } from "./resolve";
+import { isEnglishCopyMissing } from "./en-missing";
 
 export const VARIANT_COPY_SQL = `SELECT pv.id, pv.product_id, pv.label, pv.is_active, pv.wr_variant_id,
        pv.admin_terms, pv.admin_activation, pv.admin_terms_en, pv.admin_activation_en, pv.admin_copy_fingerprint,
@@ -44,6 +45,9 @@ export function toEntry(row: Record<string, unknown>): VariantCopyEntry {
     needsReview: needsCopyReview(resolution),
     reviewKind: resolution.reviewKind,
     reviewed: resolution.reviewed,
+    enMissing: isEnglishCopyMissing(supplierTerms, supplierActivation, {
+      terms: adminTerms, activation: adminActivation, termsEn: adminTermsEn, activationEn: adminActivationEn, fingerprint: null,
+    }),
     hasOverride: adminTerms !== null || adminActivation !== null,
     adminTerms: adminTerms ?? "",
     adminActivation: adminActivation ?? "",

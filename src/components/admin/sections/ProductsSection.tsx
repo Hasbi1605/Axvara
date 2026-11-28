@@ -16,10 +16,11 @@ import { SupplierBadge, SUPPLIER_STYLES } from "../supplier-style";
 export type { SupplierFilter } from "../product-types";
 
 /** Varian aktif yang S&K-nya perlu ditinjau (teks WR belum versi Axvara / suntingan dijeda). */
-function CopyReviewBadge({ count, changed, raw }: { count?: number; changed?: number; raw?: number }) {
+function CopyReviewBadge({ count, changed, raw, enMissing }: { count?: number; changed?: number; raw?: number; enMissing?: number }) {
   if (changed !== undefined && raw !== undefined) return <div className="mt-1 flex flex-wrap gap-1">
     {changed > 0 && <Badge variant="outline" title="Supplier mengubah teks sejak suntingan atau tinjauan terakhir. Buka tab Deskripsi & S&K untuk meninjau ulang." className="whitespace-normal rounded-md border-admin-danger/30 bg-admin-danger/10 text-admin-danger">Supplier mengubah S&amp;K · {changed} varian</Badge>}
     {raw > 0 && <Badge variant="outline" title="Teks supplier belum dirapikan atau ditandai sudah oke. Buka tab Deskripsi & S&K." className="whitespace-normal rounded-md border-admin-border text-admin-muted">S&amp;K belum dirapikan · {raw} varian</Badge>}
+    {(enMissing ?? 0) > 0 && <Badge variant="outline" title="Pembeli English melihat teks yang sama dengan versi Indonesia. Isi versi English di tab Deskripsi & S&K." className="whitespace-normal rounded-md border-admin-border text-admin-muted">EN belum ada · {enMissing} varian</Badge>}
   </div>;
   if (!count) return null;
   return (
@@ -131,7 +132,7 @@ export function ProductsSection({
   onSoldCount: (p: Prod, soldCount: number) => void;
 }) {
   const [copyFilter, setCopyFilter] = useState("all");
-  const matchesCopy = (p: Prod, kind: string) => kind === "changed" ? (p.copyReviewChanged ?? 0) > 0 : kind === "raw" ? (p.copyReviewRaw ?? 0) > 0 : (p.copyReview ?? 0) > 0;
+  const matchesCopy = (p: Prod, kind: string) => kind === "en_missing" ? (p.copyEnMissing ?? 0) > 0 : kind === "changed" ? (p.copyReviewChanged ?? 0) > 0 : kind === "raw" ? (p.copyReviewRaw ?? 0) > 0 : (p.copyReview ?? 0) > 0;
   const copyFiltered = copyFilter !== "all" && liveTab !== "archive";
   const filtered = copyFiltered ? baseFiltered.filter(p => matchesCopy(p, copyFilter)) : baseFiltered;
   const totalPages = copyFiltered ? Math.max(1, Math.ceil(filtered.length / perPage)) : baseTotalPages;
@@ -221,6 +222,7 @@ export function ProductsSection({
               <option value="changed">Supplier mengubah teks ({copyCount("changed")})</option>
               <option value="raw">Belum dirapikan ({copyCount("raw")})</option>
               <option value="review">Semua yang perlu ditinjau ({copyCount("review")})</option>
+              <option value="en_missing">EN belum ada ({copyCount("en_missing")})</option>
             </NativeSelect>
             <div id="supplier-legend" role="group" aria-label="Legenda asal supplier" className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-admin-muted">Asal:</span>
@@ -249,7 +251,7 @@ export function ProductsSection({
                 Stok menipis · varian ≤ 5
                 <X aria-hidden="true" />
               </Button>}
-              {copyFiltered && <Button variant="outline" size="sm" type="button" aria-label="Reset tinjauan S&K" onClick={() => { setCopyFilter("all"); onPageChange(() => 1); }}>Tinjauan S&amp;K · {copyFilter === "changed" ? "Supplier mengubah teks" : copyFilter === "raw" ? "Belum dirapikan" : "Perlu ditinjau"}<X aria-hidden="true" /></Button>}
+              {copyFiltered && <Button variant="outline" size="sm" type="button" aria-label="Reset tinjauan S&K" onClick={() => { setCopyFilter("all"); onPageChange(() => 1); }}>Tinjauan S&amp;K · {copyFilter === "changed" ? "Supplier mengubah teks" : copyFilter === "raw" ? "Belum dirapikan" : copyFilter === "en_missing" ? "EN belum ada" : "Perlu ditinjau"}<X aria-hidden="true" /></Button>}
             </div>
           )}
 
@@ -275,7 +277,7 @@ export function ProductsSection({
                 <div className="flex items-start gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.image || "/brand/axvara-mark.svg"} alt="" className="h-14 w-14 shrink-0 rounded-xl bg-admin-subtle object-cover" />
-                  <div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold text-admin-fg">{p.name}</p><div className="mt-1 flex flex-wrap gap-1"><SupplierBadge supplier={p.supplier} slug={p.slug} />{(p.mergedSuppliers ?? []).filter(s => s !== p.supplier).map(s => <SupplierBadge key={s} supplier={s} />)}{p.mergedGroupName ? <Badge variant="secondary" title={`Grup "${p.mergedGroupName}" — menggabungkan varian lintas supplier`}>Gabung</Badge> : null}<LiveStatusBadge status={p.liveStatus} reason={p.liveReason} /></div><p className="mt-0.5 truncate text-xs text-admin-muted">{p.categoryName || "Tanpa kategori"} · {p.mergedVariantCount ? `${p.mergedVariantCount} varian di toko` : p.variantCount ? `${p.variantCount} varian` : "produk"} · <span title={position === undefined ? notLive : undefined}>{position === undefined ? "Tidak tampil" : `#${position} dari ${categorySize(p)}`}</span></p>{p.liveStatus !== "live" && p.liveReason ? <p className="mt-0.5 truncate text-xs text-admin-muted">{p.liveReason}</p> : null}<CopyReviewBadge count={p.copyReview} changed={p.copyReviewChanged} raw={p.copyReviewRaw} /></div><Switch checked={p.isActive} onCheckedChange={() => onToggleActive(p)} disabled={toggling === p.id} aria-label={`Toggle aktif ${p.name}`} title={p.isActive ? "Aktif — klik untuk nonaktifkan" : "Nonaktif — klik untuk aktifkan"} /></div><div className="mt-3 flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold text-admin-fg">{p.mergedMinPrice != null && p.mergedMinPrice !== p.price ? `Toko mulai ${formatRupiah(p.mergedMinPrice)}` : p.minPrice != null && p.maxPrice != null && p.minPrice !== p.maxPrice ? `${formatRupiah(p.minPrice)}–${formatRupiah(p.maxPrice)}` : formatRupiah(p.price)}</span><Badge variant="outline" className="rounded-md bg-admin-subtle px-2 py-1 text-admin-muted">Stok {p.mergedStock != null ? (p.mergedStock === -1 ? "∞" : p.mergedStock) : (p.stock === -1 ? "∞" : p.stock)}</Badge><span className="text-admin-muted">{p.groupSoldCount ?? p.soldCount} terjual</span></div></div>
+                  <div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold text-admin-fg">{p.name}</p><div className="mt-1 flex flex-wrap gap-1"><SupplierBadge supplier={p.supplier} slug={p.slug} />{(p.mergedSuppliers ?? []).filter(s => s !== p.supplier).map(s => <SupplierBadge key={s} supplier={s} />)}{p.mergedGroupName ? <Badge variant="secondary" title={`Grup "${p.mergedGroupName}" — menggabungkan varian lintas supplier`}>Gabung</Badge> : null}<LiveStatusBadge status={p.liveStatus} reason={p.liveReason} /></div><p className="mt-0.5 truncate text-xs text-admin-muted">{p.categoryName || "Tanpa kategori"} · {p.mergedVariantCount ? `${p.mergedVariantCount} varian di toko` : p.variantCount ? `${p.variantCount} varian` : "produk"} · <span title={position === undefined ? notLive : undefined}>{position === undefined ? "Tidak tampil" : `#${position} dari ${categorySize(p)}`}</span></p>{p.liveStatus !== "live" && p.liveReason ? <p className="mt-0.5 truncate text-xs text-admin-muted">{p.liveReason}</p> : null}<CopyReviewBadge count={p.copyReview} changed={p.copyReviewChanged} raw={p.copyReviewRaw} enMissing={p.copyEnMissing} /></div><Switch checked={p.isActive} onCheckedChange={() => onToggleActive(p)} disabled={toggling === p.id} aria-label={`Toggle aktif ${p.name}`} title={p.isActive ? "Aktif — klik untuk nonaktifkan" : "Nonaktif — klik untuk aktifkan"} /></div><div className="mt-3 flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold text-admin-fg">{p.mergedMinPrice != null && p.mergedMinPrice !== p.price ? `Toko mulai ${formatRupiah(p.mergedMinPrice)}` : p.minPrice != null && p.maxPrice != null && p.minPrice !== p.maxPrice ? `${formatRupiah(p.minPrice)}–${formatRupiah(p.maxPrice)}` : formatRupiah(p.price)}</span><Badge variant="outline" className="rounded-md bg-admin-subtle px-2 py-1 text-admin-muted">Stok {p.mergedStock != null ? (p.mergedStock === -1 ? "∞" : p.mergedStock) : (p.stock === -1 ? "∞" : p.stock)}</Badge><span className="text-admin-muted">{p.groupSoldCount ?? p.soldCount} terjual</span></div></div>
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1" role="group" aria-label={`Ubah urutan ${p.name}`}>
@@ -305,7 +307,7 @@ export function ProductsSection({
                             <div className="mt-1 flex flex-wrap gap-1"><SupplierBadge supplier={p.supplier} slug={p.slug} />{(p.mergedSuppliers ?? []).filter(s => s !== p.supplier).map(s => <SupplierBadge key={s} supplier={s} />)}{p.mergedGroupName ? <Badge variant="secondary" title={`Grup "${p.mergedGroupName}" — menggabungkan varian lintas supplier`}>Gabung</Badge> : null}<LiveStatusBadge status={p.liveStatus} reason={p.liveReason} /></div>
                             <p className="text-xs text-admin-muted line-clamp-1">/{p.slug} {p.badge? `· ${p.badge}`:""}</p>
                             {p.liveStatus !== "live" && p.liveReason ? <p className="text-xs text-admin-muted line-clamp-1">{p.liveReason}</p> : null}
-                            <CopyReviewBadge count={p.copyReview} changed={p.copyReviewChanged} raw={p.copyReviewRaw} />
+                            <CopyReviewBadge count={p.copyReview} changed={p.copyReviewChanged} raw={p.copyReviewRaw} enMissing={p.copyEnMissing} />
                           </div>
                         </div>
                       </TableCell>

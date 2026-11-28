@@ -38,6 +38,12 @@ import { checkoutApprovalTag } from "@/lib/telegram/checkout-approval";
 import { readCheckoutEmail } from "@/lib/telegram/checkout-email";
 import { paymentMethodNoticeMessage } from "@/lib/telegram/messages/purchase";
 
+/** Saved Telegram language (private chat); unreadable/unset -> "id". */
+async function readSavedLocale(userId: number): Promise<"id" | "en"> {
+  const { readTgPreferences } = await import("@/lib/telegram/preferences");
+  return (await readTgPreferences(String(userId)).catch(() => ({ locale: null }))).locale === "en" ? "en" : "id";
+}
+
 export async function handlePayWithQris(
   chatId: number,
   messageId: number,
@@ -55,6 +61,11 @@ export async function handlePayWithQris(
     const { requestBuyerInput } = await import("./buyer-input");
     if (await requestBuyerInput(chatId,from,productId,variantId,rawQty)) return;
   }
+  // Locale tersimpan dibaca SEKALI di awal agar semua balasan (prompt email,
+  // error, stok habis) mengikuti bahasa pembeli.
+  const payLocale = await readSavedLocale(from.id);
+  const payOpts = { locale: payLocale };
+  const payEn = payLocale === "en";
   await sendChatAction(chatId, "typing");
   // Legacy QRIS rail NEVER borrows new-method payq1 state: pending winner
   // preserves the existing rail. A quoted payq1 row stays untouched here —
@@ -75,9 +86,9 @@ export async function handlePayWithQris(
     await retryTelegramInvoiceDelivery(String(existingOrder.code)).catch(() => false);
     await sendMessage({
       chat_id: chatId,
-      text: alreadyPendingMessage(String(existingOrder.code)),
+      text: alreadyPendingMessage(String(existingOrder.code), payOpts),
       parse_mode: "HTML",
-      reply_markup: orderStatusKeyboard(String(existingOrder.code)),
+      reply_markup: orderStatusKeyboard(String(existingOrder.code), payOpts),
     });
     return;
   }
@@ -86,16 +97,16 @@ export async function handlePayWithQris(
   if (!isActiveQrisConfigured()) {
     await sendMessage({
       chat_id: chatId,
-      text: "Pembayaran QRIS belum tersedia. Coba lagi atau hubungi admin.",
+      text: payEn ? "QRIS payment is not available yet. Try again or contact admin." : "Pembayaran QRIS belum tersedia. Coba lagi atau hubungi admin.",
       parse_mode: "HTML",
-      reply_markup: minimalMenuKeyboard(),
+      reply_markup: minimalMenuKeyboard(payOpts),
     });
     return;
   }
 
   const variant = await getActiveVariant(variantId);
   if (!variant || variant.product_id !== productId) {
-    await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    await sendMessage({ chat_id: chatId, text: errorMessage(payOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
     return;
   }
   variant.stock = effectiveVariantStock(variant);
@@ -110,7 +121,7 @@ export async function handlePayWithQris(
   if (minQty > 1 && qty < minQty) {
     await sendMessage({
       chat_id: chatId,
-      text: `Minimal pembelian ${minQty}. Ubah jumlah ke minimal ${minQty} sebelum membayar.`,
+      text: payEn ? `Minimum purchase is ${minQty}. Change the quantity to at least ${minQty} before paying.` : `Minimal pembelian ${minQty}. Ubah jumlah ke minimal ${minQty} sebelum membayar.`,
       parse_mode: "HTML",
     });
     await handleShowQty(chatId, messageId, productId, variantId, minQty);
@@ -127,7 +138,7 @@ export async function handlePayWithQris(
     effectivePrice = resolved.price;
     appliedTier = resolved.tier ?? null;
   } catch {
-    await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    await sendMessage({ chat_id: chatId, text: errorMessage(payOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
     return;
   }
   let validatedBuyerFields: import("@/lib/buyer-fields").BuyerFields | undefined;
@@ -145,7 +156,7 @@ export async function handlePayWithQris(
         qty,
       );
     } catch {
-      await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+      await sendMessage({ chat_id: chatId, text: errorMessage(payOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
       return;
     }
   }
@@ -182,13 +193,19 @@ export async function handlePayWithQris(
         }
         await sendMessage({
           chat_id: chatId,
-          text: [
-            "Email dibutuhkan untuk mengirim produk ini.",
-            "Balas dengan email aktif, contoh: <code>nama@email.com</code>.",
-            "Ketik /batal untuk membatalkan.",
-          ].join("\n"),
+          text: (payEn
+            ? [
+              "An email address is required to deliver this product.",
+              "Reply with an active email, for example: <code>name@email.com</code>.",
+              "Type /batal to cancel.",
+            ]
+            : [
+              "Email dibutuhkan untuk mengirim produk ini.",
+              "Balas dengan email aktif, contoh: <code>nama@email.com</code>.",
+              "Ketik /batal untuk membatalkan.",
+            ]).join("\n"),
           parse_mode: "HTML",
-          reply_markup: { force_reply: true, selective: true, input_field_placeholder: "nama@email.com" },
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: payEn ? "name@email.com" : "nama@email.com" },
         });
         return;
       }
@@ -199,17 +216,17 @@ export async function handlePayWithQris(
       }
     }
   } catch {
-    await sendMessage({ chat_id: chatId, text: "Email belum bisa diperiksa. Coba lagi sebelum membayar.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    await sendMessage({ chat_id: chatId, text: payEn ? "Your email could not be checked yet. Try again before paying." : "Email belum bisa diperiksa. Coba lagi sebelum membayar.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
     return;
   }
   if (variant.stock === 0 || (variant.stock !== -1 && variant.stock < qty)) {
-    await sendMessage({ chat_id: chatId, text: outOfStockMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    await sendMessage({ chat_id: chatId, text: outOfStockMessage(payOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
     return;
   }
 
   const product = await queryFirst(`SELECT id, name FROM products WHERE id=?`, productId);
   if (!product) {
-    await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+    await sendMessage({ chat_id: chatId, text: errorMessage(payOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(payOpts) });
     return;
   }
 
@@ -244,6 +261,11 @@ export async function createAndSendVariantInvoice(
   buyerInput?: { buyerFields?: import("@/lib/buyer-fields").BuyerFields; pvFlowId?: string; customFlowId?: string },
 ) {
   const qty = clampQty(rawQty);
+  // TG2b: locale immutable dari prefs pemilik yang disimpan. TG2c1: dibaca di
+  // awal agar error awal (harga/konfigurasi) dan catch memakai bahasa yang sama.
+  const invoiceLocale = await readSavedLocale(from.id);
+  const tgLocale = invoiceLocale;
+  const invoiceOpts = { locale: invoiceLocale };
   // TG2b: harga efektif server dari bulk config aktif (bukan klaim tombol).
   // Pemanggil display (handleShowQty) boleh meneruskan harga yang sudah
   // dihitung dari snapshot varian yang sama; handler invoice menghitung
@@ -253,7 +275,7 @@ export async function createAndSendVariantInvoice(
   let appliedSingleTier: number | null;
   if (effectivePrice !== undefined) {
     if (!Number.isSafeInteger(effectivePrice) || effectivePrice < 0) {
-      await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+      await sendMessage({ chat_id: chatId, text: errorMessage(invoiceOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(invoiceOpts) });
       return;
     }
     price = effectivePrice;
@@ -265,7 +287,7 @@ export async function createAndSendVariantInvoice(
       price = resolvedInvoice.price;
       appliedSingleTier = resolvedInvoice.tier ?? null;
     } catch {
-      await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+      await sendMessage({ chat_id: chatId, text: errorMessage(invoiceOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(invoiceOpts) });
       return;
     }
   }
@@ -311,8 +333,6 @@ export async function createAndSendVariantInvoice(
   let inventoryId: number | null = null;
   let orderInserted = false;
   let invoiceCreated = false;
-  // TG2c1: locale order untuk caption/keyboard di try DAN catch.
-  let invoiceLocale: "id" | "en" = "id";
 
   try {
     if (fulfillmentMode === "shared" && isD1Mode()) {
@@ -324,7 +344,7 @@ export async function createAndSendVariantInvoice(
         productId,
       );
       if (!configured) {
-        await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+        await sendMessage({ chat_id: chatId, text: errorMessage(invoiceOpts), parse_mode: "HTML", reply_markup: minimalMenuKeyboard(invoiceOpts) });
         return;
       }
     }
@@ -335,15 +355,10 @@ export async function createAndSendVariantInvoice(
     // aman untuk error yang dilempar, tetapi bila isolate dihentikan di tengah
     // (batas CPU/eviction) stok terpotong tanpa order — dan tidak ada yang
     // memulihkannya. Jalur Web dan WhatsApp sudah atomik sejak awal.
-    // TG2b: locale immutable dari prefs pemilik yang disimpan.
-    // TG2c1: dipakai ulang untuk caption/keyboard invoice error di catch.
-    const { readTgPreferences } = await import("@/lib/telegram/preferences");
-    invoiceLocale = (await readTgPreferences(String(from.id)).catch(() => ({ locale: null }))).locale === "en" ? "en" as const : "id" as const;
-    const tgLocale = invoiceLocale;
     try {
       const { required, email: buyerEmail } = await readCheckoutEmail(String(from.id), [{ productId, variantId: variant.id }], emailSnapshot);
       if (required && !buyerEmail) {
-        await sendMessage({ chat_id: chatId, text: "Email aktif dibutuhkan sebelum membuat tagihan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard() });
+        await sendMessage({ chat_id: chatId, text: tgLocale === "en" ? "An active email is required before creating the invoice." : "Email aktif dibutuhkan sebelum membuat tagihan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard(invoiceOpts) });
         return;
       }
       const created = await createChannelOrderAtomic({
@@ -372,7 +387,7 @@ export async function createAndSendVariantInvoice(
       if (created.isExisting) {
         // The concurrent winner owns invoice creation and all compensation.
         // A loser only links to that order, never uses its newly generated code.
-        await sendMessage({ chat_id: chatId, text: `Masih ada pesanan menunggu pembayaran: ${created.code}. Gunakan tagihan yang sama.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(created.code) });
+        await sendMessage({ chat_id: chatId, text: tgLocale === "en" ? `You still have an order awaiting payment: ${created.code}. Use the same invoice.` : `Masih ada pesanan menunggu pembayaran: ${created.code}. Gunakan tagihan yang sama.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(created.code, invoiceOpts) });
         return;
       }
     } catch (reservationError) {
@@ -462,7 +477,7 @@ export async function createAndSendVariantInvoice(
     if (error instanceof Error && error.message.startsWith("klikqris_")) {
       const initializing = await queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='klikqris' AND status IN ('initializing','pending')", orderCode).catch(() => ({ id: 1 }));
       if (initializing) {
-        await sendMessage({ chat_id: chatId, text: `Tagihan belum tersedia. Kode pesanan: ${orderCode}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(orderCode) }).catch(() => {});
+        await sendMessage({ chat_id: chatId, text: invoiceLocale === "en" ? `The invoice is not available yet. Order code: ${orderCode}. Use Check Status for the same invoice; do not create a new order.` : `Tagihan belum tersedia. Kode pesanan: ${orderCode}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(orderCode, invoiceOpts) }).catch(() => {});
         return;
       }
     }

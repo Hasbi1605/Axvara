@@ -40,8 +40,8 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
   // Critical order work has its own jobs; this drain is bounded and resumable.
   const pairs = await drainSupplierPairs(db, { mode: "dirty" });
   const copy: Record<string, unknown> = {};
-  // Optional admin alert: <=4 statements, 30-minute CAS; never block cleanup.
-  if (db.canSpend(4)) {
+  // Optional admin alert: <=5 statements, 30-minute CAS; never block cleanup.
+  if (db.canSpend(5)) {
     try {
       const { checkCopyReviewChanges } = await import("@/lib/product-copy/review-alert");
       copy.copy_review = await checkCopyReviewChanges(db);

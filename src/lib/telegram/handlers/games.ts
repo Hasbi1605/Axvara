@@ -395,11 +395,13 @@ export async function handleGamesSearchPrompt(
 
 type TypeBucket = { label: string; regionCode: string | null; products: GamesDetailProduct[] };
 
+const mainTypeLabel = (locale: Locale) => (locale === "en" ? "Main" : "Utama");
+
 /** Susun daftar tipe/region game (Indonesia pertama bila ada, lalu terbanyak). */
-function buildTypeBuckets(available: GamesDetailProduct[]): TypeBucket[] {
+function buildTypeBuckets(available: GamesDetailProduct[], locale: Locale = "id"): TypeBucket[] {
   const map = new Map<string, TypeBucket>();
   for (const p of available) {
-    const label = p.type_label || "Utama";
+    const label = p.type_label || mainTypeLabel(locale);
     let bucket = map.get(label);
     if (!bucket) {
       bucket = { label, regionCode: p.region_code, products: [] };
@@ -459,7 +461,7 @@ export async function handleGamesOpen(
   const orderingOpen = gamesOrderingOpen();
   const idMap = await skuIdMapForSlug(detail.game.slug);
 
-  const buckets = buildTypeBuckets(available);
+  const buckets = buildTypeBuckets(available, ctx.locale);
   const safeTypeIdx = buckets.length > 0
     ? Math.min(Math.max(0, Math.floor(Number(opts.typeIdx ?? 0) || 0)), buckets.length - 1)
     : 0;
@@ -540,7 +542,7 @@ export async function handleGamesOpen(
   const captionRaw = gamesDetailMessage({
     gameName: detail.game.name,
     description: detail.game.description,
-    activeTypeLabel: buckets.length > 1 ? activeBucket?.label : (activeBucket?.label !== "Utama" ? activeBucket?.label : null),
+    activeTypeLabel: buckets.length > 1 ? activeBucket?.label : (activeBucket?.label !== mainTypeLabel(ctx.locale) ? activeBucket?.label : null),
     activeRangeLabel: rangeLabel(activeRange, ctx.locale),
     regionFlag: regionFlagHtml(activeBucket?.regionCode, activeBucket?.label),
     currencyLabel: sameAsTypeLabel(currencyLabel(detail.game.currency), activeBucket?.label) ? null : currencyLabel(detail.game.currency),
@@ -597,7 +599,7 @@ export async function handleGamesRegions(
     return;
   }
   const ref = await gameCallbackRef(detail.game.slug);
-  const buckets = buildTypeBuckets(detail.products.filter((p) => p.available));
+  const buckets = buildTypeBuckets(detail.products.filter((p) => p.available), ctx.locale);
   const rows = twoColGrid(
     buckets.map((b, idx) => ({ b, idx })),
     ({ b, idx }) => ({
@@ -923,7 +925,7 @@ async function showGamesReviewAndPaymentOffer(
       // Cari apakah game ini punya tipe/region sesuai akun
       const detail = await getGamesDetail(slug, ctx.locale).catch(() => null);
       if (detail) {
-        const buckets = buildTypeBuckets(detail.products.filter((p) => p.available));
+        const buckets = buildTypeBuckets(detail.products.filter((p) => p.available), ctx.locale);
         const matchIdx = buckets.findIndex((b) => b.regionCode === parts.code);
         if (matchIdx >= 0) {
           const ref = await gameCallbackRef(slug);
@@ -1093,7 +1095,7 @@ export async function handleGamesPendingInput(
     }
     const ref = await gameCallbackRef(detail.game.slug);
     const available = detail.products.filter((p) => p.available);
-    const buckets = buildTypeBuckets(available);
+    const buckets = buildTypeBuckets(available, ctx.locale);
     const activeBucket = buckets[Math.min(typeIdx, Math.max(0, buckets.length - 1))];
     const scope = activeBucket ? activeBucket.products : available;
     const q = text.trim().toLowerCase();

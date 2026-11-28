@@ -96,7 +96,7 @@ const OFFICE_PAKET = [
   LIFETIME,
   "Bisa install ulang berkali-kali",
 ];
-const OFFICE_GARANSI = "OneDrive hanya bonus: kendala OneDrive di luar tanggung jawab kami, simpan file penting secara offline";
+const ONEDRIVE_BONUS = "OneDrive hanya bonus: kendala OneDrive di luar tanggung jawab kami, simpan file penting secara offline";
 const OFFICE_APPS = [
   "Office sudah terinstal? Langsung login di Word",
   "Di tablet atau HP, unduh Microsoft 365 dari App Store atau Play Store",
@@ -568,8 +568,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     key: "1q6ymq7voq1",
     label: "office365-lifetime · No Garansi / Garansi",
     paket: OFFICE_PAKET,
-    aturan: [maxPakai(5)],
-    garansi: [OFFICE_GARANSI],
+    aturan: [maxPakai(5), ONEDRIVE_BONUS],
     langkah: [
       "Buka axvara.tech/go/office-login",
       "Masukkan email dan password yang kami kirim",
@@ -584,8 +583,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     label: "office365-lifetime · Custom Username No Garansi",
     paket: OFFICE_PAKET,
     proses: ["Kirim username pilihanmu ke admin via WhatsApp setelah order"],
-    aturan: [maxPakai(5)],
-    garansi: [OFFICE_GARANSI],
+    aturan: [maxPakai(5), ONEDRIVE_BONUS],
     langkah: OFFICE_APPS,
     catatan: [OFFICE_TUTORIAL],
   },
@@ -594,8 +592,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     label: "office365-lifetime · Custom Username Garansi",
     paket: OFFICE_PAKET,
     proses: ["Kirim username pilihanmu ke admin via WhatsApp setelah order"],
-    aturan: [maxPakai(5)],
-    garansi: [OFFICE_GARANSI],
+    aturan: [maxPakai(5), ONEDRIVE_BONUS],
     langkah: OFFICE_APPS,
     catatan: [OFFICE_TUTORIAL],
   },
@@ -1023,7 +1020,6 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     label: "Netflix · 1 Profile 1 User",
     paket: [
       "Akun Netflix private dari admin, durasi 28-30 hari dihitung 1 bulan",
-      "Akun legal dan garansi penuh",
       "Boleh mengubah nama profil dan PIN-nya",
     ],
     aturan: [
@@ -1032,7 +1028,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
       "Sebelum login wajib hapus data atau install ulang aplikasi Netflix, lalu ganti jaringan",
       "Login di browser: bersihkan cookies dulu lewat www.netflix.com/clearcookies, lalu buka www.netflix.com/youraccount",
     ],
-    garansi: ["Garansi penuh sampai masa aktif habis"],
+    garansi: ["Akun legal dan garansi penuh", "Garansi penuh sampai masa aktif habis"],
     grupLangkah: [
       {
         judul: "Ambil kode akses",
@@ -1134,14 +1130,13 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     label: "Capcut · 7 Hari Sharing",
     paket: [
       "Akun CapCut sharing dari admin untuk 2 user, durasi 7 hari",
-      "Akun legal dan bergaransi",
     ],
     aturan: [
       "Login memakai akun yang diberikan",
       "Wajib install ulang aplikasi dulu sebelum login",
       "Hanya login di 1 perangkat; ketahuan login ganda bisa terkena banned",
     ],
-    garansi: ["Garansi berlaku sesuai ketentuan toko selama masa aktif"],
+    garansi: ["Akun legal dan bergaransi", "Garansi berlaku sesuai ketentuan toko selama masa aktif"],
     langkah: [
       "Install ulang aplikasi CapCut sebelum login",
       "Login memakai akun yang diberikan, hanya di 1 perangkat",
@@ -1193,7 +1188,6 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     paket: [
       "Akun Prime Video private dari admin, dapat 5 profil",
       "Masa aktif 25-30 hari dihitung 1 bulan",
-      "Akun legal dan bergaransi",
     ],
     aturan: [
       "Dilarang mengubah regional akun dan mengutak-atik pembayaran selama premium",
@@ -1202,7 +1196,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
       "Kena verifikasi umur? Buat profil baru dulu; bila masih kena, isi 1999/01/01",
       "Akses email lewat axvara.tech/go/mail-olies",
     ],
-    garansi: ["Garansi berlaku selama masa aktif sesuai ketentuan toko"],
+    garansi: ["Akun legal dan bergaransi", "Garansi berlaku selama masa aktif sesuai ketentuan toko"],
     langkah: [
       "Login dengan akun dari admin; akses email lewat axvara.tech/go/mail-olies",
       "Kena verifikasi umur? Buat profil baru dulu, atau isi 1999/01/01",
@@ -1214,7 +1208,6 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
     paket: [
       "Akun Prime Video sharing dari admin, dapat 1 profil",
       "Masa aktif 25-30 hari dihitung 1 bulan",
-      "Akun legal dan bergaransi",
     ],
     aturan: [
       "Dilarang mengubah regional akun dan mengutak-atik pembayaran selama premium",
@@ -1223,7 +1216,7 @@ export const CURATED_VARIANT_COPY: readonly CuratedVariantCopy[] = [
       "Kena verifikasi umur? Buat profil baru dulu; bila masih kena, isi 1999/01/01",
       "Akses email lewat axvara.tech/go/mail-olies",
     ],
-    garansi: ["Garansi berlaku selama masa aktif sesuai ketentuan toko"],
+    garansi: ["Akun legal dan bergaransi", "Garansi berlaku selama masa aktif sesuai ketentuan toko"],
     langkah: [
       "Login dengan akun dari admin; akses email lewat axvara.tech/go/mail-olies",
       "Kena verifikasi umur? Buat profil baru dulu, atau isi 1999/01/01",

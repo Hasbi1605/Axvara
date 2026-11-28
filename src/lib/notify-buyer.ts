@@ -48,58 +48,94 @@ type Notice = {
 const NOTICE_EMAIL_TIMEOUT_MS = 8_000;
 
 
-/** Salinan email EN untuk kabar pembeli; ID default byte-identik. */
+/** Salinan EN untuk kabar pembeli (email + teks chat Telegram); ID default byte-identik. */
 function localizeNotice(notice: Notice, locale: Locale): Notice {
   if (locale !== "en") return notice;
   const code = String(notice.refKey.split(":")[1] ?? "");
   const key = String(notice.refKey.split(":")[0] ?? "");
-  const set = (subject: string, title: string, subtitle: string, paragraphs: string[], callout?: Notice["email"]["callout"]): Notice => ({
+  const set = (
+    subject: string, title: string, subtitle: string, paragraphs: string[], callout?: Notice["email"]["callout"],
+    chat?: { body: string; chatCta?: string },
+  ): Notice => ({
     ...notice,
+    ...(chat ? { body: chat.body, ...(chat.chatCta ? { chatCta: chat.chatCta } : {}) } : {}),
     subject,
     email: { ...notice.email, title, subtitle, paragraphs, ...(callout === undefined ? {} : { callout }) },
   });
+  const ref = `Order: <code>${code}</code>`;
   switch (key) {
     case "handover":
       return set(`Order ${code} has been delivered`, "Order Delivered", "The admin has sent your product.", [
         `The admin has sent the product for order ${code}.`,
         "Have not received it? Contact the admin using the button below with the order code.",
-      ]);
+      ], undefined, notice.emailOverride ? undefined : {
+        body: `✅ <b>Order handed over</b>\n${ref}\n\nThe admin has sent your product.`,
+        chatCta: "If you have not received it, reply to this message.",
+      });
     case "proof-rejected": {
       const reason = String(notice.email.callout?.text ?? "").replace(/^Alasan:\s*/i, "").trim();
       const out = set(`Payment proof for order ${code} was rejected`, "Payment Proof Rejected", "Your order is not paid yet.", [
         `We could not accept the payment proof for order ${code}.`,
         "Please pay again via QRIS on the order page, or contact the admin if you believe this is a mistake.",
-      ], reason ? { text: `Reason: ${reason}`, tone: "warning" } : null);
+      ], reason ? { text: `Reason: ${reason}`, tone: "warning" } : null, {
+        body: `⚠️ <b>Payment proof rejected</b>\n${ref}\n`
+          + (reason ? `Reason: ${escapeHtml(reason)}\n` : "")
+          + "\nYour order is not paid yet. Please pay again via QRIS or contact the admin if you believe this is a mistake.",
+      });
       return out;
     }
     case "proof-pending-hook":
       return set(`Payment proof for order ${code} received`, "Payment Proof Received", "Waiting for automatic verification.", [
         `We have received the payment proof for order ${code}.`,
         "QRIS payments are confirmed automatically by the system, so the status is still awaiting verification. We will let you know once the payment is recorded as paid.",
-      ]);
+      ], undefined, {
+        body: `ℹ️ <b>Proof received</b>\n${ref}\n\n`
+          + "The payment is still awaiting transaction verification. We will let you know again once the payment is recorded as paid.",
+      });
     case "delivery-failed":
       return set(`Delivery for order ${code} has an issue`, "Delivery Delayed", "Your payment is safe and received.", [
         `We received the payment for order ${code}, but the product failed to deliver automatically.`,
         "The admin has been notified and will send it manually. If you have not heard back, contact the admin with the button below.",
-      ]);
+      ], undefined, {
+        body: `⚠️ <b>Product delivery problem</b>\n${ref}\n\n`
+          + "We have received your payment, but the product failed to deliver automatically. "
+          + "The admin has been notified and will hand it over manually."
+          + (notice.email.paragraphs.length > 2 ? `\n\n${escapeHtml(String(notice.email.paragraphs[1] ?? ""))}` : ""),
+        chatCta: "Reply to this message if you have not heard back.",
+      });
     case "wr-blocked":
     case "sk-blocked":
       return set(`Order ${code} is temporarily delayed`, "Order Temporarily Delayed", "Your payment is safe and received.", [
         `We received the payment for order ${code}, but the product stock is being restocked so delivery is delayed.`,
         "Your order remains queued and will be processed automatically once stock is ready — no need to pay again. If you have not heard back, contact the admin with the button below.",
-      ]);
+      ], undefined, {
+        body: `⏳ <b>Order temporarily delayed</b>\n${ref}\n\n`
+          + "We have received your payment, but the product stock is being restocked "
+          + "so delivery is delayed. Your order remains queued and will be processed automatically "
+          + "once stock is ready — no need to pay again.",
+        chatCta: "Reply to this message if you have not heard back.",
+      });
     case "sk-processing":
       return set(`Order ${code} is being processed — AXVARA`, "Order Processing", "There is a status update for your order.", [
         `Your order ${code} is being processed. Product details will be available shortly in this email and on the order page.`,
         "No need to wait — we will let you know by email as soon as it is ready. You can also reopen the order page anytime with the button below.",
-      ]);
+      ], undefined, {
+        body: `⏳ <b>Order is being processed</b>\n${ref}\n\n`
+          + "The Axvara team is preparing your product. Product details are sent automatically "
+          + "and also shown on the order page once ready.",
+      });
     case "payment-received": {
       const name = String(notice.email.paragraphs[0] ?? "").replace(/^Terima kasih\s+/i, "").replace(/\s+telah berbelanja.*$/i, "").trim();
       return set(`Payment for order ${code} received`, "Payment Received", "Your order is being processed.", [
         `Thank you ${name} for shopping at Axvara.`,
         `The payment for order ${code} has been recorded and the order is being processed.`,
         "Product details are sent to this email and also shown on the order page.",
-      ]);
+      ], undefined, {
+        body: `✅ <b>Payment received</b>\n${ref}\n\n`
+          + `${name && name !== "Kak" ? `Thank you ${escapeHtml(name)} for shopping at Axvara. ` : "Thank you for shopping at Axvara. "}`
+          + "Your payment has been recorded and the order is being processed. Product details are sent "
+          + "to this email and also shown on the order page.",
+      });
     }
     default:
       return notice;
@@ -279,7 +315,8 @@ export async function sendToBuyer(
   const locale: Locale = String(order.locale ?? "id") === "en" ? "en" : "id";
 
   const channel = String(order.sales_channel || "web");
-  const chatText = notice.chatCta ? `${notice.body}\n\n${notice.chatCta}` : notice.body;
+  const chatNotice = localizeNotice(notice, locale);
+  const chatText = chatNotice.chatCta ? `${chatNotice.body}\n\n${chatNotice.chatCta}` : chatNotice.body;
 
   if (channel === "telegram") {
     if (options.emailOnly) return await sendTelegramEmailCopy(orderCode, notice, database, locale);
@@ -366,13 +403,14 @@ export async function notifyBuyerHandover(
       }, database);
     }
     const order = await database.queryFirst(`SELECT code, customer_name, sales_channel, buyer_access_version,buyer_access_format, locale FROM orders WHERE code=?`, orderCode).catch(() => null);
+    const handoverLocale: Locale = String(order?.locale ?? "id") === "en" ? "en" : "id";
     let chatMessages: string[] | undefined;
     if (String(order?.sales_channel) === "telegram") {
       const { resolveCredentialTermsByItem } = await import("@/lib/orders/credential-terms");
       const { credentialMessages } = await import("@/lib/telegram/messages/credential");
-      const copies = await resolveCredentialTermsByItem(orderCode, database);
+      const copies = await resolveCredentialTermsByItem(orderCode, database, handoverLocale);
       chatMessages = contents.flatMap(content => credentialMessages({
-        orderCode, productName: content.label, plaintext: content.details, copy: copies.get(content.itemIndex),
+        orderCode, productName: content.label, plaintext: content.details, copy: copies.get(content.itemIndex), locale: handoverLocale,
       }));
     }
     const { buildOrderReadyTemplate } = await import("@/lib/warung-rebahan/email-forward");
@@ -393,14 +431,14 @@ export async function notifyBuyerHandover(
       items: contents.map((c) => ({ label: c.label, details: c.details })),
       buyerAccessCode: handoverAccessCode || undefined,
     });
-    const chatBody = `✅ <b>Pesanan siap</b>\nOrder: <code>${orderCode}</code>\n`
+    const chatBody = `✅ <b>${handoverLocale === "en" ? "Order ready" : "Pesanan siap"}</b>\nOrder: <code>${orderCode}</code>\n`
       + contents.map((c) => `\n<b>${escapeHtml(c.label)}</b>\n<code>${escapeHtml(c.details)}</code>`).join("\n")
-      + "\n\nSimpan baik-baik dan jangan bagikan ke siapa pun.";
+      + (handoverLocale === "en" ? "\n\nKeep this safe and do not share it with anyone." : "\n\nSimpan baik-baik dan jangan bagikan ke siapa pun.");
     return await sendToBuyer(orderCode, {
       subject: template.subject,
       body: chatBody,
       chatMessages,
-      chatCta: "Ada kendala? Balas pesan ini.",
+      chatCta: handoverLocale === "en" ? "Any problem? Reply to this message." : "Ada kendala? Balas pesan ini.",
       email: { title: String(order?.locale ?? "id") === "en" ? "Order Ready" : "Pesanan Siap", subtitle: String(order?.locale ?? "id") === "en" ? "Your product is ready to use." : "Produkmu sudah siap dipakai.", paragraphs: [] },
       emailOverride: template,
       refKey: `handover:${orderCode}`,

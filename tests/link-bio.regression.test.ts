@@ -37,8 +37,8 @@ describe("Halaman /link — tombol link-in-bio", () => {
 
   it("hierarki tagline dua baris tanpa strip + footer tanpa embel-embel", () => {
     const src = read("src/app/(shop)/link/link-bio-client.tsx");
-    expect(src).toContain("Satu gerbang, semua tools premium</p>");
-    expect(src).toContain("AI, streaming, desain, dan musik.</p>");
+    expect(src).toContain('"Satu gerbang, semua tools premium"}</p>');
+    expect(src).toContain('"AI, streaming, desain, dan musik."}</p>');
     expect(src).not.toContain("semua tools premium — AI");
     expect(src).toContain("© 2026 {settings.name}</p>");
     expect(src).not.toContain("third-party independen.</p>");

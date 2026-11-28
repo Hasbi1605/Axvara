@@ -12,6 +12,7 @@ import { CURATED_VARIANT_COPY, type CuratedVariantCopy } from "./curated";
 import { CURATED_VARIANT_COPY_EN, type CuratedVariantCopyEn } from "./curated-en";
 import type { Locale } from "@/lib/i18n/locale";
 import { buildSections, parseAdminVariantCopy, supplierVariantCopy, type ActivationGroup, type VariantCopy } from "./format";
+import { finalizeVariantCopy } from "./finalize";
 import { sanitizeSupplierCopy, type SupplierLinkMap } from "./sanitize";
 import { supplierFingerprint } from "./text";
 
@@ -83,13 +84,15 @@ export function resolveVariantCopyDetailed(
 ): VariantCopyResolution {
   const supplierKey = supplierFingerprint(terms, deliveryTerms);
   const curated = supplierKey ? CURATED.get(supplierKey) : undefined;
+  // Semua sumber (kurasi, pemasok, admin) melewati finalizeVariantCopy: garansi/
+  // aturan yang salah tempat dipindah dan baris persis sama tampil sekali.
   const auto = !supplierKey
     ? null
-    : curated
+    : finalizeVariantCopy(curated
       ? curatedToCopy(curated, locale, CURATED_VARIANT_COPY_EN[curated.key])
-      : supplierVariantCopy(terms, deliveryTerms);
-  const adminCopy = admin ? parseAdminVariantCopy(admin.terms, admin.activation) : null;
-  const adminCopyEn = admin ? parseAdminVariantCopy(admin.termsEn, admin.activationEn) : null;
+      : supplierVariantCopy(terms, deliveryTerms));
+  const adminCopy = admin ? finalizeVariantCopy(parseAdminVariantCopy(admin.terms, admin.activation)) : null;
+  const adminCopyEn = admin ? finalizeVariantCopy(parseAdminVariantCopy(admin.termsEn, admin.activationEn)) : null;
   const fingerprint = admin?.fingerprint ?? "";
   const hasAdmin = adminCopy !== null;
   const hasAdminEn = adminCopyEn !== null;
