@@ -19,9 +19,9 @@ import type { Metadata } from "next";
 //
 // Default metadata toko. JANGAN taruh `alternates.canonical`/`openGraph.url`
 // di sini: halaman tanpa override akan mewarisinya dan menunjuk ke beranda.
-const SITE_TITLE = "AXVARA — Satu tempat untuk semua tools premium";
-const SITE_DESCRIPTION = "Akun premium, AI gateway, dan tools pro dengan harga jauh lebih hemat dari official. Bayar QRIS terverifikasi otomatis, bergaransi.";
-const OG_IMAGE = { url: "/og/axvara-og.png", width: 1200, height: 630, alt: "AXVARA — Satu gerbang, semua tools premium" };
+const SITE_TITLE = "AXVARA — Tools premium, top up game & sosmed";
+const SITE_DESCRIPTION = "Netflix, ChatGPT, Canva, top up Mobile Legends & Free Fire, sampai followers Instagram & TikTok. Bayar QRIS, terkirim otomatis 24/7, bergaransi.";
+const OG_IMAGE = { url: "/og/axvara-og-2026-11.png", width: 1200, height: 630, alt: "AXVARA — Tools premium, top up game & sosmed" };
 
 export const metadata: Metadata = {
   title: SITE_TITLE,

@@ -2908,3 +2908,6 @@ Hanya Telegram: header logo aplikasi + nama produk, `🎁 Produk siap · kode`, 
 
 ### /link — 29 November 2026 (lokal)
 Header: logo, `@axvara.tech`, judul "Tools premium, top up game & sosmed — satu tempat.", lalu baris 4 ikon sosial bulat 44px (Instagram, TikTok, YouTube, Threads) memakai `SOCIAL_ICON_PATHS` footer (monokrom, gaya sama dengan footer) menggantikan tagline dan tiga badge. Daftar tombol tidak berubah selain hint Katalog Web.
+
+### Gambar preview link (OG) — 29 November 2026
+`public/og/axvara-og-2026-11.png`: latar Midnight, logo + "AXVARA", judul tiga baris "Tools premium, / top up game / & sosmed." (baris terakhir Cyan), sub "Bayar QRIS, terkirim otomatis 24/7.", `AXVARA.TECH` di bawah, dan di kanan kisi ubin kaca miring berisi logo asli (Netflix, Spotify, ChatGPT, Canva, ikon game, Instagram, TikTok, YouTube, Threads). Sumber HTML generator di luar repo; ganti nama file setiap revisi agar cache platform ter-refresh.

@@ -67,7 +67,7 @@ describe("metadata halaman", () => {
     expect(metadataBlock).toContain("OG_IMAGE");
     expect(metadataBlock).not.toContain("canonical");
     expect(metadataBlock).not.toMatch(/\burl:\s*"\/"/);
-    const png = readFileSync("public/og/axvara-og.png");
+    const png = readFileSync("public/og/axvara-og-2026-11.png");
     expect(png.readUInt32BE(16)).toBe(1200);
     expect(png.readUInt32BE(20)).toBe(630);
   });

@@ -66,7 +66,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!article) return { title: en ? "Article not found | AXVARA" : "Artikel tidak ditemukan | AXVARA", robots: { index: false } };
   const canonical = `/artikel/${article.slug}`;
   const description = String(article.excerpt || article.title).replace(/\s+/g, " ").trim().slice(0, 160);
-  const images = article.cover_url ? [{ url: absoluteUrl(article.cover_url) }] : [{ url: "/og/axvara-og.png", width: 1200, height: 630 }];
+  const images = article.cover_url ? [{ url: absoluteUrl(article.cover_url) }] : [{ url: "/og/axvara-og-2026-11.png", width: 1200, height: 630 }];
   const publishedMs = parseExpiry(article.published_at);
   return {
     title: `${article.title} | AXVARA`,
