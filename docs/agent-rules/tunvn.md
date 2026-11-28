@@ -1,5 +1,14 @@
 # Aturan agent — Supplier TUNVN PREHUB (reseller Telegram)
 
+## Sinkronisasi varian Muse AI `#97` (2B) & `#120` (1B) — 29 November 2026 (Lapis 1, publikasi via CI)
+
+- Atas instruksi owner (Lapis 1; *name-drift guard* ditunda), pemetaan varian Muse AI (`#112`, `muse-ai-1-miliar-token`) diselaraskan 1-ke-1 dengan katalog aktual TUNVN lewat `src/lib/tunvn/families.ts` dan migrasi data idempoten `drizzle/migrations/0171_tunvn_muse_2b_1b_sync.sql` (`+drizzle/bootstrap-baseline.json`):
+  - **`TUNVN-97`** (`supplier_product_id=97`, upstream `MUSE AI 2B TOKEN (NW)` `0.09 USDT`): label dikoreksi dari `"Akun 1B Token (tanpa garansi)"` → **`"Akun 2B Token (tanpa garansi)"`** (`sort_order=22`); S&K + cara aktivasi ID/EN diperbarui ke kuota 2B dan format aktual `Email | Link baca mailbox` (+ fallback `Email | Password` dan `2fa.axvara.tech`, tetap mempertahankan link YouTube eksisting). Harga jual (`Rp3.100`), markup, dan status aktif tidak diubah.
+  - **`TUNVN-120`** (`supplier_product_id=120`, upstream `MUSE AI 1B TOKEN (NW)` `0.05 USDT`): diaktifkan (`is_active=1`, `visible=1`, `sort_order=20`, label `"Akun 1B Token (tanpa garansi)"`) memakai **rumus markup 100%** (`tunvn_products.markup_percent=100`, `tunvn_admin_price_idr=NULL`), harga awal dihitung `ceil100(price_usdt × fx × 2)` dari kurs mirror/snapshot (membersihkan `compare_price` bila `<= price`). Salinan S&K/aktivasi mailbox dari `0168` dipertahankan.
+  - **`TUNVN-114`** (`25–28B`, tidak lagi tercantum di kategori Muse AI TUNVN): dinonaktifkan (`is_active=0`, `visible=0`, `sort_order=25`) tanpa menghapus baris demi histori/FK.
+  - Urutan aktif `#112` menjadi `TUNVN-BUFF-1B` (10) → `TUNVN-120` (20) → `TUNVN-111` (21) → `TUNVN-97` (22) → `TUNVN-98` (23) → `TUNVN-112` (24); agregat produk induk dihitung ulang dan `catalog_revision_market` dibump (`0171-tunvn-muse-2b-1b-sync`).
+  - Menggantikan catatan lama `TUNVN-120` nonaktif (24 & 26 Nov) dan label `TUNVN-97` 1B (20 & 26 Nov) di bawah.
+
 ## Aktivasi ulang Buff Token Muse AI (`TUNVN-BUFF-1B`) — 26 November 2026 (D1 produksi)
 
 - Atas instruksi owner, varian Buff `TUNVN-BUFF-1B` (id 279, induk `#112` `muse-ai-1-miliar-token`) diaktifkan kembali di D1 produksi setelah sebelumnya nonaktif: `is_active=1` dengan harga/modal/stok tidak diubah (Rp1.500/unit, modal 0,0581 USDT, stok `-1`, preset `muse_invite_code`, `max_qty=30`); agregat induk dihitung ulang dan `catalog_revision_market` dibump. Bundle arsip `TUNVN-BUFF-{5,10,20,30}B` tetap nonaktif dan tidak dibuat ulang; sync katalog mempertahankan saklar admin (`keepActive`) sehingga tidak menimpa keputusan ini.

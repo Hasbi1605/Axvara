@@ -197,10 +197,10 @@ describe("0168_tunvn_muse_copy_and_gmail_label.sql", () => {
     }
   });
 
-  it("label 1B/31B Gmail pada src/lib/tunvn/families.ts selaras dengan migrasi 0168", () => {
+  it("label Muse pada src/lib/tunvn/families.ts selaras dengan migrasi 0168/0171", () => {
     expect(tunvnFamilyForSupplierId(111)?.member.label).toBe("Akun 1B Token · Gmail (garansi 2 hari)");
     expect(tunvnFamilyForSupplierId(112)?.member.label).toBe("Akun 31B Token · Gmail (garansi 2 hari)");
-    expect(tunvnFamilyForSupplierId(97)?.member.label).toBe("Akun 1B Token (tanpa garansi)");
+    expect(tunvnFamilyForSupplierId(97)?.member.label).toBe("Akun 2B Token (tanpa garansi)");
     expect(tunvnFamilyForSupplierId(120)?.member.label).toBe("Akun 1B Token (tanpa garansi)");
   });
 });

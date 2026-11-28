@@ -1,6 +1,6 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0170_supplier_copy_seen.sql",
+  "schema_through": "0171_tunvn_muse_2b_1b_sync.sql",
   "schema_sha256": "dacbb7c8a19a7b4fdb498d696b1bf98934c982cb20723c417cd3e1eef7f3ca57",
   "migrations": [
     "0002_editorial_agent.sql",
@@ -171,6 +171,7 @@
     "0167_axvara_2fa_links.sql",
     "0168_tunvn_muse_copy_and_gmail_label.sql",
     "0169_telegram_channel_and_force_sub.sql",
-    "0170_supplier_copy_seen.sql"
+    "0170_supplier_copy_seen.sql",
+    "0171_tunvn_muse_2b_1b_sync.sql"
   ]
 }

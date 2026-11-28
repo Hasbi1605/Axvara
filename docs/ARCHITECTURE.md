@@ -1,5 +1,12 @@
 # ARCHITECTURE.md — AXVARA
 
+## Sinkronisasi pemetaan Muse AI TUNVN `#97` (2B) & `#120` (1B) (`0171`) — 29 November 2026 (lokal, publikasi via CI `main`)
+
+- Migrasi data idempoten `drizzle/migrations/0171_tunvn_muse_2b_1b_sync.sql` (tanpa DDL; `+drizzle/bootstrap-baseline.json`) dan pembaruan peta family `muse` di `src/lib/tunvn/families.ts` menyelaraskan seluruh varian Muse AI (`#112`, `muse-ai-1-miliar-token`) 1-ke-1 dengan katalog aktual TUNVN:
+  - `TUNVN-97` (`supplier_product_id=97`, `MUSE AI 2B TOKEN (NW)`): label dikoreksi menjadi `Akun 2B Token (tanpa garansi)` (`sort_order=22`) dan `admin_terms`/`admin_terms_en`/`admin_activation`/`admin_activation_en` diselaraskan ke 2B + format aktual `Email | Link baca mailbox` (fallback `Email | Password`, tetap memakai `2fa.axvara.tech` dan link YouTube existing). Harga/markup/status aktif tidak diubah.
+  - `TUNVN-120` (`supplier_product_id=120`, `MUSE AI 1B TOKEN (NW)`): diaktifkan (`is_active=1`, `visible=1`, `sort_order=20`) dengan rumus markup `100%` (`tunvn_products.markup_percent=100`, `tunvn_admin_price_idr=NULL`), harga dihitung `ceil100(price_usdt × fx × 2)` dari kurs mirror/snapshot (dan `compare_price` dibersihkan bila `<= price`).
+  - `TUNVN-114` (`25–28B`): dinonaktifkan (`is_active=0`, `visible=0`, `sort_order=25`) tanpa hapus baris; `sort_order` `TUNVN-111`/`TUNVN-98`/`TUNVN-112` diselaraskan (`21`/`23`/`24`), agregat `#112` dihitung ulang, dan `catalog_revision_market` dibump (`0171-tunvn-muse-2b-1b-sync`).
+
 ## Custom emoji animasi Bot Telegram (Premium pemilik bot) — 27 November 2026 (lokal, publikasi via CI `main`)
 
 - **Titik integrasi tunggal:** `callApi` (`src/lib/telegram/api.ts`) menerapkan `applyButtonStyles` lalu `applyCustomEmoji` (`src/lib/telegram/custom-emoji.ts`) ke setiap request. Teks/caption ber-`parse_mode: "HTML"` (termasuk `media.caption`) dibungkus `<tg-emoji emoji-id="…">` untuk emoji yang ada di `CUSTOM_EMOJI_MAP` (`custom-emoji-map.ts`, kunci tanpa U+FE0F, maks 50/pesan). Emoji pembuka teks tombol inline/reply dipindah ke `icon_custom_emoji_id` lalu dibuang dari teks; tombol emoji-saja atau yang sudah berikon dibiarkan.
