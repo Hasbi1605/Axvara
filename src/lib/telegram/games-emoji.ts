@@ -5,6 +5,12 @@
 //   https://t.me/addemoji/axvara_game_items_by_Axvara_bot — ikon nominal (public/brand/games/items/*.webp)
 // Gambar 100×100: logo dibulatkan sudutnya, ikon dipotong ke bbox alfa lalu dipusatkan.
 // Game/ikon baru: tambah aset web, unggah ke pack (addStickerToSet), lalu tambah ID di sini.
+//
+// Versi animasi (29 Nov 2026, video WEBM VP9 alfa 100×100, 2,4 dtk, ubin logo berputar 3D):
+//   https://t.me/addemoji/axvara_games_anim_by_Axvara_bot — game promo Games A + logo AXVARA Games.
+// Dibuat dari public/brand/games/<slug>-icon.webp dan public/brand/games-mark.svg (HTML/CSS 3D →
+// frame Chrome headless → ffmpeg libvpx-vp9). `gameLogoHtml` memakai ID animasi bila ada,
+// selain itu logo statis di atas.
 
 import { gamesItemIcon } from "@/lib/games/item-icons";
 
@@ -58,6 +64,21 @@ export const GAME_LOGO_EMOJI: Readonly<Record<string, string>> = {
   "zenless-zone-zero": "6075376105143935994",
   "zepeto": "6075786751262073459",
 };
+
+export const GAME_LOGO_EMOJI_ANIMATED: Readonly<Record<string, string>> = {
+  "mobile-legends": "6077621599945629972",
+  "free-fire": "6080370494979186889",
+  "pubg-mobile": "6077614328565999651",
+  "genshin-impact": "6078035587548326424",
+  "honor-of-kings": "6080091562623116534",
+  "valorant": "6079968894062173969",
+  "call-of-duty-mobile": "6077692269337518511",
+  "honkai-star-rail": "6077975410761539915",
+  "magic-chess-go-go": "6077653219494863444",
+};
+
+/** Logo AXVARA Games (public/brand/games-mark.svg) berputar 3D, pack animasi di atas. */
+export const GAMES_MARK_EMOJI_ANIMATED = "6080209472360292689";
 
 export const GAME_ITEM_EMOJI: Readonly<Record<string, string>> = {
   "codm-cp-1": "6075456064550085709",
@@ -128,10 +149,18 @@ export function gameLogoIcon(slug: string | null | undefined): { icon_custom_emo
   return id ? { icon_custom_emoji_id: id } : {};
 }
 
-/** Logo game sebagai HTML (`<tg-emoji>`), atau `fallback` bila tidak ada/dimatikan. */
+/**
+ * Logo game sebagai HTML (`<tg-emoji>`): versi animasi bila ada, lalu statis,
+ * atau `fallback` bila tidak ada/dimatikan.
+ */
 export function gameLogoHtml(slug: string | null | undefined, fallback = "🎮"): string {
-  const id = slug && !disabled() ? GAME_LOGO_EMOJI[slug] : undefined;
+  const id = slug && !disabled() ? GAME_LOGO_EMOJI_ANIMATED[slug] ?? GAME_LOGO_EMOJI[slug] : undefined;
   return id ? `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>` : fallback;
+}
+
+/** Logo AXVARA Games animasi sebagai HTML, atau `fallback` bila custom emoji dimatikan. */
+export function gamesMarkHtml(fallback = "🎮"): string {
+  return disabled() ? fallback : `<tg-emoji emoji-id="${GAMES_MARK_EMOJI_ANIMATED}">${fallback}</tg-emoji>`;
 }
 
 /** Ikon nominal yang sama dengan web (`gamesItemIcon`) → spread ke tombol SKU. */

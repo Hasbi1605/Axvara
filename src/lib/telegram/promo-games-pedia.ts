@@ -11,7 +11,8 @@ import type { InlineKeyboardMarkup } from "@/lib/telegram/types";
 import { PLAIN_EMOJI_MARK } from "@/lib/telegram/custom-emoji";
 import { brandHtml } from "@/lib/telegram/app-logo-emoji";
 import { regionFlagHtml } from "@/lib/telegram/flag-emoji";
-import { GAME_ITEM_EMOJI, gameLogoHtml } from "@/lib/telegram/games-emoji";
+import { GAME_ITEM_EMOJI, gameLogoHtml, gamesMarkHtml } from "@/lib/telegram/games-emoji";
+import { CUSTOM_EMOJI_MAP } from "@/lib/telegram/custom-emoji-map";
 import { gamesItemIcon } from "@/lib/games/item-icons";
 import { PEDIA_METRIC_LABEL, pediaPlatform } from "@/lib/pedia/platforms";
 import {
@@ -94,33 +95,58 @@ export type GamesPromoDetailProduct = {
   region_code?: string | null;
 };
 
+/** Jumlah unit token ("300+30" → 330) untuk mencegah dua nominal berjumlah sama. */
+const tokenQty = (token: string): number => token.split("+").reduce((sum, part) => sum + Number(part), 0);
+
 /**
  * Detail katalog publik → `GamesPromoGame`. Hanya varian tersedia kategori topup
- * region Indonesia/umum. Target kosong/kurang → isi dengan varian termurah >= Rp5.000.
+ * region Indonesia/umum (SKU all region tanpa tipe ikut, tanpa bendera).
+ * Sebaran harga (owner 29 Nov 2026): 1 nominal masuk termurah, 2 nominal populer
+ * pertama dari target, lalu 1 paket besar (target terakhir); maksimal `count`,
+ * jumlah unit tidak boleh kembar (yang lebih murah menang), urut harga naik.
+ * Target kosong/kurang → isi dengan varian termurah >= Rp5.000.
  */
 export function gamesPromoGameFromDetail(
   game: { slug: string; name: string; currency?: string | null },
   products: readonly GamesPromoDetailProduct[],
   minPrice: number | null,
-  count = 3,
+  count = 4,
 ): GamesPromoGame {
   const pool = products
     .filter((p) => p.available && p.price > 0 && (p.category ?? "topup") === "topup")
     .filter((p) => !p.region_code || p.region_code === "ID")
     .filter((p) => nominalToken(p.name) != null);
+  const qtyOf = (p: GamesPromoDetailProduct) => tokenQty(nominalToken(p.name) as string);
   const chosen: GamesPromoDetailProduct[] = [];
-  for (const target of GAMES_PROMO_NOMINAL_TARGETS[game.slug] ?? []) {
-    const hit = pool.filter((p) => nominalToken(p.name) === target).sort((a, b) => a.price - b.price)[0];
-    if (hit && !chosen.includes(hit)) chosen.push(hit);
+  const add = (p: GamesPromoDetailProduct | undefined) => {
+    if (!p) return;
+    const same = chosen.findIndex((c) => qtyOf(c) === qtyOf(p));
+    if (same >= 0) {
+      if (p.price < chosen[same].price) chosen[same] = p;
+      return;
+    }
+    if (chosen.length < count) chosen.push(p);
+  };
+  // Harga sama → ambil jumlah terbanyak (mis. 3 vs 5 Diamond sama-sama Rp1.700).
+  const cheapest = (list: readonly GamesPromoDetailProduct[]) =>
+    [...list].sort((a, b) => a.price - b.price || qtyOf(b) - qtyOf(a))[0];
+
+  add(cheapest(pool));
+  const targets = GAMES_PROMO_NOMINAL_TARGETS[game.slug] ?? [];
+  const ordered = targets.length > 2
+    ? [targets[0], targets[1], targets[targets.length - 1], ...targets.slice(2, -1)]
+    : [...targets];
+  for (const target of ordered) {
+    if (chosen.length >= count) break;
+    add(cheapest(pool.filter((p) => nominalToken(p.name) === target)));
   }
-  if (chosen.length < 2) {
+  if (chosen.length < Math.min(3, count)) {
     for (const p of [...pool].sort((a, b) => a.price - b.price)) {
-      if (chosen.length >= count) break;
-      if (p.price >= 5000 && !chosen.includes(p) && !chosen.some((c) => c.price === p.price)) chosen.push(p);
+      if (chosen.length >= Math.min(3, count)) break;
+      if (p.price >= 5000 && !chosen.some((c) => c.price === p.price)) add(p);
     }
   }
   const nominals = chosen
-    .slice(0, Math.max(count, (GAMES_PROMO_NOMINAL_TARGETS[game.slug] ?? []).length))
     .sort((a, b) => a.price - b.price)
     .map((p) => ({ name: p.name, price: p.price, regionCode: p.region_code ?? null, category: p.category ?? "topup" }));
   return { slug: game.slug, name: game.name, currency: game.currency ?? null, minPrice, nominals };
@@ -143,15 +169,28 @@ function itemIconHtml(game: GamesPromoGame, nominal: GamesPromoNominal, index: n
   return id && !off ? `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>` : fallback;
 }
 
-function nominalLine(game: GamesPromoGame, nominal: GamesPromoNominal, index: number, total: number): string {
-  const flag = nominal.regionCode ? regionFlagHtml(nominal.regionCode) : null;
-  return `${itemIconHtml(game, nominal, index, total)} ${escapeHtml(gamesPromoNominalLabel(nominal.name))}${flag ? ` ${flag}` : ""} — ${formatRupiah(nominal.price)}`;
+/** Bullet animasi Games A: 💎 untuk nominal diamond, 🪙 untuk UC/VP/CP/shard/token. */
+function currencyBulletHtml(nominal: GamesPromoNominal): string {
+  const glyph = /diamond|\bdm\b/i.test(nominal.name) ? "💎" : "🪙";
+  const off = ["off", "false", "0"].includes((process.env.TELEGRAM_CUSTOM_EMOJI ?? "").trim().toLowerCase());
+  const id = CUSTOM_EMOJI_MAP[glyph];
+  return id && !off ? `<tg-emoji emoji-id="${id}">${glyph}</tg-emoji>` : glyph;
 }
 
-const gamesTitle = (text: string) => `🎮 <b>${text}</b>`;
+function nominalLine(
+  game: GamesPromoGame, nominal: GamesPromoNominal, index: number, total: number, bullet?: string,
+): string {
+  const flag = nominal.regionCode ? regionFlagHtml(nominal.regionCode) : null;
+  return `${bullet ?? itemIconHtml(game, nominal, index, total)} ${escapeHtml(gamesPromoNominalLabel(nominal.name))}${flag ? ` ${flag}` : ""} — ${formatRupiah(nominal.price)}`;
+}
+
+const gamesTitle = (text: string) => `${gamesMarkHtml()} <b>${text}</b>`;
 const gamesOf = (games: readonly GamesPromoGame[]) => games.filter((g) => g.nominals.length > 0 || g.minPrice != null);
 
-/** Games A — daftar harga populer: per game 2–4 nominal yang paling sering dibeli. */
+/**
+ * Games A — daftar harga: per game 2–4 nominal dari murah sampai paket besar.
+ * Logo game + logo AXVARA Games berputar 3D, bullet nominal 💎 animasi.
+ */
 export function gamesPromoA(games: readonly GamesPromoGame[], maxLen = TELEGRAM_MESSAGE_MAX_CHARS): string {
   const withNominals = games.filter((g) => g.nominals.length > 0);
   const header = [
@@ -162,7 +201,7 @@ export function gamesPromoA(games: readonly GamesPromoGame[], maxLen = TELEGRAM_
   ].join("\n");
   const blocks = withNominals.map((g) =>
     [`${PLAIN_EMOJI_MARK}${gameLogoHtml(g.slug)} <b>${escapeHtml(g.name.toUpperCase())}</b>`,
-      ...g.nominals.map((n, i) => nominalLine(g, n, i, g.nominals.length))].join("\n"));
+      ...g.nominals.map((n, i) => nominalLine(g, n, i, g.nominals.length, currencyBulletHtml(n)))].join("\n"));
   return fit(header, blocks, "Masih banyak game lain di katalog, tinggal pilih tombol di bawah.", maxLen);
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   gamesPromoA, gamesPromoB, gamesPromoC, gamesPromoGameFromDetail, gamesPromoKeyboard,
   pediaPromoA, pediaPromoB, pediaPromoC, pediaPromoKeyboard,
@@ -6,6 +6,10 @@ import {
   type GamesPromoGame, type PediaPromoPackage, type PediaPromoRow,
 } from "@/lib/telegram/promo-games-pedia";
 import { telegramVisibleLength } from "@/lib/telegram/promo-digest";
+import { GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED } from "@/lib/telegram/games-emoji";
+import { CUSTOM_EMOJI_MAP } from "@/lib/telegram/custom-emoji-map";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const ml: GamesPromoGame = {
   slug: "mobile-legends", name: "Mobile Legends", currency: "diamond", minPrice: 1600,
@@ -34,6 +38,26 @@ describe("promo Games", () => {
     expect(text).toContain("Oneiric Shard");
     expect(text).not.toContain("(ID)");
     expect(telegramVisibleLength(text)).toBeLessThanOrEqual(4096);
+  });
+  it("A memakai logo AXVARA Games + logo game berputar dan bullet 💎/🪙 animasi sesuai mata uang", () => {
+    vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on");
+    const text = gamesPromoA([ml, hsr]);
+    expect(text.startsWith(`<tg-emoji emoji-id="${GAMES_MARK_EMOJI_ANIMATED}">🎮</tg-emoji> <b>`)).toBe(true);
+    expect(text).toContain(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI_ANIMATED["mobile-legends"]}">🎮</tg-emoji> <b>MOBILE LEGENDS</b>`);
+    const diamond = `<tg-emoji emoji-id="${CUSTOM_EMOJI_MAP["💎"]}">💎</tg-emoji>`;
+    expect(text).toContain(`${diamond} 86 Diamond — Rp25.300`);
+    // Nominal bukan diamond (Oneiric Shard) memakai koin animasi, bukan 💎.
+    const coin = `<tg-emoji emoji-id="${CUSTOM_EMOJI_MAP["🪙"]}">🪙</tg-emoji>`;
+    expect(text).toContain(`${coin} 60 Oneiric Shard`);
+    expect(text).not.toContain(`${diamond} 60 Oneiric Shard`);
+    expect(text.split(diamond)).toHaveLength(3);
+    // Diamond pada game bermata uang "topup" tetap 💎 (ditentukan dari nama nominal).
+    const ff: GamesPromoGame = { slug: "free-fire", name: "Free Fire", currency: "topup", minPrice: 1000, nominals: [{ name: "44 Diamonds", price: 12800 }] };
+    expect(gamesPromoA([ff])).toContain(`${diamond} 44 Diamonds`);
+    vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "off");
+    const plain = gamesPromoA([ml, hsr]);
+    expect(plain).not.toContain("<tg-emoji");
+    expect(plain).toContain("💎 86 Diamond — Rp25.300");
   });
   it("A membuang blok paling bawah bila melewati batas", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ ...ml, slug: `g${i}`, name: `Game ${i}` }));
@@ -83,7 +107,39 @@ describe("promo Games", () => {
       { name: "80 Diamond", price: 24000, available: true },
       { name: "160 Diamond", price: 48000, available: true },
     ], 800);
-    expect(game.nominals.map((n) => n.price)).toEqual([6000, 12000, 24000]);
+    expect(game.nominals.map((n) => n.price)).toEqual([800, 6000, 12000]);
+  });
+  it("nominal tersebar: entry termurah, 2 populer, 1 paket besar, tanpa jumlah kembar (owner 29 Nov 2026)", () => {
+    const sku = (name: string, price: number, region_code: string | null = null, category = "topup") =>
+      ({ name, price, available: true, category, region_code });
+    const game = gamesPromoGameFromDetail({ slug: "mobile-legends", name: "Mobile Legends", currency: "diamond" }, [
+      sku("5 Diamonds (Filipina)", 1600, "PH"),
+      sku("3 Diamond", 1700),
+      sku("5 Diamond", 1700),
+      sku("5 Diamonds (Indonesia)", 1800, "ID"),
+      sku("Weekly Diamond Pass", 1500, null, "pass"),
+      sku("86 Diamond", 25300),
+      sku("86 Diamonds (Indonesia)", 24900, "ID"),
+      sku("172 Diamond", 49900),
+      sku("257 Diamond", 74800),
+      sku("344 Diamond", 104400),
+      sku("1.412 Diamond", 420000),
+    ], 1600);
+    expect(game.nominals.map((n) => [n.name, n.price])).toEqual([
+      ["5 Diamond", 1700],
+      ["86 Diamonds (Indonesia)", 24900],
+      ["172 Diamond", 49900],
+      ["344 Diamond", 104400],
+    ]);
+    expect(game.nominals[0].regionCode).toBeNull();
+    // "300+30" dan "330" adalah jumlah yang sama: hanya yang lebih murah tampil.
+    const other = gamesPromoGameFromDetail({ slug: "baru", name: "Game Baru" }, [
+      sku("10 Crystal", 2000),
+      sku("300+30 Crystal", 6000),
+      sku("330 Crystal", 5500),
+      sku("980+110 Crystal", 20000),
+    ], 2000);
+    expect(other.nominals.map((n) => n.name)).toEqual(["10 Crystal", "330 Crystal", "980+110 Crystal"]);
   });
   it("keyboard Games memuat bot dan website /games", () => {
     const row = gamesPromoKeyboard().inline_keyboard[0];

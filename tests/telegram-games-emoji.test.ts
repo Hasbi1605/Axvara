@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GAME_ITEM_EMOJI, GAME_LOGO_EMOJI, gameItemIcon, gameLogoHtml, gameLogoIcon } from "@/lib/telegram/games-emoji";
+import {
+  GAME_ITEM_EMOJI, GAME_LOGO_EMOJI, GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED,
+  gameItemIcon, gameLogoHtml, gameLogoIcon, gamesMarkHtml,
+} from "@/lib/telegram/games-emoji";
 import fs from "node:fs";
 
 beforeEach(() => vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on"));
@@ -16,8 +19,23 @@ describe("AXVARA Games custom emoji packs", () => {
   it("puts the game logo on buttons and in captions", () => {
     expect(gameLogoIcon("mobile-legends")).toEqual({ icon_custom_emoji_id: GAME_LOGO_EMOJI["mobile-legends"] });
     expect(gameLogoIcon("unknown-game")).toEqual({});
-    expect(gameLogoHtml("free-fire")).toBe(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI["free-fire"]}">🎮</tg-emoji>`);
+    expect(gameLogoHtml("free-fire")).toBe(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI_ANIMATED["free-fire"]}">🎮</tg-emoji>`);
     expect(gameLogoHtml("unknown-game")).toBe("🎮");
+  });
+
+  it("prefers the animated 3D logo in HTML and falls back to the static pack (owner 29 Nov 2026)", () => {
+    const promo = ["mobile-legends", "free-fire", "pubg-mobile", "genshin-impact", "honor-of-kings", "valorant", "call-of-duty-mobile", "honkai-star-rail", "magic-chess-go-go"];
+    for (const slug of promo) {
+      expect(GAME_LOGO_EMOJI_ANIMATED[slug]).toMatch(/^\d+$/);
+      expect(GAME_LOGO_EMOJI_ANIMATED[slug]).not.toBe(GAME_LOGO_EMOJI[slug]);
+      expect(gameLogoHtml(slug)).toContain(`emoji-id="${GAME_LOGO_EMOJI_ANIMATED[slug]}"`);
+    }
+    // Every animated logo belongs to a game that also has the static logo.
+    expect(Object.keys(GAME_LOGO_EMOJI_ANIMATED).filter((s) => !GAME_LOGO_EMOJI[s])).toEqual([]);
+    // Games without an animated version keep the static logo; buttons keep the static icon.
+    expect(gameLogoHtml("zepeto")).toBe(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI["zepeto"]}">🎮</tg-emoji>`);
+    expect(gameLogoIcon("mobile-legends")).toEqual({ icon_custom_emoji_id: GAME_LOGO_EMOJI["mobile-legends"] });
+    expect(gamesMarkHtml()).toBe(`<tg-emoji emoji-id="${GAMES_MARK_EMOJI_ANIMATED}">🎮</tg-emoji>`);
   });
 
   it("picks the same package icon as the web (tier by price rank, named passes)", () => {
@@ -34,6 +52,7 @@ describe("AXVARA Games custom emoji packs", () => {
     vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "off");
     expect(gameLogoIcon("mobile-legends")).toEqual({});
     expect(gameLogoHtml("mobile-legends")).toBe("🎮");
+    expect(gamesMarkHtml()).toBe("🎮");
     expect(gameItemIcon("mobile-legends", { name: "5 Diamonds", category: "topup" } as never)).toEqual({});
   });
 });
@@ -49,11 +68,11 @@ describe("Games screens copy (owner 28 Nov 2026)", () => {
     const { gamesAccountInputPromptMessage, gamesReviewMessage } = await import("@/lib/telegram/messages/games");
     const guide = "Buka profil di pojok kiri atas. ".repeat(10).trim();
     const input = gamesAccountInputPromptMessage({ gameName: "Mobile Legends", gameSlug: "mobile-legends", packageName: "5 Diamonds", price: 2000, requiresZone: true, noteLabel: "User ID", zoneLabel: "Zone ID", idGuide: guide });
-    expect(input).toContain(`<b><tg-emoji emoji-id="${GAME_LOGO_EMOJI["mobile-legends"]}">🎮</tg-emoji> Mobile Legends</b>`);
+    expect(input).toContain(`<b><tg-emoji emoji-id="${GAME_LOGO_EMOJI_ANIMATED["mobile-legends"]}">🎮</tg-emoji> Mobile Legends</b>`);
     expect(input).toContain("💡 <b>Cara cek ID:</b>");
     expect(input).toContain(guide);
     const review = gamesReviewMessage({ gameName: "Mobile Legends", gameSlug: "mobile-legends", packageName: "5 Diamonds", accountDisplay: "123 (45)", total: 2000 });
-    expect(review).toContain(`Game     : <tg-emoji emoji-id="${GAME_LOGO_EMOJI["mobile-legends"]}">🎮</tg-emoji> <b>Mobile Legends</b>`);
+    expect(review).toContain(`Game     : <tg-emoji emoji-id="${GAME_LOGO_EMOJI_ANIMATED["mobile-legends"]}">🎮</tg-emoji> <b>Mobile Legends</b>`);
   });
 
   it("drops the currency word when the region/type label already says it", async () => {
