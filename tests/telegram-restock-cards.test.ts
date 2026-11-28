@@ -41,7 +41,7 @@ describe("restockCardHtml / keyboard", () => {
       '<tg-emoji emoji-id="5366477429223209600">✅</tg-emoji> <b>Netflix Premium — 1 Bulan</b>',
       "💰 Harga: Rp20.500",
       "➕ Ditambah: +8 stok",
-      "📦 Total tersedia: 12",
+      "📊 Total tersedia: 12",
     ].join("\n"));
   });
 
@@ -52,7 +52,7 @@ describe("restockCardHtml / keyboard", () => {
       "✅ <b>Zzz Tool — 1 Month</b>",
       "💰 Price: Rp1.234.567",
       "➕ Added: +1,200 stock",
-      "📦 Total available: 1,500",
+      "📊 Total available: 1,500",
     ].join("\n"));
   });
 
@@ -155,7 +155,7 @@ describe("detectRestockCards", () => {
     const id = snaps.find((s) => s.restock?.locale === "id")!;
     const en = snaps.find((s) => s.restock?.locale === "en")!;
     expect(id.restock!.messageHtml).toContain("➕ Ditambah: +11 stok");
-    expect(id.restock!.messageHtml).toContain("📦 Total tersedia: 13");
+    expect(id.restock!.messageHtml).toContain("📊 Total tersedia: 13");
     expect(id.restock!.replyMarkup.inline_keyboard[0][0].callback_data).toBe("var:10");
     expect(en.restock!.messageHtml).toContain("➕ Added: +11 stock");
     expect(campaigns().every((c) => c.status === "queued" && c.created_by === "cron:restock")).toBe(true);
@@ -223,7 +223,7 @@ describe("detectRestockCards", () => {
     await run(at(3 * MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
     const card = snapshots().find((s) => s.restock?.locale === "id")!;
     expect(card.restock!.messageHtml).toContain("➕ Ditambah: +3 stok");
-    expect(card.restock!.messageHtml).toContain("📦 Total tersedia: 5");
+    expect(card.restock!.messageHtml).toContain("📊 Total tersedia: 5");
   });
 
   it("uses supplier-reported WR stock, not the locally reserved variant column", async () => {

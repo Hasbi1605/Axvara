@@ -1,5 +1,7 @@
 # CHANGELOG — AXVARA
 
+- 2026-11-29 — Kartu restok: emoji baris "Total tersedia/available" diganti 📊 (📦 animasi tampil sebagai kotak hadiah, permintaan owner) — src/lib/telegram/restock-card.ts, tests/telegram-restock-cards.test.ts — (verifikasi: 23 test pass, pratinjau Staging #30)
+
 - 2026-11-29 — Emoji game 3D berputar: pack video-emoji milik owner `axvara_games_anim_by_Axvara_bot` (10 emoji WEBM VP9 100×100 ≤64 KB: mark AXVARA Games + ML, FF, PUBG, Genshin, HoK, Valorant, CODM, HSR, Magic Chess) dibuat via Bot API; `gameLogoHtml` memakai versi animasi bila ada (fallback statis, tombol tetap statis), `gamesMarkHtml()` untuk judul. Promo Games A: nominal bervariasi per game (termurah + 2 populer + paket besar, maks 4, tanpa jumlah ganda), bullet 💎 untuk nominal diamond dan 🪙 untuk lainnya — src/lib/telegram/{games-emoji,promo-games-pedia}.ts, tests/telegram-{games-emoji,promo-games-pedia}.test.ts — (verifikasi: 72 test terkait pass, tsc bersih; pratinjau hanya ke Axvara Staging)
 
 - 2026-11-29 — Bot Games: tab "Utama" untuk SKU tanpa region diganti "All Region" (globe, setelah Indonesia) dengan catatan "Berlaku semua region kecuali …" dari deskripsi supplier; nominal All Region ikut tampil (bertanda 🌏) di tab negara lain kecuali negara yang dikecualikan dan kecuali tab itu sudah punya nominal yang sama (keputusan owner; kasus ML 3/5/10 Diamond tersembunyi) — src/lib/games/all-region.ts, src/lib/telegram/handlers/games.ts, tests/games-all-region.test.ts — (verifikasi: 27 test pass, tsc bersih; web tidak berubah)

@@ -51,14 +51,14 @@ export function restockCardHtml(input: RestockCardInput): string {
         `${logo} <b>${title}</b>`,
         `💰 Price: ${price}`,
         `➕ Added: +${added} stock`,
-        `📦 Total available: ${total}`,
+        `📊 Total available: ${total}`,
       ].join("\n")
     : [
         "🔔 <b>RESTOK!</b>",
         `${logo} <b>${title}</b>`,
         `💰 Harga: ${price}`,
         `➕ Ditambah: +${added} stok`,
-        `📦 Total tersedia: ${total}`,
+        `📊 Total tersedia: ${total}`,
       ].join("\n");
 }
 
