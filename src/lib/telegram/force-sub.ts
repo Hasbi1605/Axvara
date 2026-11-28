@@ -28,6 +28,8 @@ export const MIN_FORCE_SUB_CACHE_TTL_SEC = 300; // 5 menit
 export const MAX_FORCE_SUB_CACHE_TTL_SEC = 86_400; // 24 jam
 export const FORCE_SUB_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const TELEGRAM_CHANNEL_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+/** Tautan undangan permintaan-gabung milik kita: `https://t.me/+<hash>`. */
+export const TELEGRAM_INVITE_LINK_RE = /^https:\/\/t\.me\/\+[A-Za-z0-9_-]{6,64}$/;
 
 export type TelegramChannelConfig = {
   channelUsername: string;
@@ -35,6 +37,10 @@ export type TelegramChannelConfig = {
   forceSubEnabled: boolean;
   channelPromoEnabled: boolean;
   cacheTtlSeconds: number;
+  /** Sapaan DM + persetujuan otomatis permintaan gabung channel (default mati). */
+  welcomeEnabled: boolean;
+  /** Tautan undangan `creates_join_request` buatan bot; `null` bila belum dibuat. */
+  welcomeInviteLink: string | null;
 };
 
 export type ForceSubCheckResult = {
@@ -86,6 +92,11 @@ export function clampForceSubTtl(raw: unknown): number {
   return Math.max(MIN_FORCE_SUB_CACHE_TTL_SEC, Math.min(MAX_FORCE_SUB_CACHE_TTL_SEC, n));
 }
 
+export function normalizeWelcomeInviteLink(raw: unknown): string | null {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return TELEGRAM_INVITE_LINK_RE.test(text) ? text : null;
+}
+
 export function defaultTelegramChannelConfig(): TelegramChannelConfig {
   return {
     channelUsername: SITE.channelTelegram,
@@ -93,6 +104,8 @@ export function defaultTelegramChannelConfig(): TelegramChannelConfig {
     forceSubEnabled: false,
     channelPromoEnabled: false,
     cacheTtlSeconds: DEFAULT_FORCE_SUB_CACHE_TTL_SEC,
+    welcomeEnabled: false,
+    welcomeInviteLink: null,
   };
 }
 
@@ -110,6 +123,8 @@ export function parseTelegramChannelConfig(raw: unknown): TelegramChannelConfig 
       forceSubEnabled: parsed.forceSubEnabled === true,
       channelPromoEnabled: parsed.channelPromoEnabled === true,
       cacheTtlSeconds: clampForceSubTtl(parsed.cacheTtlSeconds),
+      welcomeEnabled: parsed.welcomeEnabled === true,
+      welcomeInviteLink: normalizeWelcomeInviteLink(parsed.welcomeInviteLink),
     };
   } catch {
     return fallback;
@@ -156,12 +171,23 @@ export async function saveTelegramChannelConfig(
   const title = input.channelTitle !== undefined
     ? String(input.channelTitle).replace(/[\r\n]+/g, " ").trim().slice(0, 80)
     : existing.channelTitle;
+  let welcomeInviteLink = existing.welcomeInviteLink;
+  if (input.welcomeInviteLink !== undefined) {
+    if (input.welcomeInviteLink === null || String(input.welcomeInviteLink).trim() === "") {
+      welcomeInviteLink = null;
+    } else {
+      welcomeInviteLink = normalizeWelcomeInviteLink(input.welcomeInviteLink);
+      if (!welcomeInviteLink) throw new Error("Tautan undangan harus berbentuk https://t.me/+…");
+    }
+  }
   const next: TelegramChannelConfig = {
     channelUsername: username,
     channelTitle: title || "Axvara Official",
     forceSubEnabled: input.forceSubEnabled !== undefined ? Boolean(input.forceSubEnabled) : existing.forceSubEnabled,
     channelPromoEnabled: input.channelPromoEnabled !== undefined ? Boolean(input.channelPromoEnabled) : existing.channelPromoEnabled,
     cacheTtlSeconds: input.cacheTtlSeconds !== undefined ? clampForceSubTtl(input.cacheTtlSeconds) : existing.cacheTtlSeconds,
+    welcomeEnabled: input.welcomeEnabled !== undefined ? Boolean(input.welcomeEnabled) : existing.welcomeEnabled,
+    welcomeInviteLink,
   };
   await db.execRun(
     `INSERT INTO store_settings(key, value, updated_at) VALUES(?, ?, datetime('now'))
@@ -431,13 +457,23 @@ export function forceSubGateMessage(config: TelegramChannelConfig, locale: Local
   ].join("\n");
 }
 
+/**
+ * URL tombol "Gabung Channel": bila sapaan welcome aktif dan tautan undangan
+ * permintaan-gabung tersedia, pakai tautan itu supaya pendatang baru menerima
+ * DM sambutan; selain itu tautan publik biasa.
+ */
+export function channelJoinUrl(config: TelegramChannelConfig): string {
+  if (config.welcomeEnabled && config.welcomeInviteLink) return config.welcomeInviteLink;
+  return `https://t.me/${config.channelUsername}`;
+}
+
 export function forceSubGateKeyboard(config: TelegramChannelConfig, locale: Locale | null): InlineKeyboardMarkup {
   const en = locale === "en";
   return {
     inline_keyboard: [
       [{
         text: en ? `📢 Join @${config.channelUsername}` : `📢 Gabung @${config.channelUsername}`,
-        url: `https://t.me/${config.channelUsername}`,
+        url: channelJoinUrl(config),
         style: "primary",
       }],
       [{

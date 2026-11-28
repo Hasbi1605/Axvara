@@ -372,6 +372,25 @@ async function sendTelegramPromoRouted(
   return { state: 'sent', providerId: serializePromoProgress(progress) };
 }
 
+/**
+ * Posting channel tunggal di luar antrean siaran (mis. welcome yang di-pin admin):
+ * memakai jalur yang SAMA dengan promo channel (userbot menjaga emoji animasi,
+ * jatuh ke bot langsung bila userbot pasti tidak memposting). Mengembalikan id
+ * pesan di channel agar pemanggil bisa mem-pin. `unknown` = hasil tidak pasti,
+ * JANGAN diulang otomatis (risiko dobel posting).
+ */
+export async function sendChannelPostOnce(
+  destination: string,
+  promo: BroadcastPromoPayload,
+): Promise<SendOutcome & { messageId?: number }> {
+  const outcome = await sendTelegramPromo(destination, promo, null, { isChannel: true });
+  if (outcome.state !== 'sent') return outcome;
+  const progress = parsePromoProgress(outcome.providerId);
+  const rawId = progress.channelMessageId ?? progress.lastMessageId;
+  const messageId = rawId && /^\d+$/.test(rawId) ? Number(rawId) : undefined;
+  return { ...outcome, ...(messageId ? { messageId } : {}) };
+}
+
 export async function sendBroadcast(
   channel: BroadcastChannel,
   row: { campaign_id: string; recipient_id: string; destination: string; unsubscribe_token?: string; provider_id?: string | null },

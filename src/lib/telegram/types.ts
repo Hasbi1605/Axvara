@@ -50,10 +50,28 @@ export interface TelegramCallbackQuery {
   data?: string;
 }
 
+export interface TelegramChatInviteLink {
+  invite_link: string;
+  name?: string;
+  creates_join_request?: boolean;
+  is_revoked?: boolean;
+}
+
+/** Bot API `chat_join_request`: `user_chat_id` boleh di-DM bot selama permintaan masih menunggu (maks. 5 menit). */
+export interface TelegramChatJoinRequest {
+  chat: TelegramChat & { title?: string };
+  from: TelegramUser;
+  user_chat_id: number;
+  date: number;
+  bio?: string;
+  invite_link?: TelegramChatInviteLink;
+}
+
 export interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+  chat_join_request?: TelegramChatJoinRequest;
 }
 
 export interface InlineKeyboardButton {
@@ -161,6 +179,14 @@ export interface TelegramApiResponse<T = unknown> {
   description?: string;
   error_code?: number;
   parameters?: { retry_after?: number };
+}
+
+export interface CreateChatInviteLinkParams {
+  chat_id: number | string;
+  name?: string;
+  creates_join_request?: boolean;
+  expire_date?: number;
+  member_limit?: number;
 }
 
 export interface WebhookInfo {

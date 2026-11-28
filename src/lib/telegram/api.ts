@@ -13,6 +13,8 @@ import type {
   TelegramUser,
   TelegramChatMember,
   TelegramChat,
+  TelegramChatInviteLink,
+  CreateChatInviteLinkParams,
   InlineKeyboardMarkup,
   WebhookInfo,
 } from "./types";
@@ -24,7 +26,7 @@ const TELEGRAM_API_BASE = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export const TELEGRAM_WEBHOOK_MAX_CONNECTIONS = 40;
-export const TELEGRAM_WEBHOOK_ALLOWED_UPDATES = ["message", "callback_query"] as const;
+export const TELEGRAM_WEBHOOK_ALLOWED_UPDATES = ["message", "callback_query", "chat_join_request"] as const;
 
 export function canonicalWebhookUrl(): string {
   return `${siteOrigin()}/api/telegram/webhook`;
@@ -127,6 +129,33 @@ export async function getChatMember(
   timeoutMs = GET_CHAT_MEMBER_TIMEOUT_MS,
 ): Promise<TelegramApiResponse<TelegramChatMember>> {
   return callApi<TelegramChatMember>("getChatMember", { chat_id: chatId, user_id: userId }, timeoutMs);
+}
+
+/** Setujui permintaan gabung channel/grup (bot harus admin dengan hak undang pengguna). */
+export async function approveChatJoinRequest(
+  chatId: number | string,
+  userId: number,
+): Promise<TelegramApiResponse<true>> {
+  return callApi<true>("approveChatJoinRequest", { chat_id: chatId, user_id: userId });
+}
+
+/** Buat tautan undangan baru (mis. `creates_join_request: true` agar pemohon bisa di-DM sebelum disetujui). */
+export async function createChatInviteLink(
+  params: CreateChatInviteLinkParams,
+): Promise<TelegramApiResponse<TelegramChatInviteLink>> {
+  return callApi<TelegramChatInviteLink>("createChatInviteLink", params as unknown as Record<string, unknown>);
+}
+
+export async function pinChatMessage(
+  chatId: number | string,
+  messageId: number,
+  options: { disable_notification?: boolean } = {},
+): Promise<TelegramApiResponse<true>> {
+  return callApi<true>("pinChatMessage", {
+    chat_id: chatId,
+    message_id: messageId,
+    ...(options.disable_notification !== undefined ? { disable_notification: options.disable_notification } : {}),
+  });
 }
 
 export { classifyTelegramSend, type TelegramSendOutcome } from "./send-outcome";

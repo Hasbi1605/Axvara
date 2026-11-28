@@ -174,7 +174,7 @@ describe("Telegram webhook guard (tg_webhook)", () => {
         url: CANONICAL_URL,
         secret_token: WEBHOOK_SECRET,
         max_connections: 40,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "chat_join_request"],
         drop_pending_updates: false,
       });
       expect(calls[3].body).toEqual({
@@ -368,7 +368,7 @@ describe("Telegram webhook guard (tg_webhook)", () => {
         url: CANONICAL_URL,
         secret_token: WEBHOOK_SECRET,
         max_connections: 40,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "chat_join_request"],
         drop_pending_updates: false,
       });
     } finally {
@@ -575,7 +575,7 @@ describe("Telegram webhook guard (tg_webhook)", () => {
         url: CANONICAL_URL,
         secret_token: WEBHOOK_SECRET,
         max_connections: 40,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "chat_join_request"],
         drop_pending_updates: false,
       });
 

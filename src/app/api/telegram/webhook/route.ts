@@ -19,6 +19,7 @@ import { constantTimeEqual } from "@/lib/security";
 import { markDone, runInBackground } from "@/lib/telegram/handlers/shared";
 import { handleCommand } from "@/lib/telegram/handlers/command";
 import { handleCallback } from "@/lib/telegram/handlers/callback";
+import type { TelegramChatJoinRequest } from "@/lib/telegram/types";
 
 export const runtime = "edge";
 
@@ -54,6 +55,20 @@ const TelegramUpdateSchema = z.object({
     }).passthrough().optional(),
     data: z.string().optional(),
   }).optional(),
+  chat_join_request: z.object({
+    chat: z.object({ id: z.number(), type: z.string(), title: z.string().optional(), username: z.string().optional() }).passthrough(),
+    from: z.object({
+      id: z.number(),
+      is_bot: z.boolean().optional(),
+      first_name: z.string(),
+      last_name: z.string().optional(),
+      username: z.string().optional(),
+      language_code: z.string().optional(),
+    }).passthrough(),
+    user_chat_id: z.number(),
+    date: z.number().optional(),
+    invite_link: z.object({ invite_link: z.string() }).passthrough().optional(),
+  }).passthrough().optional(),
 }).passthrough();
 
 function isCatalogCallbackMessage(msg: Record<string, unknown> | undefined): boolean {
@@ -295,6 +310,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // 6c. Permintaan gabung channel: DM sambutan lalu approve (handlers/join-request.ts).
+    if (update.chat_join_request) {
+      const { handleChatJoinRequest } = await import("@/lib/telegram/handlers/join-request");
+      const result = await handleChatJoinRequest(update.chat_join_request as unknown as TelegramChatJoinRequest);
+      await markDone(updateId);
+      return NextResponse.json({ ok: true, status: `join_request_${result.status}` });
+    }
+
     // 7. Route: callback query
   // Preference callbacks answer exactly once inside handleCallback.
     if (update.callback_query) {

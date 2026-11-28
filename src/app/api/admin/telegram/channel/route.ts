@@ -4,12 +4,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { createChatInviteLink } from "@/lib/telegram/api";
+import { postWelcomePin } from "@/lib/telegram/channel-welcome-post";
 import { createDatabaseAccess } from "@/lib/db-access";
 import {
   DEFAULT_FORCE_SUB_CACHE_TTL_SEC,
   MAX_FORCE_SUB_CACHE_TTL_SEC,
   MIN_FORCE_SUB_CACHE_TTL_SEC,
   normalizeChannelUsername,
+  normalizeWelcomeInviteLink,
   readTelegramChannelConfig,
   saveTelegramChannelConfig,
   verifyBotChannelAdmin,
@@ -30,6 +34,11 @@ const saveSchema = z.object({
   channelPromoEnabled: z.boolean(),
   dmPromoEnabled: z.boolean().optional(),
   cacheTtlSeconds: z.number().int().min(MIN_FORCE_SUB_CACHE_TTL_SEC).max(MAX_FORCE_SUB_CACHE_TTL_SEC).optional(),
+  welcomeEnabled: z.boolean().optional(),
+}).strict();
+
+const welcomeActionSchema = z.object({
+  action: z.enum(["create_welcome_invite", "post_welcome_pin"]),
 }).strict();
 
 const verifySchema = z.object({
@@ -91,6 +100,7 @@ export async function POST(request: NextRequest) {
       forceSubEnabled: parsed.data.forceSubEnabled,
       channelPromoEnabled: parsed.data.channelPromoEnabled,
       cacheTtlSeconds: parsed.data.cacheTtlSeconds ?? DEFAULT_FORCE_SUB_CACHE_TTL_SEC,
+      welcomeEnabled: parsed.data.welcomeEnabled,
     }, db);
     let dmPromoEnabled = await readDmPromoEnabled(db);
     if (typeof parsed.data.dmPromoEnabled === "boolean") {
@@ -103,6 +113,36 @@ export async function POST(request: NextRequest) {
       );
     }
     return json({ ok: true, config, dmPromoEnabled });
+  }
+
+  if (action === "create_welcome_invite" || action === "post_welcome_pin") {
+    if (!welcomeActionSchema.safeParse(raw).success) return json({ error: "Permintaan tidak valid." }, 400);
+    if (!checkRateLimit(request, "products:write")) {
+      return json({ error: "Terlalu banyak permintaan. Coba lagi sebentar lagi." }, 429);
+    }
+    const db = createDatabaseAccess();
+    if (!db.getD1()) return json({ error: "Database belum tersedia." }, 503);
+    const config = await readTelegramChannelConfig(db, { bypassMemo: true });
+
+    if (action === "create_welcome_invite") {
+      const res = await createChatInviteLink({
+        chat_id: `@${config.channelUsername}`,
+        name: "AXVARA welcome",
+        creates_join_request: true,
+      }).catch(() => null);
+      const link = normalizeWelcomeInviteLink(res?.result?.invite_link);
+      if (!res?.ok || !link) {
+        return json({
+          error: String(res?.description || "Gagal membuat tautan undangan. Pastikan bot Admin channel dengan hak \"Undang pengguna lewat tautan\".").slice(0, 200),
+        }, 502);
+      }
+      const saved = await saveTelegramChannelConfig({ welcomeInviteLink: link }, db);
+      return json({ ok: true, config: saved });
+    }
+
+    const result = await postWelcomePin(config, db);
+    if (!result.ok) return json({ error: result.error, unknown: result.unknown === true }, 502);
+    return json(result);
   }
 
   return json({ error: "Aksi tidak valid." }, 400);

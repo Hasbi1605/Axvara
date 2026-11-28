@@ -7411,3 +7411,24 @@ yang dikirim AXVARA.
   - Dipakai `publicVariant` (field `warranty_*` + `warranty_derived: true`) dan `buildReviewCopySections` bot. Tidak menulis DB; snapshot order (`commerce.ts`, invoice) tidak berubah; kalimat S&K tetap utuh.
   - Pratinjau produksi 28 Nov: 215 varian live tanpa kolom garansi → 126 badge, 89 tanpa badge.
 - `variant-copy.ts` EN: "Garansi Backfree" → "Backfree warranty", "Bergaransi" → "With warranty".
+
+### 16.67 Welcome channel lewat permintaan bergabung — 29 November 2026 (lokal, menunggu CI)
+
+- **Webhook dan API:** `TELEGRAM_WEBHOOK_ALLOWED_UPDATES` kini `["message","callback_query","chat_join_request"]`; setWebhook perlu dipasang ulang setelah deploy. Wrapper baru: `approveChatJoinRequest`, `createChatInviteLink`, `pinChatMessage`.
+- **Alur `handleChatJoinRequest`** (`src/lib/telegram/handlers/join-request.ts`, dipanggil webhook di dalam klaim update existing):
+  - Hanya untuk chat yang username-nya sama dengan `telegram_channel_config.channelUsername`.
+  - `welcomeEnabled=true` → DM welcome (`messages/channel-welcome.ts` varian `dm`) ke `user_chat_id`, lalu approve. Telegram hanya mengizinkan DM ke pemohon selama permintaan pending, maksimal 5 menit.
+  - Approve tetap jalan walau DM gagal.
+  - `welcomeEnabled=false` → hanya approve bila datang lewat link milik kita, tanpa DM; permintaan lain dibiarkan.
+  - Locale: preferensi bot tersimpan → `language_code` en → id.
+  - Dedupe DM: kunci `jr:<chat>:<user>` di `telegram_updates` selama 10 menit.
+  - Approve gagal sementara (jaringan/429/5xx) → 500 agar Telegram retry tanpa DM ganda; 4xx permanen dicatat.
+- **`telegram_channel_config`** menambah `welcomeEnabled` (default false) dan `welcomeInviteLink` (hanya `https://t.me/+…`), kompatibel dengan config lama. Tombol wajib-join memakai `channelJoinUrl()`: link welcome bila aktif, selain itu `t.me/<channel>`.
+- **Admin** `/api/admin/telegram/channel`:
+  - `welcomeEnabled` pada save.
+  - `create_welcome_invite` membuat link join-request "AXVARA welcome" lalu menyimpannya.
+  - `post_welcome_pin` mengirim varian `pin` lewat `sendChannelPostOnce` (userbot dulu, fallback bot) lalu pin senyap; hasil tak pasti → 502 `unknown:true` tanpa kirim ulang.
+  - Rate limit memakai scope `products:write`.
+  - UI di blok "Welcome channel" panel Kanal & Fulfillment.
+- **Prasyarat produksi:** bot admin @axvaratech dengan hak undang lewat link, kirim pesan, dan pin. Pembeli yang bergabung lewat `t.me/axvaratech` biasa tidak menerima DM.
+- **Verifikasi:** vitest fokus dan full suite lokal, tsc bersih; pratinjau pesan hanya ke grup Axvara Staging.

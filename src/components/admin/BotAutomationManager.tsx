@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Loader2, RefreshCw, Save, Send, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Copy, Link2, Loader2, Pin, RefreshCw, Save, Send, ShieldCheck } from "lucide-react";
 import { Badge, Button, Card, Input, Label, PageHeader, Skeleton, Switch } from "./ui";
 import { formatWibDateTime } from "@/lib/utils";
 import { useToast } from "@/components/ui/Toast";
+import { AsyncConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { ChannelSenderStatus } from "@/lib/telegram/channel-sender-status";
 import { describeLastDelivery, senderStatusBadge } from "./channel-sender-format";
 
@@ -15,6 +16,9 @@ interface TelegramChannelState {
   channelPromoEnabled: boolean;
   dmPromoEnabled: boolean;
   cacheTtlSeconds: number;
+  /** Sambutan DM + approve otomatis permintaan gabung (tersedia dari server; opsional untuk respons lama). */
+  welcomeEnabled?: boolean;
+  welcomeInviteLink?: string | null;
 }
 
 interface ChannelVerifyResult {
@@ -54,6 +58,8 @@ const DEFAULT_CHANNEL_STATE: TelegramChannelState = {
   channelPromoEnabled: false,
   dmPromoEnabled: true,
   cacheTtlSeconds: 21_600,
+  welcomeEnabled: false,
+  welcomeInviteLink: null,
 };
 
 export default function BotAutomationManager() {
@@ -66,6 +72,8 @@ export default function BotAutomationManager() {
   const [channelLoaded, setChannelLoaded] = useState(false);
   const [channelVerifying, setChannelVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<ChannelVerifyResult | null>(null);
+  const [inviteCreating, setInviteCreating] = useState(false);
+  const [pinConfirm, setPinConfirm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [webhookLoading, setWebhookLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +128,7 @@ export default function BotAutomationManager() {
           channelPromoEnabled: next.channelPromoEnabled,
           dmPromoEnabled: next.dmPromoEnabled,
           cacheTtlSeconds: next.cacheTtlSeconds,
+          welcomeEnabled: Boolean(next.welcomeEnabled),
         }),
       });
       const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; dmPromoEnabled?: boolean; error?: string };
@@ -129,6 +138,7 @@ export default function BotAutomationManager() {
       setChannelCfg({
         ...data.config,
         dmPromoEnabled: data.dmPromoEnabled ?? next.dmPromoEnabled,
+        welcomeInviteLink: data.config.welcomeInviteLink ?? next.welcomeInviteLink ?? null,
       });
       if (options.resetVerify) setVerifyResult(null);
       toast.success("Pengaturan channel Telegram disimpan.");
@@ -147,7 +157,7 @@ export default function BotAutomationManager() {
   };
 
   // Saklar tersimpan langsung saat diubah (optimistis); gagal = kembalikan nilai lama.
-  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "dmPromoEnabled">>) => {
+  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "dmPromoEnabled" | "welcomeEnabled">>) => {
     if (!channelLoaded || channelSaving) return;
     const previous: Partial<TelegramChannelState> = {};
     for (const key of Object.keys(patch) as (keyof typeof patch)[]) previous[key] = channelCfg[key];
@@ -155,6 +165,48 @@ export default function BotAutomationManager() {
     setChannelCfg(next);
     const ok = await persistChannel(next, { resetVerify: false });
     if (!ok) setChannelCfg((current) => ({ ...current, ...previous }));
+  };
+
+  const createWelcomeInvite = async () => {
+    if (!channelLoaded || inviteCreating) return;
+    setInviteCreating(true);
+    try {
+      const response = await fetch("/api/admin/telegram/channel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "create_welcome_invite" }),
+      });
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; error?: string };
+      if (!response.ok || !data.ok || !data.config) throw new Error(data.error || "Tautan undangan gagal dibuat.");
+      setChannelCfg((current) => ({ ...current, welcomeInviteLink: data.config?.welcomeInviteLink ?? null }));
+      toast.success("Tautan undangan welcome dibuat.");
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Tautan undangan gagal dibuat.");
+    } finally {
+      setInviteCreating(false);
+    }
+  };
+
+  const copyWelcomeInvite = async () => {
+    if (!channelCfg.welcomeInviteLink) return;
+    try {
+      await navigator.clipboard.writeText(channelCfg.welcomeInviteLink);
+      toast.success("Tautan undangan disalin.");
+    } catch {
+      toast.error("Gagal menyalin tautan. Salin manual dari kotak di atas.");
+    }
+  };
+
+  const postWelcomePin = async () => {
+    const response = await fetch("/api/admin/telegram/channel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "post_welcome_pin" }),
+    });
+    const data = await response.json().catch(() => ({})) as { ok?: boolean; pinned?: boolean; pinError?: string; error?: string };
+    if (!response.ok || !data.ok) throw new Error(data.error || "Posting welcome gagal dikirim.");
+    if (data.pinned) toast.success("Posting welcome terkirim dan di-pin.");
+    else toast.error(`Posting welcome terkirim, tetapi belum di-pin: ${data.pinError || "pin gagal"}. Pin manual di channel.`);
   };
 
   const verifyChannelAdmin = async () => {
@@ -271,7 +323,52 @@ export default function BotAutomationManager() {
               onCheckedChange={(checked) => void toggleChannelSwitch({ dmPromoEnabled: checked })}
             />
           </div>
+          <div className="flex items-center justify-between gap-4 p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-admin-fg">Welcome channel (sapaan DM + setujui otomatis)</p>
+              <p className="text-xs text-admin-muted">Pendatang lewat tautan undangan di bawah menerima DM sambutan, lalu langsung disetujui.</p>
+            </div>
+            <Switch
+              aria-label="Welcome channel (sapaan DM + setujui otomatis)"
+              checked={Boolean(channelCfg.welcomeEnabled)}
+              disabled={channelSaving || !channelLoaded}
+              onCheckedChange={(checked) => void toggleChannelSwitch({ welcomeEnabled: checked })}
+            />
+          </div>
         </div>
+        <div className="mt-4 rounded-md border border-admin-border bg-admin-subtle p-3" aria-label="Welcome channel">
+          <h4 className="text-sm font-medium text-admin-fg">Welcome channel</h4>
+          <p className="mt-1 text-xs leading-5 text-admin-muted">
+            Bot hanya bisa mengirim DM ke orang yang meminta bergabung, jadi bagikan tautan undangan ini (bukan t.me/{channelCfg.channelUsername}).
+            Bot harus Admin channel dengan hak &quot;Undang pengguna lewat tautan&quot; dan &quot;Sematkan pesan&quot;. Setelah deploy, pasang ulang webhook agar update permintaan gabung masuk.
+          </p>
+          {channelCfg.welcomeInviteLink ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 break-all rounded bg-admin-bg px-2 py-1 text-xs text-admin-fg">{channelCfg.welcomeInviteLink}</code>
+              <Button variant="outline" size="sm" type="button" onClick={() => void copyWelcomeInvite()}><Copy aria-hidden="true" /> Salin</Button>
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-admin-muted">Belum ada tautan undangan welcome.</p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" disabled={inviteCreating || !channelLoaded || !health?.bot_configured} onClick={() => void createWelcomeInvite()}>
+              {inviteCreating ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />} {channelCfg.welcomeInviteLink ? "Buat link undangan baru" : "Buat link undangan"}
+            </Button>
+            <Button variant="outline" size="sm" disabled={!channelLoaded || !health?.bot_configured} onClick={() => setPinConfirm(true)}>
+              <Pin aria-hidden="true" /> Kirim &amp; pin posting welcome
+            </Button>
+          </div>
+        </div>
+        {pinConfirm && (
+          <AsyncConfirmDialog
+            title="Kirim & pin posting welcome?"
+            description={`Satu posting sambutan akan dikirim ke @${channelCfg.channelUsername} dan di-pin tanpa notifikasi. Jangan ditekan dua kali agar tidak dobel.`}
+            confirmLabel="Kirim & pin"
+            variant="default"
+            onClose={() => setPinConfirm(false)}
+            onConfirm={postWelcomePin}
+          />
+        )}
         {!channelLoaded && (
           <p role="alert" className="mt-3 text-xs text-admin-danger">
             Pengaturan channel belum berhasil dimuat dari server. Muat ulang sebelum mengubah.
