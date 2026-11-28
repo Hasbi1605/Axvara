@@ -11,10 +11,12 @@ import { buyerDeliveryKind, hasAutomaticProcessing, supplierVariantOf, variantLa
 import { CURATED_VARIANT_COPY, type CuratedVariantCopy } from "./curated";
 import { CURATED_VARIANT_COPY_EN, type CuratedVariantCopyEn } from "./curated-en";
 import type { Locale } from "@/lib/i18n/locale";
-import { buildSections, parseAdminVariantCopy, supplierVariantCopy, type ActivationGroup, type VariantCopy } from "./format";
+import { buildSections, parseAdminVariantCopy, serializeVariantCopy, supplierVariantCopy, type ActivationGroup, type VariantCopy } from "./format";
 import { finalizeVariantCopy } from "./finalize";
 import { sanitizeSupplierCopy, type SupplierLinkMap } from "./sanitize";
-import { supplierFingerprint } from "./text";
+import { SUPPLIER_COPY_EN } from "./supplier-en";
+import { effectiveWarranty } from "./warranty-derive";
+import { copyTextKey, supplierFingerprint } from "./text";
 
 const CURATED = new Map(CURATED_VARIANT_COPY.map((entry) => [entry.key, entry]));
 
@@ -76,6 +78,24 @@ export type VariantCopyResolution = {
   reviewed: boolean;
 };
 
+/**
+ * Terjemahan EN yang disetujui owner untuk teks supplier mentah (28 Nov 2026).
+ * Berlaku hanya bila tidak ada kurasi EN (salinan otomatis EN == ID) dan teks
+ * ID yang dilihat pembeli ID persis sama dengan teks asal terjemahan; teks ID
+ * berubah 1 karakter → null (pembeli EN jatuh ke teks ID, bukan aturan usang).
+ * Sumber (`source`) mengikuti salinan ID agar sanitasi link supplier tetap jalan.
+ */
+function supplierTranslationFor(autoEn: VariantCopy | null, autoId: VariantCopy | null, adminId: VariantCopy | null): VariantCopy | null {
+  const idCopy = adminId ?? autoId;
+  if (!idCopy || !autoEn || JSON.stringify(autoEn) !== JSON.stringify(autoId)) return null;
+  const { terms, activation } = serializeVariantCopy(idCopy);
+  const key = copyTextKey(terms, activation);
+  const entry = Object.hasOwn(SUPPLIER_COPY_EN, key) ? SUPPLIER_COPY_EN[key] : undefined;
+  if (!entry) return null;
+  const translated = finalizeVariantCopy(parseAdminVariantCopy(entry.terms, entry.activation));
+  return translated ? { ...translated, source: idCopy.source } : null;
+}
+
 export function resolveVariantCopyDetailed(
   terms: string | null | undefined,
   deliveryTerms: string | null | undefined,
@@ -86,11 +106,12 @@ export function resolveVariantCopyDetailed(
   const curated = supplierKey ? CURATED.get(supplierKey) : undefined;
   // Semua sumber (kurasi, pemasok, admin) melewati finalizeVariantCopy: garansi/
   // aturan yang salah tempat dipindah dan baris persis sama tampil sekali.
-  const auto = !supplierKey
+  const autoFor = (forLocale: Locale) => !supplierKey
     ? null
     : finalizeVariantCopy(curated
-      ? curatedToCopy(curated, locale, CURATED_VARIANT_COPY_EN[curated.key])
+      ? curatedToCopy(curated, forLocale, CURATED_VARIANT_COPY_EN[curated.key])
       : supplierVariantCopy(terms, deliveryTerms));
+  const auto = autoFor(locale);
   const adminCopy = admin ? finalizeVariantCopy(parseAdminVariantCopy(admin.terms, admin.activation)) : null;
   const adminCopyEn = admin ? finalizeVariantCopy(parseAdminVariantCopy(admin.termsEn, admin.activationEn)) : null;
   const fingerprint = admin?.fingerprint ?? "";
@@ -102,7 +123,9 @@ export function resolveVariantCopyDetailed(
   // Suntingan admin tetap tampil walau sidik jari supplier berubah. EN memakai
   // suntingan EN bila diisi, TANPA bergantung pada override ID (audit AU-H2-7):
   // dulu `hasAdmin ? … : auto` membuat EN-only tak pernah terlihat pembeli EN.
-  const copy = locale === "en" ? (hasAdminEn ? adminCopyEn : auto) : (hasAdmin ? adminCopy : auto);
+  const copy = locale === "en"
+    ? (hasAdminEn ? adminCopyEn : supplierTranslationFor(auto, autoFor("id"), hasAdmin ? adminCopy : null) ?? auto)
+    : (hasAdmin ? adminCopy : auto);
   const localeOverride = locale === "en" ? hasAdminEn : hasAdmin;
   const status: VariantCopyStatus = localeOverride
     ? "admin"
@@ -145,16 +168,20 @@ function publicVariant(v: VariantSummary, links?: SupplierLinkMap) {
   const copyEn = resolveVariantCopy(v.terms, v.delivery_terms, admin, "en");
   const supplier = supplierVariantOf(v);
   const deliveryKind = buyerDeliveryKind(v);
+  // Badge garansi: kolom terstruktur bila ada; kosong → turunan dari S&K ID
+  // (tampilan saja, tanpa tulis DB; snapshot pesanan tetap dari kolom).
+  const warranty = effectiveWarranty(v, copy);
   // Allowlist: jangan spread baris varian; kolom supplier baru tetap server-only.
   return {
     id: v.id,
     product_id: v.product_id,
     label: v.label,
     label_duration: variantLabelDuration(v),
-    warranty_type: v.warranty_type,
-    warranty_value: v.warranty_value,
-    warranty_unit: v.warranty_unit,
-    warranty_label: v.warranty_label,
+    warranty_type: warranty.warranty_type,
+    warranty_value: warranty.warranty_value,
+    warranty_unit: warranty.warranty_unit,
+    warranty_label: warranty.warranty_label,
+    ...(warranty.warranty_derived ? { warranty_derived: true as const } : {}),
     price: v.price,
     compare_price: v.compare_price,
     stock: v.stock,

@@ -29,8 +29,9 @@ import {
 } from "@/lib/catalog";
 import { checkoutApprovalTag } from "@/lib/telegram/checkout-approval";
 import { resolveVariantCopy, adminCopyOf } from "@/lib/product-copy/resolve";
+import { effectiveWarranty } from "@/lib/product-copy/warranty-derive";
 import { sanitizeSupplierCopy } from "@/lib/product-copy/sanitize";
-import { mergeProductCopy, parseProductDescription, copySectionTitles } from "@/lib/product-copy/format";
+import { mergeProductCopy, parseProductDescription, copySectionTitles, type VariantCopy } from "@/lib/product-copy/format";
 import { contentTokens, nearDuplicateShorter, tokensSubset } from "@/lib/product-copy/lines";
 import { loadActiveSupplierLinkMap } from "@/lib/supplier-links";
 import { localizedProductDescription, catalogWarranty } from "@/lib/i18n/catalog-copy";
@@ -413,6 +414,8 @@ export function buildReviewCopySections(params: {
   variant: NonNullable<Awaited<ReturnType<typeof getActiveVariant>>>;
   merged: ReturnType<typeof mergeProductCopy>;
   parsedDesc: ReturnType<typeof parseProductDescription>;
+  /** Salinan ID varian (sumber badge garansi turunan); default: resolve dari varian. */
+  idCopy?: VariantCopy | null;
 }): ReviewCopySection[] {
   const { locale, variant, merged, parsedDesc } = params;
   const seen = new Set<string>();
@@ -510,8 +513,13 @@ export function buildReviewCopySections(params: {
 
   const warrantyLines: string[] = [];
   let wLabel: string | null = null;
-  if (variant.warranty_type && variant.warranty_type !== "none") {
-    wLabel = (locale === "en" ? catalogWarranty(variant, "en") : buyerWarrantyLabel(variant)) || null;
+  // Sama dengan web: kolom terstruktur, atau turunan dari S&K ID bila kosong.
+  const idCopy = params.idCopy !== undefined
+    ? params.idCopy
+    : resolveVariantCopy(variant.terms, variant.delivery_terms, adminCopyOf(variant), "id");
+  const warranty = { ...variant, ...effectiveWarranty(variant, idCopy) };
+  if (warranty.warranty_type && warranty.warranty_type !== "none") {
+    wLabel = (locale === "en" ? catalogWarranty(warranty, "en") : buyerWarrantyLabel(warranty)) || null;
   }
   // Label garansi varian dan butir garansi sering sama ("Full warranty 1 month"
   // vs "Full warranty for 1 month"): yang isinya termuat di yang lain dibuang,

@@ -16,7 +16,10 @@ export function isEnglishCopyMissing(
   // Bandingkan salinan otomatis kedua bahasa: suntingan ID admin tidak memengaruhi
   // apa yang dilihat pembeli EN selama suntingan EN belum diisi.
   const autoId = resolveVariantCopyDetailed(terms, deliveryTerms, null, "id").copy;
-  const autoEn = resolveVariantCopyDetailed(terms, deliveryTerms, null, "en").copy;
+  // Terjemahan supplier disetujui memakai teks ID yang tampil ke pembeli ID,
+  // jadi suntingan ID admin ikut diteruskan (suntingan EN sudah dicek di atas).
+  const adminIdOnly = admin ? { terms: admin.terms, activation: admin.activation, fingerprint: null } : null;
+  const autoEn = resolveVariantCopyDetailed(terms, deliveryTerms, adminIdOnly, "en").copy;
   if (!autoId && !autoEn) return admin ? parseAdminVariantCopy(admin.terms, admin.activation) !== null : false;
   return JSON.stringify(autoId) === JSON.stringify(autoEn);
 }

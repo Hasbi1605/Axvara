@@ -1530,6 +1530,15 @@ validasi, consent nominal, penguncian retry pembayaran dan proof tetap existing.
   - Admin menerima pesan Telegram berisi baris yang ditambah/dihapus dengan tanda "Kurasi lepas", "EN perlu dicek" atau "Suntingan admin".
   - Kurasi lama tidak dipertahankan agar aturan baru supplier tidak tertutup.
 
+## Terjemahan EN 74 varian + badge garansi otomatis — 28 November 2026 (lokal)
+
+- **Terjemahan EN untuk 74 varian live:** teks supplier yang belum punya versi EN kini tampil dalam bahasa Inggris (terjemahan disetujui owner). Terjemahan otomatis berhenti dipakai bila teks Indonesia sumbernya berubah.
+- **Badge garansi otomatis:**
+  - Varian yang kolom garansinya kosong tetapi S&K-nya jelas menyebut garansi menampilkan badge di web dan bot: Full Garansi / Garansi N Hari / Bergaransi / Garansi Backfree.
+  - Kolom garansi yang diisi admin/supplier selalu menang.
+  - Teks ambigu tidak memberi badge.
+  - Kalimat garansi di S&K tidak dihapus.
+
 ## Pengingat tinjauan S&K supplier — 17 November 2026 (lokal)
 
 > Revisi 28 November 2026: lihat bagian di atas.

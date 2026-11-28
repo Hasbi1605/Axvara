@@ -124,6 +124,16 @@ export function supplierFingerprint(terms: string | null | undefined, deliveryTe
   return cyrb53(`${a}\n\u0001\n${b}`).toString(36);
 }
 
+/**
+ * Kunci stabil untuk TEKS salinan persis seperti dilihat pembeli ID
+ * (hasil serializeVariantCopy: S&K + cara aktivasi). Berbeda dari
+ * supplierFingerprint: TIDAK dinormalisasi, jadi perubahan 1 karakter apa pun
+ * mengubah kunci dan terjemahan yang dibuat dari teks lama berhenti dipakai.
+ */
+export function copyTextKey(terms: string, activation: string): string {
+  return cyrb53(`${terms}\n\u0001\n${activation}`).toString(36);
+}
+
 // ---- Autolink (2026-10-03, permintaan owner) ----
 
 /** Satu segmen teks: string polos atau link yang aman diklik. */

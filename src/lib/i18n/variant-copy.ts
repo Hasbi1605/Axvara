@@ -13,6 +13,8 @@ const PHRASES: [RegExp, string | ((match: string, offset: number) => string)][] 
   [/\bakun baru\b/gi, "New account"],
   [/\bno garansi\b/gi, "No warranty"],
   [/\bpremium garansi\b/gi, "Premium warranty"],
+  [/\bgaransi backfree\b/gi, "Backfree warranty"],
+  [/\bbergaransi\b/gi, "With warranty"],
   [/\bfull garansi\b/gi, "Full warranty"],
   [/\bgaransi\b/gi, keepCase("warranty")],
   [/\bpro biasa\b/gi, "Pro standard"],

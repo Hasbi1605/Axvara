@@ -7393,3 +7393,21 @@ yang dikirim AXVARA.
   - Browser dev EN untuk /lacak-pesanan (error ter-mapping) dan /link.
   - Uji kirim pratinjau hanya ke grup Axvara Staging.
   - Belum terbukti deploy.
+
+#### 16.66a Terjemahan EN teks supplier + badge garansi turunan — 28 November 2026 (lokal, menunggu CI)
+
+- `src/lib/product-copy/supplier-en.ts` (generated, 57 entri terjemahan disetujui owner untuk 74 varian live):
+  - Kunci `copyTextKey(terms, activation)` (cyrb53 tanpa normalisasi) atas teks ID terserialisasi yang tampil ke pembeli ID.
+  - `resolveVariantCopyDetailed` locale EN tanpa override EN admin/kurasi EN memakai entri bila kunci cocok, dengan `source` sama dengan salinan ID (sanitasi link pemasok tetap jalan).
+  - Teks ID berubah 1 karakter pun (supplier atau admin) → terjemahan tidak dipakai lagi; pembeli EN melihat teks ID terbaru dan alert §16.66 memberi tanda "EN perlu dicek".
+- `src/lib/product-copy/warranty-derive.ts`:
+  - `effectiveWarranty(variant, idCopy)` menurunkan badge dari bagian Garansi (dan baris cakupan murni di paket) HANYA bila `warranty_type` kosong/`none` dan `warranty_label` kosong.
+  - Hasil turunan:
+    - Durasi tunggal jelas → `limited`/`full` + nilai.
+    - Penuh tanpa angka → `full` ("Full Garansi").
+    - "Legal dan bergaransi" → custom "Bergaransi".
+    - Backfree → custom "Garansi Backfree".
+  - Ambigu, rentang, konflik, garansi login/hold/klaim/jam, atau "tanpa garansi" tanpa syarat → tanpa badge.
+  - Dipakai `publicVariant` (field `warranty_*` + `warranty_derived: true`) dan `buildReviewCopySections` bot. Tidak menulis DB; snapshot order (`commerce.ts`, invoice) tidak berubah; kalimat S&K tetap utuh.
+  - Pratinjau produksi 28 Nov: 215 varian live tanpa kolom garansi → 126 badge, 89 tanpa badge.
+- `variant-copy.ts` EN: "Garansi Backfree" → "Backfree warranty", "Bergaransi" → "With warranty".
