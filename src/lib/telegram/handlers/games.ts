@@ -22,6 +22,7 @@ import {
 } from "@/lib/games/registry";
 import { checkSkGamesNickname } from "@/lib/games/nickname";
 import { gamesRegionCode, splitNicknameRegion } from "@/lib/games/variant-kind";
+import { buildRegionBuckets, type RegionBucket } from "@/lib/games/all-region";
 import { gamesVariantName } from "@/lib/games/display-name";
 import { sendChatAction, sendMessage } from "@/lib/telegram/api";
 import {
@@ -108,7 +109,7 @@ function truncateBtn(text: string, max: number): string {
 }
 
 /** Bentuk label pendek nominal di tombol 2 kolom agar jelas & tidak terpotong. */
-export function compactSkuButtonLabel(name: string, price: number, ctx: TgPriceCtx): string {
+export function compactSkuButtonLabel(name: string, price: number, ctx: TgPriceCtx, opts?: { allRegion?: boolean }): string {
   // "(Indonesia)", "(Malaysia)", … → bendera saja agar label tidak terpotong (owner 28 Nov 2026).
   let flag = "";
   const withoutRegion = name.replace(/\s*\(([^()]+)\)\s*/g, (all, inner: string) => {
@@ -117,6 +118,8 @@ export function compactSkuButtonLabel(name: string, price: number, ctx: TgPriceC
     if (!flag) flag = code === "GLOBAL" ? "🌏" : flagChar(code) ?? "";
     return " ";
   });
+  // Nominal All Region yang tampil di tab negara diberi penanda globe kecil.
+  if (opts?.allRegion && !flag) flag = "🌏";
   const short = withoutRegion
     .replace(/\bWeekly Diamond Pass\b/gi, "WDP")
     .replace(/\bDiamonds?\b/gi, "DM")
@@ -393,28 +396,11 @@ export async function handleGamesSearchPrompt(
   });
 }
 
-type TypeBucket = { label: string; regionCode: string | null; products: GamesDetailProduct[] };
+type TypeBucket = RegionBucket<GamesDetailProduct>;
 
-const mainTypeLabel = (locale: Locale) => (locale === "en" ? "Main" : "Utama");
-
-/** Susun daftar tipe/region game (Indonesia pertama bila ada, lalu terbanyak). */
+/** Susun tab tipe/region game: Indonesia, All Region, lalu terbanyak (lihat `lib/games/all-region.ts`). */
 function buildTypeBuckets(available: GamesDetailProduct[], locale: Locale = "id"): TypeBucket[] {
-  const map = new Map<string, TypeBucket>();
-  for (const p of available) {
-    const label = p.type_label || mainTypeLabel(locale);
-    let bucket = map.get(label);
-    if (!bucket) {
-      bucket = { label, regionCode: p.region_code, products: [] };
-      map.set(label, bucket);
-    }
-    bucket.products.push(p);
-  }
-  return [...map.values()].sort((a, b) => {
-    const aId = a.regionCode === "ID" || a.label.toLowerCase() === "indonesia" ? 0 : 1;
-    const bId = b.regionCode === "ID" || b.label.toLowerCase() === "indonesia" ? 0 : 1;
-    if (aId !== bId) return aId - bId;
-    return b.products.length - a.products.length || a.label.localeCompare(b.label);
-  });
+  return buildRegionBuckets(available, locale);
 }
 
 /** Peta buyer_sku_code -> games_products.id agar callback `gmv:<id>` selalu ≤ 14 byte. */
@@ -502,7 +488,7 @@ export async function handleGamesOpen(
   const validPageItems = pageItems.filter((p) => idMap.has(p.buyer_sku_code));
   rows.push(
     ...twoColGrid(validPageItems, (p) => ({
-      text: compactSkuButtonLabel(p.name, p.price, ctx),
+      text: compactSkuButtonLabel(p.name, p.price, ctx, { allRegion: activeBucket?.mergedSkus.has(p.buyer_sku_code) }),
       callback_data: cb.gamesVariant(idMap.get(p.buyer_sku_code)!),
       style: "success",
       ...gameItemIcon(detail.game.slug, { ...p, currency: detail.game.currency }, itemRank(bucketProducts, p)),
@@ -541,8 +527,10 @@ export async function handleGamesOpen(
 
   const captionRaw = gamesDetailMessage({
     gameName: detail.game.name,
-    description: detail.game.description,
-    activeTypeLabel: buckets.length > 1 ? activeBucket?.label : (activeBucket?.label !== mainTypeLabel(ctx.locale) ? activeBucket?.label : null),
+    // Tab All Region membawa catatan satu baris menggantikan deskripsi game.
+    description: buckets.length > 1 && activeBucket?.note ? activeBucket.note : detail.game.description,
+    // Satu-satunya tab All Region (semua SKU tanpa tipe) tidak perlu label/catatan.
+    activeTypeLabel: buckets.length > 1 || !activeBucket?.allRegion ? activeBucket?.label : null,
     activeRangeLabel: rangeLabel(activeRange, ctx.locale),
     regionFlag: regionFlagHtml(activeBucket?.regionCode, activeBucket?.label),
     currencyLabel: sameAsTypeLabel(currencyLabel(detail.game.currency), activeBucket?.label) ? null : currencyLabel(detail.game.currency),
@@ -603,7 +591,7 @@ export async function handleGamesRegions(
   const rows = twoColGrid(
     buckets.map((b, idx) => ({ b, idx })),
     ({ b, idx }) => ({
-      text: `${truncateBtn(b.label, 16)} (${b.products.length})`,
+      text: `${b.allRegion && !bucketIcon(detail.game.slug, detail.game.currency, b).icon_custom_emoji_id ? "🌏 " : ""}${truncateBtn(b.label, 16)} (${b.products.length})`,
       callback_data: cb.gamesTab(ref, idx, "a", "0", 0),
       ...bucketIcon(detail.game.slug, detail.game.currency, b),
     }),
@@ -1127,7 +1115,7 @@ export async function handleGamesPendingInput(
       return true;
     }
     const rows = twoColGrid(usable, (p) => ({
-      text: compactSkuButtonLabel(p.name, p.price, ctx),
+      text: compactSkuButtonLabel(p.name, p.price, ctx, { allRegion: activeBucket?.mergedSkus.has(p.buyer_sku_code) }),
       callback_data: cb.gamesVariant(idMap.get(p.buyer_sku_code)!),
       style: "success",
       ...gameItemIcon(detail.game.slug, { ...p, currency: detail.game.currency }, itemRank(scope, p)),
