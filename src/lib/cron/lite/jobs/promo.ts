@@ -36,6 +36,25 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
       daily_summary = { due: false, sent: false, error: "summary_failed" };
     }
   }
+  // Promo harian Channel Games (13.00 WIB) / Pedia (15.00 WIB): hanya jam itu yang
+  // memuat modulnya; budget sendiri agar scan katalog tidak memakan jatah promo/ringkasan.
+  let games_pedia: Record<string, unknown> | undefined;
+  try {
+    const { gamesPediaSlotAt } = await import("@/lib/telegram/promo-games-pedia-slot");
+    if (gamesPediaSlotAt()) {
+      const { enqueueDueGamesPediaPromo } = await import("@/lib/telegram/promo-games-pedia-broadcast");
+      const gpDb = createBudgetedDatabase(80, 2, unwrapD1(db.getD1())).access;
+      const res = await enqueueDueGamesPediaPromo(gpDb);
+      games_pedia = {
+        slot: res.slot,
+        enqueued: res.enqueued,
+        ...(res.skipped ? { skipped: res.skipped } : {}),
+        ...(res.reason ? { reason: res.reason } : {}),
+      };
+    }
+  } catch (error) {
+    games_pedia = { error: error instanceof Error ? error.message.slice(0, 80) : "games_pedia_failed" };
+  }
   // Pemantau kesehatan userbot channel: no-op tanpa mode userbot; selain itu
   // gerbang memo isolate + interval 30 menit (1 baca + 1 tulis per cek).
   let userbot_watch: Record<string, unknown> | undefined;
@@ -81,6 +100,7 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
     promo_skipped: promo.skipped ?? null,
     ...(promo.queuedMessages ? { promo_queued_messages: promo.queuedMessages } : {}),
     daily_summary,
+    ...(games_pedia ? { games_pedia } : {}),
     ...(userbot_watch ? { userbot_watch } : {}),
     ...(restock_cards ? { restock_cards } : {}),
   };

@@ -57,6 +57,7 @@ describe("telegram_channel_config welcome fields", () => {
     }));
     expect(legacy).toEqual({
       channelUsername: "axvaratech", channelTitle: "Axvara Official", forceSubEnabled: true, channelPromoEnabled: true,
+      gamesPromoEnabled: true, pediaPromoEnabled: true,
       cacheTtlSeconds: 21600, welcomeEnabled: false, welcomeInviteLink: null,
     });
   });

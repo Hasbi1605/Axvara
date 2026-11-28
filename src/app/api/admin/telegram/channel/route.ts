@@ -35,6 +35,8 @@ const saveSchema = z.object({
   channelTitle: z.string().trim().min(1).max(80).optional(),
   forceSubEnabled: z.boolean(),
   channelPromoEnabled: z.boolean(),
+  gamesPromoEnabled: z.boolean().optional(),
+  pediaPromoEnabled: z.boolean().optional(),
   dmPromoEnabled: z.boolean().optional(),
   cacheTtlSeconds: z.number().int().min(MIN_FORCE_SUB_CACHE_TTL_SEC).max(MAX_FORCE_SUB_CACHE_TTL_SEC).optional(),
   welcomeEnabled: z.boolean().optional(),
@@ -114,6 +116,8 @@ export async function POST(request: NextRequest) {
       channelTitle: parsed.data.channelTitle,
       forceSubEnabled: parsed.data.forceSubEnabled,
       channelPromoEnabled: parsed.data.channelPromoEnabled,
+      gamesPromoEnabled: parsed.data.gamesPromoEnabled,
+      pediaPromoEnabled: parsed.data.pediaPromoEnabled,
       cacheTtlSeconds: parsed.data.cacheTtlSeconds ?? DEFAULT_FORCE_SUB_CACHE_TTL_SEC,
       welcomeEnabled: parsed.data.welcomeEnabled,
     }, db);

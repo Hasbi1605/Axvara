@@ -14,6 +14,10 @@ interface TelegramChannelState {
   channelTitle: string;
   forceSubEnabled: boolean;
   channelPromoEnabled: boolean;
+  /** Promo Games 13.00 WIB ke Channel (default aktif; opsional untuk respons lama). */
+  gamesPromoEnabled?: boolean;
+  /** Promo Pedia 15.00 WIB ke Channel (default aktif; opsional untuk respons lama). */
+  pediaPromoEnabled?: boolean;
   dmPromoEnabled: boolean;
   /** Kartu restok DM per varian (default mati; opsional untuk respons lama). */
   restockCardsEnabled?: boolean;
@@ -58,6 +62,8 @@ const DEFAULT_CHANNEL_STATE: TelegramChannelState = {
   channelTitle: "Axvara Official",
   forceSubEnabled: false,
   channelPromoEnabled: false,
+  gamesPromoEnabled: true,
+  pediaPromoEnabled: true,
   dmPromoEnabled: true,
   restockCardsEnabled: false,
   cacheTtlSeconds: 21_600,
@@ -129,6 +135,8 @@ export default function BotAutomationManager() {
           channelTitle: next.channelTitle,
           forceSubEnabled: next.forceSubEnabled,
           channelPromoEnabled: next.channelPromoEnabled,
+          gamesPromoEnabled: next.gamesPromoEnabled !== false,
+          pediaPromoEnabled: next.pediaPromoEnabled !== false,
           dmPromoEnabled: next.dmPromoEnabled,
           restockCardsEnabled: Boolean(next.restockCardsEnabled),
           cacheTtlSeconds: next.cacheTtlSeconds,
@@ -162,7 +170,7 @@ export default function BotAutomationManager() {
   };
 
   // Saklar tersimpan langsung saat diubah (optimistis); gagal = kembalikan nilai lama.
-  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "dmPromoEnabled" | "restockCardsEnabled" | "welcomeEnabled">>) => {
+  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "gamesPromoEnabled" | "pediaPromoEnabled" | "dmPromoEnabled" | "restockCardsEnabled" | "welcomeEnabled">>) => {
     if (!channelLoaded || channelSaving) return;
     const previous: Partial<TelegramChannelState> = {};
     for (const key of Object.keys(patch) as (keyof typeof patch)[]) previous[key] = channelCfg[key];
@@ -314,6 +322,30 @@ export default function BotAutomationManager() {
               checked={channelCfg.channelPromoEnabled}
               disabled={channelSaving || !channelLoaded}
               onCheckedChange={(checked) => void toggleChannelSwitch({ channelPromoEnabled: checked })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-admin-fg">Promo Games 13.00</p>
+              <p className="text-xs text-admin-muted">Daftar harga top up game populer tiap hari pukul 13.00 WIB. Hanya jalan bila auto-promo Channel aktif.</p>
+            </div>
+            <Switch
+              aria-label="Promo Games 13.00"
+              checked={channelCfg.gamesPromoEnabled !== false}
+              disabled={channelSaving || !channelLoaded}
+              onCheckedChange={(checked) => void toggleChannelSwitch({ gamesPromoEnabled: checked })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-admin-fg">Promo Pedia 15.00</p>
+              <p className="text-xs text-admin-muted">Harga layanan sosmed Pedia tiap hari pukul 15.00 WIB. Hanya jalan bila auto-promo Channel aktif.</p>
+            </div>
+            <Switch
+              aria-label="Promo Pedia 15.00"
+              checked={channelCfg.pediaPromoEnabled !== false}
+              disabled={channelSaving || !channelLoaded}
+              onCheckedChange={(checked) => void toggleChannelSwitch({ pediaPromoEnabled: checked })}
             />
           </div>
           <div className="flex items-center justify-between gap-4 p-3">

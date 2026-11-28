@@ -8,14 +8,16 @@ export const TELEGRAM_PROMO_TEMPLATE_ID = '00000000-0000-4000-8000-000000000000'
 export type BroadcastPromoPayload = {
   kind: 'telegram_promo';
   businessDate: string;
-  slot: 'morning' | 'evening';
+  /** 'games' | 'pedia' = promo harian channel-only (13.00 / 15.00 WIB, 29 Nov 2026). */
+  slot: 'morning' | 'evening' | 'games' | 'pedia';
   bannerUrl: string;
   /**
    * 'link_preview' (sejak 2026-11-20): banner tampil sebagai pratinjau besar
    * di atas teks chunk pertama → satu bubble, judul hanya sekali, tanpa
    * sendPhoto. Absen = snapshot lama (sendPhoto + captionHtml lalu chunk).
+   * 'none' (Games/Pedia): satu bubble teks murni tanpa banner/pratinjau.
    */
-  bannerMode?: 'link_preview';
+  bannerMode?: 'link_preview' | 'none';
   captionHtml: string;
   messagesHtml: string[];
   /** Versi khusus channel publik + tombol order. */

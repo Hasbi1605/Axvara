@@ -28,7 +28,7 @@ export function formatDeliveryTime(iso: string): string {
 
 export function describeLastDelivery(last: ChannelLastDelivery | null | undefined): string {
   if (!last) return "Belum ada promo channel terkirim.";
-  const slot = last.slot === "morning" ? "Pagi" : last.slot === "evening" ? "Sore" : last.slot;
+  const slot = last.slot === "morning" ? "Pagi" : last.slot === "evening" ? "Sore" : last.slot === "games" ? "Games" : last.slot === "pedia" ? "Pedia" : last.slot;
   const when = formatDeliveryTime(last.at);
   const via = last.via === "userbot"
     ? "via userbot"

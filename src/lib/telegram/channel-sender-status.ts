@@ -125,7 +125,7 @@ function escapeHtml(text: string): string {
 }
 
 function slotLabel(slot: string): string {
-  return slot === "morning" ? "Pagi" : slot === "evening" ? "Sore" : slot;
+  return slot === "morning" ? "Pagi" : slot === "evening" ? "Sore" : slot === "games" ? "Games" : slot === "pedia" ? "Pedia" : slot;
 }
 
 function safeReason(reason: string | undefined): string {

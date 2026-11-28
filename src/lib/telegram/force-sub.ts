@@ -36,6 +36,10 @@ export type TelegramChannelConfig = {
   channelTitle: string;
   forceSubEnabled: boolean;
   channelPromoEnabled: boolean;
+  /** Promo harian Games 13.00 WIB ke channel (default AKTIF; tetap butuh `channelPromoEnabled`). */
+  gamesPromoEnabled: boolean;
+  /** Promo harian Pedia 15.00 WIB ke channel (default AKTIF; tetap butuh `channelPromoEnabled`). */
+  pediaPromoEnabled: boolean;
   cacheTtlSeconds: number;
   /** Sapaan DM + persetujuan otomatis permintaan gabung channel (default mati). */
   welcomeEnabled: boolean;
@@ -103,6 +107,8 @@ export function defaultTelegramChannelConfig(): TelegramChannelConfig {
     channelTitle: "Axvara Official",
     forceSubEnabled: false,
     channelPromoEnabled: false,
+    gamesPromoEnabled: true,
+    pediaPromoEnabled: true,
     cacheTtlSeconds: DEFAULT_FORCE_SUB_CACHE_TTL_SEC,
     welcomeEnabled: false,
     welcomeInviteLink: null,
@@ -122,6 +128,9 @@ export function parseTelegramChannelConfig(raw: unknown): TelegramChannelConfig 
       channelTitle: title || fallback.channelTitle,
       forceSubEnabled: parsed.forceSubEnabled === true,
       channelPromoEnabled: parsed.channelPromoEnabled === true,
+      // Kompatibel mundur: config lama tanpa kunci ini = aktif; hanya `false` eksplisit yang mematikan.
+      gamesPromoEnabled: parsed.gamesPromoEnabled !== false,
+      pediaPromoEnabled: parsed.pediaPromoEnabled !== false,
       cacheTtlSeconds: clampForceSubTtl(parsed.cacheTtlSeconds),
       welcomeEnabled: parsed.welcomeEnabled === true,
       welcomeInviteLink: normalizeWelcomeInviteLink(parsed.welcomeInviteLink),
@@ -185,6 +194,8 @@ export async function saveTelegramChannelConfig(
     channelTitle: title || "Axvara Official",
     forceSubEnabled: input.forceSubEnabled !== undefined ? Boolean(input.forceSubEnabled) : existing.forceSubEnabled,
     channelPromoEnabled: input.channelPromoEnabled !== undefined ? Boolean(input.channelPromoEnabled) : existing.channelPromoEnabled,
+    gamesPromoEnabled: input.gamesPromoEnabled !== undefined ? Boolean(input.gamesPromoEnabled) : existing.gamesPromoEnabled,
+    pediaPromoEnabled: input.pediaPromoEnabled !== undefined ? Boolean(input.pediaPromoEnabled) : existing.pediaPromoEnabled,
     cacheTtlSeconds: input.cacheTtlSeconds !== undefined ? clampForceSubTtl(input.cacheTtlSeconds) : existing.cacheTtlSeconds,
     welcomeEnabled: input.welcomeEnabled !== undefined ? Boolean(input.welcomeEnabled) : existing.welcomeEnabled,
     welcomeInviteLink,

@@ -302,7 +302,7 @@ async function sendTelegramPromoRouted(
   // Hanya snapshot link_preview (satu bubble tanpa sendPhoto) yang punya satu
   // pesan utuh untuk di-stage; snapshot foto+caption lama tetap jalur langsung.
   if (
-    isChannel && messages.length === 1 && promo.bannerMode === 'link_preview' &&
+    isChannel && messages.length === 1 && (promo.bannerMode === 'link_preview' || promo.bannerMode === 'none') &&
     !progress.photoId && (progress.sentChunks === 0 || progress.channelMessageId)
   ) {
     const userbot = getUserbotConfig();
@@ -319,7 +319,7 @@ async function sendTelegramPromoRouted(
   }
   let sentInCall = false;
   const linkPreview = promo.bannerMode === 'link_preview';
-  if (!linkPreview && !progress.photoId) {
+  if (!linkPreview && promo.bannerMode !== 'none' && !progress.photoId) {
     try {
       const photoRes = await sendPhoto({
         chat_id: destination,

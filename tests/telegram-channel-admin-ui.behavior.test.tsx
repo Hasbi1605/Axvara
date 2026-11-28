@@ -106,6 +106,54 @@ describe("Admin UI — Telegram Channel Force-Join & Broadcast", () => {
     expect(await screen.findByText(/@Axvara_bot aktif sebagai Administrator di @axvaratech/)).toBeTruthy();
   });
 
+  it("shows the Promo Games 13.00 / Promo Pedia 15.00 switches (default on) and saves each one instantly", async () => {
+    const postCalls: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/admin/bot/health") {
+        return Response.json({
+          bot_configured: true,
+          bot_enabled: true,
+          // Respons lama tanpa kunci games/pedia = default aktif.
+          telegram_channel: { channelUsername: "axvaratech", channelTitle: "Axvara Official", forceSubEnabled: false, channelPromoEnabled: true, dmPromoEnabled: true, cacheTtlSeconds: 21600 },
+        });
+      }
+      if (url === "/api/admin/telegram/channel" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        postCalls.push(body);
+        return Response.json({
+          ok: true,
+          dmPromoEnabled: body.dmPromoEnabled,
+          restockCardsEnabled: body.restockCardsEnabled,
+          config: {
+            channelUsername: body.channelUsername, channelTitle: body.channelTitle, forceSubEnabled: body.forceSubEnabled,
+            channelPromoEnabled: body.channelPromoEnabled, gamesPromoEnabled: body.gamesPromoEnabled,
+            pediaPromoEnabled: body.pediaPromoEnabled, cacheTtlSeconds: body.cacheTtlSeconds,
+          },
+        });
+      }
+      return Response.json({ ok: true });
+    }));
+    const user = userEvent.setup();
+    render(<ToastProvider><BotAutomationManager /></ToastProvider>);
+
+    const games = await screen.findByRole("switch", { name: "Promo Games 13.00" });
+    const pedia = screen.getByRole("switch", { name: "Promo Pedia 15.00" });
+    expect(games.getAttribute("aria-checked")).toBe("true");
+    expect(pedia.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/Daftar harga top up game populer tiap hari pukul 13\.00 WIB/)).toBeTruthy();
+    expect(screen.getByText(/Harga layanan sosmed Pedia tiap hari pukul 15\.00 WIB/)).toBeTruthy();
+
+    await user.click(games);
+    await waitFor(() => expect(postCalls).toHaveLength(1));
+    expect(postCalls[0]).toMatchObject({ action: "save", gamesPromoEnabled: false, pediaPromoEnabled: true, channelPromoEnabled: true });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Promo Games 13.00" }).getAttribute("aria-checked")).toBe("false"));
+
+    await user.click(pedia);
+    await waitFor(() => expect(postCalls).toHaveLength(2));
+    expect(postCalls[1]).toMatchObject({ gamesPromoEnabled: false, pediaPromoEnabled: false });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Promo Pedia 15.00" }).getAttribute("aria-checked")).toBe("false"));
+  });
+
   it("reverts a switch and keeps the old value when the immediate save fails", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/admin/bot/health") {
@@ -141,7 +189,7 @@ describe("Admin UI — Telegram Channel Force-Join & Broadcast", () => {
     const user = userEvent.setup();
     render(<ToastProvider><BotAutomationManager /></ToastProvider>);
     expect(await screen.findByText(/Pengaturan channel belum berhasil dimuat/)).toBeTruthy();
-    for (const name of ["Wajib join channel (Smart Force-Join)", "Auto-promo pagi & sore ke Channel", "Auto-promo pagi & sore ke DM Bot"]) {
+    for (const name of ["Wajib join channel (Smart Force-Join)", "Auto-promo pagi & sore ke Channel", "Promo Games 13.00", "Promo Pedia 15.00", "Auto-promo pagi & sore ke DM Bot"]) {
       const control = screen.getByRole("switch", { name }) as HTMLButtonElement;
       expect(control.disabled).toBe(true);
       await user.click(control);
