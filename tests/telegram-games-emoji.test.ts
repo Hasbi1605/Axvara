@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  GAME_ITEM_EMOJI, GAME_LOGO_EMOJI, GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED,
+  GAME_ITEM_EMOJI, GAME_ITEM_EMOJI_ANIMATED, GAME_LOGO_EMOJI, GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED,
   gameItemIcon, gameLogoHtml, gameLogoIcon, gamesMarkHtml,
 } from "@/lib/telegram/games-emoji";
 import fs from "node:fs";
@@ -36,6 +36,17 @@ describe("AXVARA Games custom emoji packs", () => {
     expect(gameLogoHtml("zepeto")).toBe(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI["zepeto"]}">🎮</tg-emoji>`);
     expect(gameLogoIcon("mobile-legends")).toEqual({ icon_custom_emoji_id: GAME_LOGO_EMOJI["mobile-legends"] });
     expect(gamesMarkHtml()).toBe(`<tg-emoji emoji-id="${GAMES_MARK_EMOJI_ANIMATED}">🎮</tg-emoji>`);
+  });
+
+  it("has animated item icons for every icon the 9 promo games can hit; buttons stay static", () => {
+    const prefixes = ["mlbb-diamond", "ml-", "ff-", "pubg-", "genshin-", "hok-token", "valorant-points", "codm-cp", "hsr-"];
+    const generic = ["member", "pass", "gift", "pack", "promo", "special"];
+    const wanted = Object.keys(GAME_ITEM_EMOJI).filter((k) => generic.includes(k) || prefixes.some((p) => k.startsWith(p)));
+    expect(wanted.filter((k) => !GAME_ITEM_EMOJI_ANIMATED[k])).toEqual([]);
+    expect(Object.keys(GAME_ITEM_EMOJI_ANIMATED).filter((k) => !GAME_ITEM_EMOJI[k])).toEqual([]);
+    for (const k of Object.keys(GAME_ITEM_EMOJI_ANIMATED)) expect(GAME_ITEM_EMOJI_ANIMATED[k]).not.toBe(GAME_ITEM_EMOJI[k]);
+    const dm = { name: "5 Diamonds", category: "topup" } as never;
+    expect(gameItemIcon("mobile-legends", dm)).toEqual({ icon_custom_emoji_id: GAME_ITEM_EMOJI["mlbb-diamond-1"] });
   });
 
   it("picks the same package icon as the web (tier by price rank, named passes)", () => {

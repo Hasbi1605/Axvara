@@ -7,7 +7,8 @@
 // Game/ikon baru: tambah aset web, unggah ke pack (addStickerToSet), lalu tambah ID di sini.
 //
 // Versi animasi (29 Nov 2026, video WEBM VP9 alfa 100×100, 2,4 dtk, ubin logo berputar 3D):
-//   https://t.me/addemoji/axvara_games_anim_by_Axvara_bot — game promo Games A + logo AXVARA Games.
+//   https://t.me/addemoji/axvara_games_anim_by_Axvara_bot — game promo Games A + logo AXVARA Games,
+//   plus ikon nominal animasi (GAME_ITEM_EMOJI_ANIMATED) untuk 9 game promo + ikon kategori umum.
 // Dibuat dari public/brand/games/<slug>-icon.webp dan public/brand/games-mark.svg (HTML/CSS 3D →
 // frame Chrome headless → ffmpeg libvpx-vp9). `gameLogoHtml` memakai ID animasi bila ada,
 // selain itu logo statis di atas.
@@ -136,6 +137,53 @@ export const GAME_ITEM_EMOJI: Readonly<Record<string, string>> = {
   "zzz-monochrome-1": "6075397030224603209",
   "zzz-monochrome-2": "6075507763071427533",
   "zzz-monochrome-3": "6075687163855381122",
+};
+
+/**
+ * Ikon nominal animasi (29 Nov 2026, pack animasi yang sama): melayang pelan + kilau
+ * + sedikit miring 3D, dibuat dari public/brand/games/items/<key>.webp. Kunci sama
+ * dengan GAME_ITEM_EMOJI; dipakai teks HTML (promo Games A). Tombol tetap statis.
+ */
+export const GAME_ITEM_EMOJI_ANIMATED: Readonly<Record<string, string>> = {
+  "codm-cp-1": "6078154656926672970",
+  "codm-cp-2": "6077803599184801214",
+  "codm-cp-3": "6077668019952165904",
+  "ff-diamond-1": "6077839406327147173",
+  "ff-diamond-2": "6080361720361001678",
+  "ff-diamond-3": "6077612254096795332",
+  "ff-monthly-membership": "6077886775521454146",
+  "ff-weekly-lite": "6080034336478866168",
+  "ff-weekly-membership": "6078075419075027402",
+  "genshin-crystal-1": "6078051560531698991",
+  "genshin-crystal-2": "6077954584465123485",
+  "genshin-crystal-3": "6078039586162878357",
+  "genshin-welkin-moon": "6077917514602390978",
+  "gift": "6077675819612775194",
+  "hok-token-1": "6077763905097048837",
+  "hok-token-2": "6078117088847735500",
+  "hok-token-3": "6080127189376834974",
+  "hsr-express-supply-pass": "6078097529566667007",
+  "hsr-shard-1": "6077769295281006125",
+  "hsr-shard-2": "6080181567957770568",
+  "hsr-shard-3": "6079923612221973318",
+  "member": "6079995759082609794",
+  "ml-starlight": "6080106560648914741",
+  "ml-twilight-pass": "6077642078349703480",
+  "ml-weekly-diamond-pass": "6079965651361866091",
+  "mlbb-diamond-1": "6080372852916232097",
+  "mlbb-diamond-2": "6077692179143207136",
+  "mlbb-diamond-3": "6080035393040819954",
+  "pack": "6077892668216582460",
+  "pass": "6079875246595253628",
+  "promo": "6078052758827576089",
+  "pubg-royale-pass": "6077640837104150573",
+  "pubg-uc-1": "6078047884039693192",
+  "pubg-uc-2": "6079964474540827663",
+  "pubg-uc-3": "6080089887585872715",
+  "special": "6078077265910964363",
+  "valorant-points-1": "6080330362804773321",
+  "valorant-points-2": "6077806966439159142",
+  "valorant-points-3": "6080267274030163734",
 };
 
 function disabled(): boolean {

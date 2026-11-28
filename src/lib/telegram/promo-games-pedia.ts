@@ -11,8 +11,7 @@ import type { InlineKeyboardMarkup } from "@/lib/telegram/types";
 import { PLAIN_EMOJI_MARK } from "@/lib/telegram/custom-emoji";
 import { brandHtml } from "@/lib/telegram/app-logo-emoji";
 import { regionFlagHtml } from "@/lib/telegram/flag-emoji";
-import { GAME_ITEM_EMOJI, gameLogoHtml, gamesMarkHtml } from "@/lib/telegram/games-emoji";
-import { CUSTOM_EMOJI_MAP } from "@/lib/telegram/custom-emoji-map";
+import { GAME_ITEM_EMOJI, GAME_ITEM_EMOJI_ANIMATED, gameLogoHtml, gamesMarkHtml } from "@/lib/telegram/games-emoji";
 import { gamesItemIcon } from "@/lib/games/item-icons";
 import { PEDIA_METRIC_LABEL, pediaPlatform } from "@/lib/pedia/platforms";
 import {
@@ -56,6 +55,8 @@ export type GamesPromoGame = {
   minPrice: number | null;
   /** Nominal populer terpilih, urut harga naik. */
   nominals: GamesPromoNominal[];
+  /** Satu membership/pass perwakilan (baris terakhir Games A); null/absen = tidak ada di katalog. */
+  pass?: GamesPromoNominal | null;
 };
 
 /**
@@ -93,7 +94,49 @@ export type GamesPromoDetailProduct = {
   available: boolean;
   category?: string | null;
   region_code?: string | null;
+  type_label?: string | null;
 };
+
+/**
+ * Pass/membership pilihan per game (owner 29 Nov 2026). Game tanpa entri di sini
+ * memakai pass standar termurah. Bundel "2x"/"X3" tidak pernah dipilih.
+ */
+export const GAMES_PROMO_PASS_PREFER: Readonly<Record<string, RegExp>> = Object.freeze({
+  "mobile-legends": /\bweekly diamond pass\b/i,
+  "free-fire": /\b(?:weekly membership|membership mingguan)\b/i,
+  "free-fire-max": /\b(?:weekly membership|membership mingguan)\b/i,
+  "genshin-impact": /\bblessing of the welkin moon\b/i,
+  "honkai-star-rail": /\bexpress supply pass\b/i,
+});
+
+const PASS_NAME_RE = /\b(?:pass|membership|member|welkin|weekly|wdp|start?light|express supply|battle pass|prime|weekly card)\b/i;
+const PASS_BUNDLE_RE = /\b\d+\s*x\b|\bx\s*\d+\b/i;
+// Region tanpa kode ISO di katalog (region_code null) — bukan untuk akun Indonesia.
+const UNMAPPED_REGION_RE = /^(?:europe|latin america)\b/i;
+
+const isPromoPass = (p: GamesPromoDetailProduct): boolean => {
+  const category = p.category ?? "topup";
+  if (["first_topup", "pack", "promo", "special"].includes(category)) return false;
+  return category === "pass" || PASS_NAME_RE.test(p.name);
+};
+
+/** Pass/membership tunggal termurah (Indonesia/umum) untuk Games A; null bila katalog tak punya. */
+export function gamesPromoPassFromDetail(
+  slug: string,
+  products: readonly GamesPromoDetailProduct[],
+): GamesPromoNominal | null {
+  const prefer = GAMES_PROMO_PASS_PREFER[slug];
+  const candidates = products
+    .filter((p) => p.available && p.price > 0 && isPromoPass(p))
+    .filter((p) => !p.region_code || p.region_code === "ID")
+    .filter((p) => !UNMAPPED_REGION_RE.test(p.name) && !UNMAPPED_REGION_RE.test(p.type_label ?? ""))
+    .filter((p) => !PASS_BUNDLE_RE.test(p.name));
+  const preferred = prefer ? candidates.filter((p) => prefer.test(p.name)) : [];
+  const pick = [...(preferred.length ? preferred : candidates)].sort((a, b) => a.price - b.price)[0];
+  return pick
+    ? { name: pick.name, price: pick.price, regionCode: pick.region_code ?? null, category: pick.category ?? "pass" }
+    : null;
+}
 
 /** Jumlah unit token ("300+30" → 330) untuk mencegah dua nominal berjumlah sama. */
 const tokenQty = (token: string): number => token.split("+").reduce((sum, part) => sum + Number(part), 0);
@@ -149,7 +192,8 @@ export function gamesPromoGameFromDetail(
   const nominals = chosen
     .sort((a, b) => a.price - b.price)
     .map((p) => ({ name: p.name, price: p.price, regionCode: p.region_code ?? null, category: p.category ?? "topup" }));
-  return { slug: game.slug, name: game.name, currency: game.currency ?? null, minPrice, nominals };
+  const pass = gamesPromoPassFromDetail(game.slug, products);
+  return { slug: game.slug, name: game.name, currency: game.currency ?? null, minPrice, nominals, pass };
 }
 
 /** Rapikan nama varian untuk pembeli: buang awalan "Go Go " dan sufiks region "(Indonesia)"/"(ID)". */
@@ -164,32 +208,23 @@ function itemIconHtml(game: GamesPromoGame, nominal: GamesPromoNominal, index: n
     { name: nominal.name, category: (nominal.category ?? "topup") as never },
     { index, total },
   ).split("/").pop()?.replace(/\.webp$/, "") ?? "";
-  const id = GAME_ITEM_EMOJI[file];
+  const id = GAME_ITEM_EMOJI_ANIMATED[file] ?? GAME_ITEM_EMOJI[file];
   const off = ["off", "false", "0"].includes((process.env.TELEGRAM_CUSTOM_EMOJI ?? "").trim().toLowerCase());
   return id && !off ? `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>` : fallback;
 }
 
-/** Bullet animasi Games A: 💎 untuk nominal diamond, 🪙 untuk UC/VP/CP/shard/token. */
-function currencyBulletHtml(nominal: GamesPromoNominal): string {
-  const glyph = /diamond|\bdm\b/i.test(nominal.name) ? "💎" : "🪙";
-  const off = ["off", "false", "0"].includes((process.env.TELEGRAM_CUSTOM_EMOJI ?? "").trim().toLowerCase());
-  const id = CUSTOM_EMOJI_MAP[glyph];
-  return id && !off ? `<tg-emoji emoji-id="${id}">${glyph}</tg-emoji>` : glyph;
-}
-
-function nominalLine(
-  game: GamesPromoGame, nominal: GamesPromoNominal, index: number, total: number, bullet?: string,
-): string {
+function nominalLine(game: GamesPromoGame, nominal: GamesPromoNominal, index: number, total: number): string {
   const flag = nominal.regionCode ? regionFlagHtml(nominal.regionCode) : null;
-  return `${bullet ?? itemIconHtml(game, nominal, index, total)} ${escapeHtml(gamesPromoNominalLabel(nominal.name))}${flag ? ` ${flag}` : ""} — ${formatRupiah(nominal.price)}`;
+  return `${itemIconHtml(game, nominal, index, total)} ${escapeHtml(gamesPromoNominalLabel(nominal.name))}${flag ? ` ${flag}` : ""} — ${formatRupiah(nominal.price)}`;
 }
 
 const gamesTitle = (text: string) => `${gamesMarkHtml()} <b>${text}</b>`;
 const gamesOf = (games: readonly GamesPromoGame[]) => games.filter((g) => g.nominals.length > 0 || g.minPrice != null);
 
 /**
- * Games A — daftar harga: per game 2–4 nominal dari murah sampai paket besar.
- * Logo game + logo AXVARA Games berputar 3D, bullet nominal 💎 animasi.
+ * Games A — daftar harga: per game 2–4 nominal dari murah sampai paket besar,
+ * lalu 1 membership/pass bila ada. Logo game + logo AXVARA Games berputar 3D;
+ * tiap baris memakai ikon item web (animasi bila tersedia).
  */
 export function gamesPromoA(games: readonly GamesPromoGame[], maxLen = TELEGRAM_MESSAGE_MAX_CHARS): string {
   const withNominals = games.filter((g) => g.nominals.length > 0);
@@ -201,7 +236,8 @@ export function gamesPromoA(games: readonly GamesPromoGame[], maxLen = TELEGRAM_
   ].join("\n");
   const blocks = withNominals.map((g) =>
     [`${PLAIN_EMOJI_MARK}${gameLogoHtml(g.slug)} <b>${escapeHtml(g.name.toUpperCase())}</b>`,
-      ...g.nominals.map((n, i) => nominalLine(g, n, i, g.nominals.length, currencyBulletHtml(n)))].join("\n"));
+      ...g.nominals.map((n, i) => nominalLine(g, n, i, g.nominals.length)),
+      ...(g.pass ? [nominalLine(g, g.pass, 0, 1)] : [])].join("\n"));
   return fit(header, blocks, "Masih banyak game lain di katalog, tinggal pilih tombol di bawah.", maxLen);
 }
 

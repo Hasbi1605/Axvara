@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   gamesPromoA, gamesPromoB, gamesPromoC, gamesPromoGameFromDetail, gamesPromoKeyboard,
   pediaPromoA, pediaPromoB, pediaPromoC, pediaPromoKeyboard,
-  pediaPromoPackagesFromCatalog, pediaPromoRowsFromCatalog, pickGamesSpotlight,
+  pediaPromoPackagesFromCatalog, pediaPromoRowsFromCatalog, pickGamesSpotlight, gamesPromoPassFromDetail,
   type GamesPromoGame, type PediaPromoPackage, type PediaPromoRow,
 } from "@/lib/telegram/promo-games-pedia";
 import { telegramVisibleLength } from "@/lib/telegram/promo-digest";
-import { GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED } from "@/lib/telegram/games-emoji";
+import { GAME_ITEM_EMOJI, GAME_ITEM_EMOJI_ANIMATED, GAME_LOGO_EMOJI_ANIMATED, GAMES_MARK_EMOJI_ANIMATED } from "@/lib/telegram/games-emoji";
 import { CUSTOM_EMOJI_MAP } from "@/lib/telegram/custom-emoji-map";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -39,25 +39,82 @@ describe("promo Games", () => {
     expect(text).not.toContain("(ID)");
     expect(telegramVisibleLength(text)).toBeLessThanOrEqual(4096);
   });
-  it("A memakai logo AXVARA Games + logo game berputar dan bullet 💎/🪙 animasi sesuai mata uang", () => {
+  it("A memakai logo AXVARA Games + logo game berputar dan ikon item animasi per nominal", () => {
     vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on");
     const text = gamesPromoA([ml, hsr]);
     expect(text.startsWith(`<tg-emoji emoji-id="${GAMES_MARK_EMOJI_ANIMATED}">🎮</tg-emoji> <b>`)).toBe(true);
     expect(text).toContain(`<tg-emoji emoji-id="${GAME_LOGO_EMOJI_ANIMATED["mobile-legends"]}">🎮</tg-emoji> <b>MOBILE LEGENDS</b>`);
-    const diamond = `<tg-emoji emoji-id="${CUSTOM_EMOJI_MAP["💎"]}">💎</tg-emoji>`;
-    expect(text).toContain(`${diamond} 86 Diamond — Rp25.300`);
-    // Nominal bukan diamond (Oneiric Shard) memakai koin animasi, bukan 💎.
-    const coin = `<tg-emoji emoji-id="${CUSTOM_EMOJI_MAP["🪙"]}">🪙</tg-emoji>`;
-    expect(text).toContain(`${coin} 60 Oneiric Shard`);
-    expect(text).not.toContain(`${diamond} 60 Oneiric Shard`);
-    expect(text.split(diamond)).toHaveLength(3);
-    // Diamond pada game bermata uang "topup" tetap 💎 (ditentukan dari nama nominal).
-    const ff: GamesPromoGame = { slug: "free-fire", name: "Free Fire", currency: "topup", minPrice: 1000, nominals: [{ name: "44 Diamonds", price: 12800 }] };
-    expect(gamesPromoA([ff])).toContain(`${diamond} 44 Diamonds`);
+    const icon = (key: string, glyph: string) => `<tg-emoji emoji-id="${GAME_ITEM_EMOJI_ANIMATED[key]}">${glyph}</tg-emoji>`;
+    // Tier ikon mengikuti peringkat harga di daftar (sama seperti web): 1 diamond → tumpukan.
+    expect(text).toContain(`${icon("mlbb-diamond-1", "💎")} 86 Diamond — Rp25.300`);
+    expect(text).toContain(`${icon("mlbb-diamond-2", "💎")} 172 Diamond — Rp49.900`);
+    expect(text).toContain(`${icon("hsr-shard-1", "🪙")} 60 Oneiric Shard`);
+    expect(text).not.toContain(CUSTOM_EMOJI_MAP["💎"]);
     vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "off");
     const plain = gamesPromoA([ml, hsr]);
     expect(plain).not.toContain("<tg-emoji");
     expect(plain).toContain("💎 86 Diamond — Rp25.300");
+  });
+  it("ikon item memakai versi animasi dan jatuh ke pack statis bila belum ada", () => {
+    vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on");
+    const roblox: GamesPromoGame = { slug: "roblox", name: "Roblox", currency: "robux", minPrice: 1, nominals: [{ name: "80 Robux", price: 15000 }] };
+    expect(GAME_ITEM_EMOJI_ANIMATED["robux-1"]).toBeUndefined();
+    expect(gamesPromoA([roblox])).toContain(`<tg-emoji emoji-id="${GAME_ITEM_EMOJI["robux-1"]}">🪙</tg-emoji> 80 Robux`);
+  });
+  it("A menaruh 1 membership/pass sebagai baris terakhir tanpa mengurangi 4 nominal", () => {
+    vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on");
+    const four: GamesPromoGame = {
+      ...ml,
+      nominals: [{ name: "5 Diamond", price: 1700 }, { name: "86 Diamond", price: 25300 }, { name: "172 Diamond", price: 49900 }, { name: "344 Diamond", price: 104400 }],
+      pass: { name: "Weekly Diamond Pass", price: 26900, regionCode: null, category: "pass" },
+    };
+    const block = gamesPromoA([four]).split("MOBILE LEGENDS</b>\n")[1].split("\n\n")[0].split("\n");
+    expect(block).toHaveLength(5);
+    expect(block[4]).toBe(`<tg-emoji emoji-id="${GAME_ITEM_EMOJI_ANIMATED["ml-weekly-diamond-pass"]}">💎</tg-emoji> Weekly Diamond Pass — Rp26.900`);
+    expect(gamesPromoA([{ ...four, pass: null }]).split("MOBILE LEGENDS</b>\n")[1].split("\n\n")[0].split("\n")).toHaveLength(4);
+  });
+  it("pemilih pass: preferensi per game, tanpa bundel/region lain, null bila tidak ada", () => {
+    const sku = (name: string, price: number, category = "pass", region_code: string | null = null, type_label: string | null = "Membership", available = true) =>
+      ({ name, price, available, category, region_code, type_label });
+    expect(gamesPromoPassFromDetail("mobile-legends", [
+      sku("Weekly Diamond Pass (Brazil)", 23600, "pass", "BR", "Brasil"),
+      sku("Weekly Diamond Pass", 26900),
+      sku("Weekly Diamond Pass (Indonesia)", 32400, "pass", "ID", "Indonesia"),
+      sku("Weekly Diamond Pass 2x", 20000),
+      sku("Twilight Pass", 15000),
+      sku("5 Diamond", 1700, "topup", null, null),
+    ])).toMatchObject({ name: "Weekly Diamond Pass", price: 26900, regionCode: null });
+    expect(gamesPromoPassFromDetail("free-fire", [
+      sku("Level Up Pass - Level 6", 4900),
+      sku("Europe Weekly Lite", 5600, "pass", null, "Europe"),
+      sku("Membership Mingguan", 26600),
+      sku("Membership Mingguan X2", 20000),
+      sku("Membership Bulanan", 77600),
+    ])?.name).toBe("Membership Mingguan");
+    expect(gamesPromoPassFromDetail("genshin-impact", [
+      sku("60 Chronal Nexus", 16800, "other", null, "Chronal Nexus"),
+      sku("Blessing Of The Welkin Moon", 80700, "other"),
+      sku("Blessing Of The Welkin Moon 2x", 70000, "other"),
+    ])?.name).toBe("Blessing Of The Welkin Moon");
+    expect(gamesPromoPassFromDetail("honkai-star-rail", [
+      sku("Express Supply Pass (PH)", 80400, "pass", "PH", "Filipina"),
+      sku("Express Supply Pass (ID)", 85200, "pass", "ID", "Indonesia"),
+      sku("Express Supply Pass", 87400),
+    ])).toMatchObject({ name: "Express Supply Pass (ID)", regionCode: "ID" });
+    // Game tanpa preferensi → pass standar termurah; first top up bukan pass.
+    expect(gamesPromoPassFromDetail("honor-of-kings", [
+      sku("Weekly Card Plus", 55100), sku("Weekly Card", 18800), sku("First Top Up 50", 9000, "first_topup"),
+    ])?.name).toBe("Weekly Card");
+    expect(gamesPromoPassFromDetail("pubg-mobile", [sku("PUBG Royale Pass", 196000, "pass", null, "UC", false)])).toBeNull();
+    expect(gamesPromoPassFromDetail("valorant", [sku("475 VP", 54700, "topup", null, "Points")])).toBeNull();
+    // gamesPromoGameFromDetail mengisi pass tanpa memotong nominal reguler.
+    const game = gamesPromoGameFromDetail({ slug: "honor-of-kings", name: "Honor of Kings" }, [
+      sku("8 Tokens", 1600, "topup", null, "Tokens"), sku("80 + 8 Tokens", 16300, "topup", null, "Tokens"),
+      sku("240 Tokens", 48300, "topup", null, "Tokens"), sku("400 Tokens", 80800, "topup", null, "Tokens"),
+      sku("Weekly Card", 18800),
+    ], 1600);
+    expect(game.nominals).toHaveLength(4);
+    expect(game.pass?.name).toBe("Weekly Card");
   });
   it("A membuang blok paling bawah bila melewati batas", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ ...ml, slug: `g${i}`, name: `Game ${i}` }));
