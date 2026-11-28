@@ -362,35 +362,23 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
       ],
     ]);
 
-    // Carrier message installs mainReplyMenu silently and is immediately deleted (no junk bubble).
-    expect(tg.sendMessage).toHaveBeenCalledTimes(1);
-    expect(tg.sendMessage).toHaveBeenCalledWith({
-      chat_id: buyer.id,
-      text: "⌨️",
-      reply_markup: mainReplyMenu("id"),
-      disable_notification: true,
-    });
-    expect(tg.deleteMessage).toHaveBeenCalledWith(buyer.id, 101);
+    // Keyboard bawah dipensiunkan (28 Nov 2026): tidak ada pesan carrier "⌨️".
+    expect(tg.sendMessage).not.toHaveBeenCalled();
+    expect(tg.deleteMessage).not.toHaveBeenCalled();
 
     // Fallback: when sendPhoto fails, sends ONE text message with the same caption + inline keyboard.
     vi.clearAllMocks();
     tg.sendPhoto.mockResolvedValueOnce({ ok: false, error_code: 500, description: "photo failed" } as never);
     await handleCommand("/start", buyer.id, "private", buyer);
     await flushWaitUntil(waitUntilTasks.splice(0));
-    expect(tg.sendMessage).toHaveBeenCalledTimes(2);
+    expect(tg.sendMessage).toHaveBeenCalledTimes(1);
     expect(tg.sendMessage.mock.calls[0]?.[0]).toMatchObject({
       chat_id: buyer.id,
       text: expect.stringContaining("Halo, Tester"),
       parse_mode: "HTML",
       reply_markup: expect.objectContaining({ inline_keyboard: expect.any(Array) }),
     });
-    expect(tg.sendMessage.mock.calls[1]?.[0]).toMatchObject({
-      chat_id: buyer.id,
-      text: "⌨️",
-      reply_markup: mainReplyMenu("id"),
-      disable_notification: true,
-    });
-    expect(tg.deleteMessage).toHaveBeenCalledWith(buyer.id, 101);
+    expect(tg.sendMessage.mock.calls.some((c) => c?.[0]?.text === "⌨️")).toBe(false);
 
     // Menu tap overrides non-creating pending_action
     fx.sql.prepare("UPDATE telegram_users SET pending_action='email_for:1:1:1' WHERE user_id=?").run(String(buyer.id));
@@ -398,9 +386,10 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     const pendingRow = fx.sql.prepare("SELECT pending_action FROM telegram_users WHERE user_id=?").get(String(buyer.id)) as { pending_action: string | null };
     expect(pendingRow.pending_action).toBeNull();
 
-    // /batal re-installs mainReplyMenu
+    // /batal tidak lagi memasang keyboard bawah
     await handleCommand("/batal", buyer.id, "private", buyer);
-    expect(tg.sendMessage.mock.calls.at(-1)?.[0]?.reply_markup).toEqual(mainReplyMenu("id"));
+    expect(tg.sendMessage.mock.calls.at(-1)?.[0]?.text).toBe("Dibatalkan.");
+    expect(tg.sendMessage.mock.calls.at(-1)?.[0]?.reply_markup).toBeUndefined();
 
     // Onboarding completion (locale was null) sends ONE home banner photo + deletes old chooser + installs reply menu via deleted carrier
     fx.sql.prepare("UPDATE telegram_users SET locale=NULL WHERE user_id=?").run(String(buyer.id));
@@ -412,14 +401,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
       "🙂 <b>Hi, Tester!</b>\n<i>Premium apps &amp; tools — delivered automatically, 24/7.</i>\n\n⚡ Instant delivery · ✅ Live stock · 💬 24/7 support\n🛡 Warranty · 🔐 Secure payment · 💳 QRIS, VA, e-wallet, crypto\n\n<i>Pick a category below or type a product name</i> ⬇️",
     );
     expect(tg.deleteMessage).toHaveBeenCalledWith(buyer.id, 77);
-    expect(tg.sendMessage).toHaveBeenCalledTimes(1);
-    expect(tg.sendMessage).toHaveBeenCalledWith({
-      chat_id: buyer.id,
-      text: "⌨️",
-      reply_markup: mainReplyMenu("en"),
-      disable_notification: true,
-    });
-    expect(tg.deleteMessage).toHaveBeenCalledWith(buyer.id, 101);
+    expect(tg.sendMessage).not.toHaveBeenCalled();
 
     // Home callback from a text message edits in place without installing reply menu; from protected message sends new banner photo without carrier
     vi.clearAllMocks();

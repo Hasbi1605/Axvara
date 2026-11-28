@@ -25,7 +25,7 @@ import {
 } from "@/lib/telegram/preferences";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
 import { readHomeTelegramCategories } from "@/lib/telegram/catalog-snapshot";
-import { clearPendingAction, installReplyMenu, replaceWithText, sendTgHome, setPendingActionUnlessCreating, type ScreenSourceMeta } from "./shared";
+import { clearPendingAction, replaceWithText, sendTgHome, setPendingActionUnlessCreating, type ScreenSourceMeta } from "./shared";
 import {
   handleShowCatalogEdit, handleShowCategoriesEdit, handleShowProducts,
   handleShowProduct, handleShowVariants, handleVariantConfirm, handleShowQty,
@@ -118,7 +118,6 @@ export async function handleCallback(
       userId: from.id,
       replaceMessageId: messageId,
       sourceMeta,
-      installMenu: true,
     });
     if (payload) {
       await sendMessage({
@@ -237,7 +236,6 @@ export async function handleCallback(
           userId: from.id,
           replaceMessageId: messageId,
           sourceMeta,
-          installMenu: true,
         });
       } else {
         const [{ welcomeMessageLocalized }, categories] = await Promise.all([
@@ -250,7 +248,6 @@ export async function handleCallback(
           parse_mode: "HTML",
           reply_markup: homeKeyboard(savedLocale, categories),
         });
-        installReplyMenu(chatId, savedLocale);
       }
       if (payload) {
         const prdMatch = /^prd_(\d+)$/i.exec(payload);
@@ -410,7 +407,6 @@ export async function handleCallback(
           sourceMeta,
           categories,
           ctx: homeCtx,
-          installMenu: false,
         });
         break;
       }

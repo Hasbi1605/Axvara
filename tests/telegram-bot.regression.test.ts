@@ -948,12 +948,11 @@ describe("Telegram single-item commerce + reminder (keranjang Telegram dihapus; 
     expect(fs.existsSync(path.join(process.cwd(), "src/lib/telegram/cart.ts"))).toBe(false);
     expect(fs.existsSync(path.join(process.cwd(), "src/lib/telegram/handlers/cart.ts"))).toBe(false);
     expect(fs.existsSync(path.join(process.cwd(), "src/lib/telegram/handlers/cart-invoice.ts"))).toBe(false);
-    // /start mengirim satu banner foto welcome + inline keyboard lalu memasang
-    // reply keyboard via carrier senyap yang langsung dihapus agar tidak ada
-    // pesan bubble sampah tersisa ("Menu Cepat", "—", dsb).
-    expect(route).toContain("mainReplyMenu(locale)");
-    expect(route).toContain("installReplyMenu");
-    expect(route).toContain("deleteMessage");
+    // /start mengirim satu banner foto welcome + inline keyboard. Keyboard
+    // bawah (carrier "⌨️" yang langsung dihapus) dipensiunkan 28 Nov 2026
+    // karena ikut hilang saat carrier dihapus dan hanya berkedip.
+    expect(route).not.toContain("installReplyMenu");
+    expect(route).not.toContain("mainReplyMenu(locale)");
     expect(route).not.toContain('"Menu Cepat"');
     const api = read("src/lib/telegram/api.ts");
     expect(api).toContain('command: "bahasa"');

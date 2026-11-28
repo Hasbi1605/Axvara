@@ -7,7 +7,7 @@
 
 import { execRun, getD1, isD1Mode, queryFirst } from "@/lib/db";
 import * as tgApi from "@/lib/telegram/api";
-import { homeKeyboard, mainReplyMenu, TELEGRAM_MAX_QTY, type TgPriceCtx } from "@/lib/telegram/keyboards";
+import { homeKeyboard, TELEGRAM_MAX_QTY, type TgPriceCtx } from "@/lib/telegram/keyboards";
 import { readHomeTelegramCategories, type TelegramCategoryRow } from "@/lib/telegram/catalog-snapshot";
 import type { TelegramBestseller } from "@/lib/telegram/messages";
 import { welcomeMessageLocalized } from "@/lib/telegram/messages/preferences";
@@ -383,30 +383,6 @@ export function clampQty(raw: number): number {
   return Math.max(1, Math.min(TELEGRAM_MAX_QTY, Math.floor(raw)));
 }
 
-/**
- * Install the bottom reply menu (mainReplyMenu, is_persistent: false) via a
- * silent carrier message that is deleted immediately afterward so no junk
- * bubble stays in chat. Telegram clients retain the reply keyboard after
- * deletion (PM verifies on live Telegram). Runs in background (`waitUntil`)
- * so it never delays the home card; errors are swallowed.
- */
-export function installReplyMenu(chatId: number, locale: Locale): void {
-  runInBackground(
-    (async () => {
-      const sent = await tgApi.sendMessage({
-        chat_id: chatId,
-        text: "⌨️",
-        reply_markup: mainReplyMenu(locale),
-        disable_notification: true,
-      });
-      const carrierId = sent?.ok ? sent.result?.message_id : undefined;
-      if (carrierId && typeof tgApi.deleteMessage === "function") {
-        await tgApi.deleteMessage(chatId, carrierId).catch(() => {});
-      }
-    })().catch(() => {}),
-  );
-}
-
 export async function sendOrReplaceCatalogPhoto(params: {
   chatId: number | string;
   messageId?: number;
@@ -493,7 +469,6 @@ export async function sendTgHome(params: {
   bestsellers?: TelegramBestseller[];
   categories?: TelegramCategoryRow[];
   ctx?: TgPriceCtx;
-  installMenu?: boolean;
 }): Promise<void> {
   const photoUrl = tgBannerUrl("tg-welcome.jpg", TG_WELCOME_BANNER_VERSION);
   const caption = welcomeMessageLocalized(params.locale, params.firstName);
@@ -536,9 +511,5 @@ export async function sendTgHome(params: {
         reply_markup: keyboard,
       });
     }
-  }
-
-  if (params.installMenu) {
-    installReplyMenu(params.chatId, params.locale);
   }
 }

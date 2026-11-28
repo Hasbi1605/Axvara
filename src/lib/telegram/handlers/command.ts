@@ -12,7 +12,7 @@ import { sendMessage } from "@/lib/telegram/api";
 import { SITE } from "@/lib/site";
 import {
   cb, homeKeyboard, warrantyKeyboard, languageChooserKeyboard, settingsKeyboard,
-  helpKeyboard, mainReplyMenu, canonicalMenuLabel, MENU_LABEL_CATALOG, MENU_LABEL_PEDIA, MENU_LABEL_GAMES,
+  helpKeyboard, canonicalMenuLabel, MENU_LABEL_CATALOG, MENU_LABEL_PEDIA, MENU_LABEL_GAMES,
   MENU_LABEL_SEARCH, MENU_LABEL_ORDERS,
   MENU_LABEL_WARRANTY, MENU_LABEL_HELP, MENU_LABEL_HELP_LEGACY,
   MENU_LABEL_SETTINGS, MENU_LABEL_SETTINGS_GLOBE_LEGACY, MENU_LABEL_SETTINGS_LEGACY, MENU_LABEL_EN,
@@ -125,7 +125,6 @@ export async function handleCommand(
     await sendMessage({
       chat_id: chatId,
       text: locale === "en" ? "Cancelled." : "Dibatalkan.",
-      reply_markup: mainReplyMenu(locale),
     });
     return;
   }
@@ -174,7 +173,6 @@ export async function handleCommand(
       firstName,
       locale: prefs.locale,
       userId: from?.id,
-      installMenu: true,
     });
     if (payload) {
       await sendMessage({
