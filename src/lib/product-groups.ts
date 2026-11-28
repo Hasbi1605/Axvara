@@ -368,7 +368,8 @@ async function decideSlotsForGroups(db: DatabaseAccess, groups: GroupStats[]): P
             p.source AS p_source, p.wr_product_id AS p_wr, p.sk_product_id AS p_sk,
             p.tunvn_family AS p_tunvn, p.aivault_family AS p_aivault, p.storebat_family AS p_storebat, p.mirai_family AS p_mirai, p.pixelverif_family AS p_pixelverif,
             ${EFFECTIVE_STOCK} AS eff_stock,
-            (${VARIANT_COST}) * (${NORMALIZE_30D}) AS norm_modal
+            (${VARIANT_COST}) * (${NORMALIZE_30D}) AS norm_modal,
+            (${VARIANT_COST}) AS raw_cost
      FROM product_group_slots gs
      LEFT JOIN product_group_slot_members sm ON sm.slot_id=gs.id
      LEFT JOIN product_variants v ON v.id=sm.variant_id
@@ -416,6 +417,8 @@ async function decideSlotsForGroups(db: DatabaseAccess, groups: GroupStats[]): P
         stock: stockNum === -1 ? -1 : stockNum,
         minQty: Math.max(1, Number(row.min_qty ?? 1) || 1),
         modal: row.norm_modal == null ? null : Number(row.norm_modal),
+        // Slot members are the same offer: winners compare raw cost, not modal/30d.
+        rawCost: row.raw_cost == null ? null : Number(row.raw_cost),
         position: Number(row.slot_position ?? 0),
         isActive: Number(row.v_active ?? 0) !== 0,
         parentActive: Number(row.p_active ?? 0) !== 0,

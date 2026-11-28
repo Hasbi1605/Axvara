@@ -116,7 +116,7 @@ describe("decideSlotFromStats — pure variant slot rules", () => {
 });
 
 describe("suggestVariantSlots — deterministic cross-supplier matching", () => {
-  it("groups ChatGPT Plus standard variants across suppliers while keeping Full Garansi separate", () => {
+  it("groups ChatGPT Plus no-warranty variants across suppliers; limited and Full Garansi stay in their own classes", () => {
     const suggested = suggestVariantSlots([
       suggestable({ variant_id: 39401, product_id: 394, supplier: "StoreBat", label: "Plus 1 Bulan (Apple Pay)", warranty_type: "limited", warranty_value: 1, warranty_unit: "day" }),
       suggestable({ variant_id: 39402, product_id: 394, supplier: "StoreBat", label: "Plus 1 Bulan (UPI)", warranty_type: "limited", warranty_value: 1, warranty_unit: "day" }),
@@ -124,9 +124,9 @@ describe("suggestVariantSlots — deterministic cross-supplier matching", () => 
       suggestable({ variant_id: 17402, product_id: 174, supplier: "AIVault", label: "Plus 1 Bulan (Full Garansi)", warranty_type: "full", warranty_value: 30, warranty_unit: "day" }),
       suggestable({ variant_id: 11701, product_id: 117, supplier: "TUNVN", label: "Plus 1 Bulan", warranty_type: "none" }),
     ]);
-    expect(suggested).toHaveLength(1);
-    expect(suggested[0].name).toBe("Plus 1 Bulan");
-    expect(suggested[0].variant_ids).toEqual([39401, 39402, 17401, 11701]);
+    // The StoreBat "Garansi 1 hari" pair is a different class from "No Warranty":
+    // it only shares a product with itself, so it forms no cross-product slot.
+    expect(suggested).toEqual([{ name: "Plus 1 Bulan", variant_ids: [17401, 11701] }]);
   });
 
   it("never mixes Sharing vs Private or 1 Bulan vs 12 Bulan", () => {
@@ -137,6 +137,112 @@ describe("suggestVariantSlots — deterministic cross-supplier matching", () => 
       suggestable({ variant_id: 4, product_id: 40, supplier: "AIVault", label: "Private 1 Bulan", duration_value: 1, duration_unit: "month" }),
     ]);
     expect(suggested).toEqual([{ name: "Private 1 Bulan", variant_ids: [2, 4] }]);
+  });
+});
+
+describe("decideSlotFromStats — raw cost inside a slot (no per-30-day normalisation)", () => {
+  const group = { preferProductId: null, preferMargin: 0 };
+
+  // ElevenLabs "Creator 3 Bulan" (production group 40): #893988 has a structured
+  // 3-month duration so its per-30-day modal is 1/3, while the NULL-duration TUNVN
+  // #7638 keeps its raw number. Same offer, so the cheaper RAW cost must win.
+  it("ElevenLabs Creator 3 Bulan: lower raw cost wins even when per-30-day modal says otherwise", () => {
+    const decision = decideSlotFromStats(group, [
+      slotMember({ variantId: 893988, productId: 51965, supplier: "AIVault", price: 99200, stock: 1, modal: 24475.146666666667, rawCost: 73425.44, position: 0 }),
+      slotMember({ variantId: 7638, productId: 126, supplier: "TUNVN", price: 95300, stock: 59, modal: 73241.8764, rawCost: 73241.8764, position: 1 }),
+    ]);
+    expect(decision.winnerVariantId).toBe(7638);
+    expect(decision.reason).toContain("modal TUNVN");
+  });
+
+  it.each([
+    ["raw cost beats normalised modal", [
+      { variantId: 1, productId: 1, modal: 10000, rawCost: 90000 },
+      { variantId: 2, productId: 2, modal: 80000, rawCost: 80000 },
+    ], 2],
+    ["rawCost null means unreadable and falls back to selling price", [
+      { variantId: 1, productId: 1, modal: 10000, rawCost: null, price: 120000 },
+      { variantId: 2, productId: 2, modal: 90000, rawCost: null, price: 99000 },
+    ], 2],
+    ["without rawCost the legacy modal field is still used", [
+      { variantId: 1, productId: 1, modal: 70000 },
+      { variantId: 2, productId: 2, modal: 60000 },
+    ], 2],
+    ["a readable raw cost beats an unreadable one", [
+      { variantId: 1, productId: 1, modal: 1, rawCost: null },
+      { variantId: 2, productId: 2, modal: 999999, rawCost: 90000 },
+    ], 2],
+  ] as const)("%s", (_name, rows, winner) => {
+    const members = rows.map((r, i) => slotMember({ supplier: "StoreBat", position: i, ...r }));
+    expect(decideSlotFromStats(group, members).winnerVariantId).toBe(winner);
+  });
+
+  it("prefer margin is applied to raw cost", () => {
+    const members = [
+      slotMember({ variantId: 1, productId: 100, modal: 1000, rawCost: 71000 }),
+      slotMember({ variantId: 2, productId: 200, modal: 70000, rawCost: 70000 }),
+    ];
+    expect(decideSlotFromStats({ preferProductId: 100, preferMargin: 2000 }, members).winnerVariantId).toBe(1);
+    expect(decideSlotFromStats({ preferProductId: 100, preferMargin: 500 }, members).winnerVariantId).toBe(2);
+  });
+});
+
+describe("suggestVariantSlots — warranty classes and access/target tiers never merge", () => {
+  // Each row: two variants from different products that must NOT share a slot.
+  it.each([
+    ["ChatGPT group 37: none vs limited 20 days", { label: "Plus 1 Bulan (UPI)", warranty_type: "none" }, { label: "Plus 1 Bulan (Garansi 20 Hari)", warranty_type: "limited", warranty_value: 20, warranty_unit: "day" }],
+    ["limited 1 day vs limited 20 days", { label: "Plus 1 Bulan", warranty_type: "limited", warranty_value: 1, warranty_unit: "day" }, { label: "Plus 1 Bulan", warranty_type: "limited", warranty_value: 20, warranty_unit: "day" }],
+    ["custom 1 day vs none", { label: "Plus 1 Bulan", warranty_type: "custom", warranty_value: 1, warranty_unit: "day" }, { label: "Plus 1 Bulan", warranty_type: "none" }],
+    ["limited vs full", { label: "Plus 1 Bulan", warranty_type: "limited", warranty_value: 3, warranty_unit: "day" }, { label: "Plus 1 Bulan", warranty_type: "full", warranty_value: 30, warranty_unit: "day" }],
+    ["Zoom 7 Hari: Akun baru vs Akun sendiri", { label: "Akun baru · 7 hari", duration_value: 7, duration_unit: "day" }, { label: "Akun sendiri · 7 hari", duration_value: 7, duration_unit: "day" }],
+    ["Zoom 7 Hari: bare label vs Akun baru", { label: "7 Hari", duration_value: null, duration_unit: null }, { label: "Akun baru · 7 hari", duration_value: 7, duration_unit: "day" }],
+    ["Zoom 14 Hari: 2 Minggu vs Akun Sendiri 2 Minggu", { label: "2 Minggu", duration_value: null, duration_unit: null }, { label: "Akun Sendiri 2 Minggu", duration_value: null, duration_unit: null }],
+    ["Netflix 7 Hari: Backfree vs None", { label: "Akun baru · 7 hari · Backfree", duration_value: 7, duration_unit: "day" }, { label: "Akun baru · 7 hari · None", duration_value: 7, duration_unit: "day" }],
+    ["new account vs own account (English)", { label: "New Account 1 Month" }, { label: "Own Account 1 Month" }],
+    ["invite vs head vs member", { label: "Invite 1 Bulan" }, { label: "Head 1 Bulan" }],
+    ["member vs head", { label: "Member 1 Bulan" }, { label: "Head 1 Bulan" }],
+    ["private vs sharing", { label: "Private 1 Bulan" }, { label: "Sharing 1 Bulan" }],
+    ["PC vs TV", { label: "PC 1 Bulan" }, { label: "TV 1 Bulan" }],
+    ["mobile vs all device", { label: "Mobile 1 Bulan" }, { label: "All Device 1 Bulan" }],
+    ["android vs ios", { label: "Android 1 Bulan" }, { label: "iOS 1 Bulan" }],
+    ["profile vs 1P1U", { label: "Profile 1 Bulan" }, { label: "1P1U 1 Bulan" }],
+    ["1P1U vs 1P2U", { label: "1P1U 1 Bulan" }, { label: "1P2U 1 Bulan" }],
+    ["random user vs 1P1U", { label: "Random User 1 Bulan" }, { label: "1P1U 1 Bulan" }],
+    ["different capacity: 1 user vs 3 user", { label: "7 Hari 1 Profile 1 User", duration_value: 7, duration_unit: "day" }, { label: "7 Hari 1 Profile 3 User", duration_value: 7, duration_unit: "day" }],
+    ["different credit amount (prefix)", { label: "Kredit $100 · 30 Hari" }, { label: "Kredit $500 · 30 Hari" }],
+    ["different credit amount (suffix)", { label: "Pro 1 Bulan · 1600 AI Kredit" }, { label: "Pro 1 Bulan · 200 Kredit" }],
+  ] as const)("%s", (_name, a, b) => {
+    const base = { duration_value: 1, duration_unit: "month" } as const;
+    const suggested = suggestVariantSlots([
+      suggestable({ ...base, variant_id: 1, product_id: 10, ...a }),
+      suggestable({ ...base, variant_id: 2, product_id: 20, ...b }),
+    ]);
+    expect(suggested).toEqual([]);
+  });
+
+  it("same warranty length and same tier across suppliers still merge, with a descriptive name", () => {
+    const limited = { warranty_type: "limited", warranty_value: 20, warranty_unit: "day" };
+    const suggested = suggestVariantSlots([
+      suggestable({ variant_id: 1, product_id: 10, label: "Plus 1 Bulan (Garansi 20 Hari)", ...limited }),
+      suggestable({ variant_id: 2, product_id: 20, label: "Plus 1 Bulan", ...limited, warranty_value: 480, warranty_unit: "hour" }),
+      suggestable({ variant_id: 3, product_id: 30, label: "Plus 1 Bulan" }),
+      suggestable({ variant_id: 4, product_id: 40, label: "Plus 1 Bulan (No Warranty)" }),
+      suggestable({ variant_id: 5, product_id: 50, label: "Akun baru · 7 hari", duration_value: 7, duration_unit: "day" }),
+      suggestable({ variant_id: 6, product_id: 60, label: "Akun Baru 7 Hari", duration_value: 7, duration_unit: "day" }),
+    ]);
+    expect(suggested).toEqual([
+      { name: "Plus 1 Bulan (Garansi 20 Hari)", variant_ids: [1, 2] },
+      { name: "Plus 1 Bulan", variant_ids: [3, 4] },
+      { name: "Akun Baru 7 Hari", variant_ids: [5, 6] },
+    ]);
+  });
+
+  it("a limited warranty covering the whole duration is still the full class", () => {
+    const suggested = suggestVariantSlots([
+      suggestable({ variant_id: 1, product_id: 10, label: "Plus 1 Bulan", warranty_type: "limited", warranty_value: 28, warranty_unit: "day" }),
+      suggestable({ variant_id: 2, product_id: 20, label: "Plus 1 Bulan (Full Garansi)", warranty_type: "full" }),
+    ]);
+    expect(suggested).toEqual([{ name: "Plus 1 Bulan (Full Garansi)", variant_ids: [1, 2] }]);
   });
 });
 

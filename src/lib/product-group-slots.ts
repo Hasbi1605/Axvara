@@ -12,7 +12,14 @@ export type SlotVariantStats = {
   price: number;
   stock: number;
   minQty: number;
+  /** Modal normalised per 30 days (group-level metric). Only a fallback inside a slot. */
   modal: number | null;
+  /**
+   * Raw supplier cost of the variant, NOT normalised by duration. Every member of a
+   * slot is the same offer, so this is what slot winners compare. When the field
+   * is omitted (`undefined`) `modal` is used instead; `null` means unreadable.
+   */
+  rawCost?: number | null;
   position: number;
   isActive: boolean;
   parentActive: boolean;
@@ -54,6 +61,12 @@ function byPosition(a: SlotVariantStats, b: SlotVariantStats): number {
   return a.position - b.position || a.price - b.price || a.variantId - b.variantId;
 }
 
+/** Cost used to rank members inside one slot: raw (un-normalised) when provided. */
+function slotCost(variant: SlotVariantStats): number | null {
+  const value = variant.rawCost !== undefined ? variant.rawCost : variant.modal;
+  return value != null && Number.isFinite(value) ? Number(value) : null;
+}
+
 function isBuyable(variant: SlotVariantStats): boolean {
   if (!variant.parentActive || variant.parentArchived || !variant.isActive || !variant.newSaleAllowed) {
     return false;
@@ -78,8 +91,10 @@ function representative(
  * Pure slot winner decision mirroring `decideGroupFromStats`:
  * 0. Manual live always wins (highest stock, lowest modal/price, position).
  * 1. Buyable stock beats out-of-stock.
- * 2. Lowest normalized modal/30d wins (respecting group prefer/margin); falls
- *    back to selling price when modal is unreadable.
+ * 2. Lowest RAW cost wins (respecting group prefer/margin); falls back to the
+ *    selling price when cost is unreadable. All members of a slot are the same
+ *    offer (same duration), so no per-30-day normalisation happens here: mixing
+ *    structured and NULL durations would otherwise compare unlike numbers.
  * 3. All out-of-stock -> 1 active representative stays visible (prefer -> Manual -> position).
  * 4. All inactive/archived -> null.
  */
@@ -95,19 +110,19 @@ export function decideSlotFromStats(
   if (manualLive.length) {
     const maxStock = Math.max(...manualLive.map((m) => (m.stock === -1 ? Number.POSITIVE_INFINITY : m.stock)));
     let pool = manualLive.filter((m) => (m.stock === -1 ? Number.POSITIVE_INFINITY : m.stock) === maxStock);
-    const readable = pool.filter((m) => m.modal != null && Number.isFinite(m.modal));
+    const readable = pool.filter((m) => slotCost(m) != null);
     if (readable.length) {
-      const min = Math.min(...readable.map((m) => Number(m.modal)));
-      pool = readable.filter((m) => Number(m.modal) === min);
+      const min = Math.min(...readable.map((m) => slotCost(m) as number));
+      pool = readable.filter((m) => slotCost(m) === min);
     }
     const chosen = [...pool].sort(byPosition)[0];
     return { winnerVariantId: chosen.variantId, reason: `Manual live (${chosen.label})`.slice(0, 300) };
   }
 
-  // 1-2. Stock available first, then modal/30d (or selling price if modal unavailable).
+  // 1-2. Stock available first, then raw cost (or selling price if cost unavailable).
   const available = active.filter(isBuyable);
   if (available.length) {
-    const readable = available.filter((m) => m.modal != null && Number.isFinite(m.modal));
+    const readable = available.filter((m) => slotCost(m) != null);
     if (!readable.length) {
       const sorted = [...available].sort((a, b) => a.price - b.price || byPosition(a, b));
       const chosen = sorted[0];
@@ -117,17 +132,18 @@ export function decideSlotFromStats(
         : `harga ${chosen.supplier} ${money(chosen.price)} termurah`;
       return { winnerVariantId: chosen.variantId, reason: reason.slice(0, 300) };
     }
-    const min = Math.min(...readable.map((m) => Number(m.modal)));
-    const cheapest = readable.filter((m) => Number(m.modal) === min).sort(byPosition);
+    const cost = (m: SlotVariantStats) => slotCost(m) as number;
+    const min = Math.min(...readable.map(cost));
+    const cheapest = readable.filter((m) => cost(m) === min).sort(byPosition);
     const prefer = group.preferProductId == null
       ? null
       : readable
           .filter((m) => m.productId === group.preferProductId)
-          .sort((a, b) => Number(a.modal) - Number(b.modal) || byPosition(a, b))[0] ?? null;
-    if (prefer && prefer.modal != null && Math.abs(Number(prefer.modal) - min) <= group.preferMargin) {
+          .sort((a, b) => cost(a) - cost(b) || byPosition(a, b))[0] ?? null;
+    if (prefer && Math.abs(cost(prefer) - min) <= group.preferMargin) {
       return {
         winnerVariantId: prefer.variantId,
-        reason: `prefer ${prefer.supplier} (selisih ${money(Math.abs(Number(prefer.modal) - min))} ≤ margin ${money(group.preferMargin)})`.slice(0, 300),
+        reason: `prefer ${prefer.supplier} (selisih ${money(Math.abs(cost(prefer) - min))} ≤ margin ${money(group.preferMargin)})`.slice(0, 300),
       };
     }
     const chosen = cheapest.length > 1 && prefer && cheapest.some((m) => m.variantId === prefer.variantId)
@@ -135,10 +151,10 @@ export function decideSlotFromStats(
       : cheapest[0];
     const runner = readable
       .filter((m) => m.variantId !== chosen.variantId)
-      .sort((a, b) => Number(a.modal) - Number(b.modal) || byPosition(a, b))[0];
+      .sort((a, b) => cost(a) - cost(b) || byPosition(a, b))[0];
     const reason = runner
-      ? `modal/30 hari ${chosen.supplier} ${money(min)} < ${runner.supplier} ${money(Number(runner.modal))}`
-      : `modal/30 hari ${chosen.supplier} ${money(min)} termurah`;
+      ? `modal ${chosen.supplier} ${money(min)} < ${runner.supplier} ${money(cost(runner))}`
+      : `modal ${chosen.supplier} ${money(min)} termurah`;
     return { winnerVariantId: chosen.variantId, reason: reason.slice(0, 300) };
   }
 
@@ -193,19 +209,34 @@ function durationDisplay(bucket: string): string {
   return "";
 }
 
-function warrantyTier(v: Pick<SuggestableGroupVariant, "warranty_type" | "warranty_value" | "warranty_unit" | "label">, durBucket: string): "full" | "standard" {
+type WarrantyClass = { key: string; suffix: string };
+
+const WARRANTY_UNIT_HOURS: Record<string, number> = { hour: 1, jam: 1, day: 24, hari: 24, month: 720, bulan: 720, year: 8760, tahun: 8760 };
+const WARRANTY_UNIT_LABEL: Record<string, string> = { hour: "Jam", jam: "Jam", day: "Hari", hari: "Hari", month: "Bulan", bulan: "Bulan", year: "Tahun", tahun: "Tahun" };
+
+/**
+ * Warranty class used as part of the slot key. Three disjoint classes: none,
+ * limited (value + unit, so "Garansi 1 Hari" and "Garansi 20 Hari" never share a
+ * slot) and full (explicit full, or a limited warranty that spans the whole
+ * duration). A limited warranty is never treated as "no warranty".
+ */
+function warrantyClass(v: Pick<SuggestableGroupVariant, "warranty_type" | "warranty_value" | "warranty_unit" | "label">, durBucket: string): WarrantyClass {
   const wt = String(v.warranty_type ?? "none").trim().toLowerCase();
   const label = v.label.toLowerCase();
-  if (wt === "full") return "full";
-  if (/\b(?:full\s*(?:garansi|warranty)|garansi\s*full|fw)\b/.test(label)) return "full";
-  if (wt === "limited" && v.warranty_value != null && v.warranty_value > 0) {
+  if (wt === "full") return { key: "full", suffix: "Full Garansi" };
+  if (/\b(?:full\s*(?:garansi|warranty)|garansi\s*full|fw)\b/.test(label)) return { key: "full", suffix: "Full Garansi" };
+  if ((wt === "limited" || wt === "custom") && v.warranty_value != null && Number(v.warranty_value) > 0) {
     const wu = String(v.warranty_unit ?? "").trim().toLowerCase();
     const wVal = Math.floor(Number(v.warranty_value));
-    if (durBucket === "1m" && wu === "day" && wVal >= 25) return "full";
-    if (wu === "month" && durBucket === `${wVal}m`) return "full";
-    if (wu === "year" && durBucket === `${wVal * 12}m`) return "full";
+    if (durBucket === "1m" && wu === "day" && wVal >= 25) return { key: "full", suffix: "Full Garansi" };
+    if (wu === "month" && durBucket === `${wVal}m`) return { key: "full", suffix: "Full Garansi" };
+    if (wu === "year" && durBucket === `${wVal * 12}m`) return { key: "full", suffix: "Full Garansi" };
+    const hours = (WARRANTY_UNIT_HOURS[wu] ?? 0) * wVal;
+    if (hours > 0) return { key: `limited:${hours}h`, suffix: `Garansi ${wVal} ${WARRANTY_UNIT_LABEL[wu] ?? wu}` };
+    return { key: `limited:${wVal}${wu}`, suffix: `Garansi ${wVal} ${wu}`.trim() };
   }
-  return "standard";
+  if (wt === "limited" || wt === "custom") return { key: "limited:?", suffix: "Garansi Terbatas" };
+  return { key: "none", suffix: "" };
 }
 
 const TIER_SYNONYMS: Record<string, string> = {
@@ -222,6 +253,13 @@ const TIER_SYNONYMS: Record<string, string> = {
   basic: "basic", vip: "vip", creator: "creator", starter: "starter",
   cdk: "cdk", redeem: "redeem", voucher: "voucher",
   buff: "buff", api: "api", credit: "credit",
+  // Access/target scope: variants that differ here are different offers.
+  member: "member", famhead: "famhead",
+  edukasi: "edu", education: "edu",
+  newacc: "newacc", ownacc: "ownacc", randomuser: "randomuser", alldevice: "alldevice",
+  pc: "pc", desktop: "pc", laptop: "pc", tv: "tv", mobile: "mobile", hp: "mobile", android: "android", ios: "ios",
+  profile: "profile", profil: "profile",
+  backfree: "backfree", none: "none",
 };
 
 const TIER_DISPLAY: Record<string, string> = {
@@ -230,6 +268,15 @@ const TIER_DISPLAY: Record<string, string> = {
   family: "Family", individual: "Individual", duo: "Duo", pro: "Pro", plus: "Plus", go: "Go",
   ultra: "Ultra", max: "Max", basic: "Basic", vip: "VIP", creator: "Creator", starter: "Starter",
   cdk: "CDK", redeem: "Redeem", voucher: "Voucher", buff: "Buff", api: "API", credit: "Credit",
+  member: "Member", famhead: "Famhead", newacc: "Akun Baru", ownacc: "Akun Sendiri", randomuser: "Random User",
+  alldevice: "All Device", pc: "PC", tv: "TV", mobile: "Mobile", android: "Android", ios: "iOS",
+  profile: "Profile", backfree: "Backfree", none: "None",
+};
+
+const CAPACITY_UNITS: Record<string, string> = {
+  user: "User", device: "Device", perangkat: "Device", profil: "Profile", profile: "Profile",
+  slot: "Slot", seat: "Seat", screen: "Screen", layar: "Screen", peserta: "Peserta",
+  kredit: "Kredit", credit: "Kredit", credits: "Kredit", token: "Token",
 };
 
 function accessTierTokens(label: string): string[] {
@@ -239,44 +286,67 @@ function accessTierTokens(label: string): string[] {
     .toLowerCase()
     .replace(/\b(?:full\s*(?:garansi|warranty)|garansi\s*full|non\s*garansi|tanpa\s*garansi|no\s*warranty|non\s*warranty|garansi\s*\d+\s*(?:jam|hari|bulan|tahun|day|days|month|months|hour|hours|h|d|m))\b/g, " ")
     .replace(/\b(?:apple\s*pay|upi|auto|instan|instant|tunvn|storebat|aivault|nw|fw)\b/g, " ");
-  const words = cleaned.match(/[a-z0-9]+/g) ?? [];
+  const phrased = cleaned
+    .replace(/\b(?:akun|account)\s*baru\b|\bnew\s*(?:account|acc)\b|\bbaru\b/g, " newacc ")
+    .replace(/\b(?:akun|account)\s*sendiri\b|\b(?:own|your\s*own)\s*(?:account|acc|email)\b|\bsendiri\b/g, " ownacc ")
+    .replace(/\brandom\s*(?:user|akun|account)?\b/g, " randomuser ")
+    .replace(/\b(?:all|semua)\s*(?:device|devices|perangkat)\b/g, " alldevice ");
   const tiers = new Set<string>();
+  // Capacity ("5 user", "1600 AI Kredit", "Kredit $100") is part of the offer identity.
+  const unitRe = "user|device|perangkat|profil|profile|slot|seat|screen|layar|peserta|kredit|credits?|token";
+  for (const m of phrased.matchAll(new RegExp(`\\b(\\d[\\d.,]*[kmb]?)\\s*(?:ai\\s*)?(${unitRe})\\b`, "g"))) {
+    tiers.add(`cap:${m[1].replace(/[.,]/g, "")}:${CAPACITY_UNITS[m[2]] ?? m[2]}`);
+  }
+  for (const m of phrased.matchAll(new RegExp(`\\b(kredit|credits?)\\s*\\$?(\\d[\\d.,]*[kmb]?)\\b(?!\\s*(?:hari|bulan|tahun|minggu|days?|months?|years?|weeks?))`, "g"))) {
+    tiers.add(`cap:${m[2].replace(/[.,]/g, "")}:${CAPACITY_UNITS[m[1]] ?? m[1]}`);
+  }
+  const words = phrased.match(/[a-z0-9]+/g) ?? [];
   for (const w of words) {
     const mapped = TIER_SYNONYMS[w];
     if (mapped) tiers.add(mapped);
+    // Seat ratios / user counts: 1p1u, 1p2u, 3u.
+    else if (/^\d+p\d+u$|^\d+u$/.test(w)) tiers.add(`seat:${w}`);
   }
   return [...tiers].sort();
 }
 
-function buildSlotName(tiers: string[], durBucket: string, wt: "full" | "standard", fallbackLabel: string): string {
+function tierDisplay(tier: string): string {
+  const cap = tier.match(/^cap:(\d+):(.+)$/);
+  if (cap) return `${cap[1]} ${cap[2]}`;
+  if (tier.startsWith("seat:")) return tier.slice(5).toUpperCase();
+  return TIER_DISPLAY[tier] ?? tier;
+}
+
+function buildSlotName(tiers: string[], durBucket: string, warranty: WarrantyClass, fallbackLabel: string): string {
   const parts: string[] = [];
-  if (tiers.length > 0) parts.push(tiers.map((t) => TIER_DISPLAY[t] ?? t).join(" "));
+  if (tiers.length > 0) parts.push(tiers.map(tierDisplay).join(" "));
   const dur = durationDisplay(durBucket);
   if (dur) parts.push(dur);
   let base = parts.join(" ").trim();
   if (!base) {
     base = fallbackLabel.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim().slice(0, 50) || "Varian";
   }
-  if (wt === "full") base = `${base} (Full Garansi)`;
+  if (warranty.suffix) base = `${base} (${warranty.suffix})`;
   return base.slice(0, 80);
 }
 
 /**
  * Deterministic auto-suggest for variant slots within a group.
  * Groups active variants of active non-archived members when they share the
- * exact same `(accessTier, durationBucket, warrantyTier)` and span >= 2
- * distinct member products (never mixes Full Warranty with Non-Warranty or
- * Sharing with Private).
+ * exact same `(accessTier, durationBucket, warrantyClass)` and span >= 2
+ * distinct member products. Never mixes warranty classes (none / limited with a
+ * different length / full), Sharing with Private, new vs own account, device or
+ * profile scope, nor different capacities.
  */
 export function suggestVariantSlots(variants: SuggestableGroupVariant[]): SuggestedVariantSlot[] {
   const eligible = variants.filter((v) => v.is_active && v.parent_active && !v.parent_archived);
-  const buckets = new Map<string, { tiers: string[]; dur: string; wt: "full" | "standard"; items: SuggestableGroupVariant[] }>();
+  const buckets = new Map<string, { tiers: string[]; dur: string; wt: WarrantyClass; items: SuggestableGroupVariant[] }>();
 
   for (const v of eligible) {
     const dur = durationBucket(v);
-    const wt = warrantyTier(v, dur);
+    const wt = warrantyClass(v, dur);
     const tiers = accessTierTokens(v.label);
-    const key = `${tiers.join("+") || "default"}|${dur}|${wt}`;
+    const key = `${tiers.join("+") || "default"}|${dur}|${wt.key}`;
     const bucket = buckets.get(key) ?? { tiers, dur, wt, items: [] };
     bucket.items.push(v);
     buckets.set(key, bucket);
