@@ -2905,3 +2905,6 @@ dan `public/favicon.ico` root = set Market (fallback).
 
 ### Pesan kredensial Bot Telegram (2026-11-28)
 Hanya Telegram: header logo aplikasi + nama produk, `🎁 Produk siap · kode`, pemisah `━━━━━━━━━━━━━━━━`, kredensial di blok copy `<pre>`, judul bagian berikon emoji animasi (📌📦⚠️🛡🚀), syarat klaim di kutipan buka-tutup 🧾, penutup `🛒 Terima kasih sudah belanja di AXVARA! ✨`. Pesan lunas memakai 🎉. Pengecualian dari aturan "maks 1 emoji per pesan transaksi" khusus pesan kredensial atas permintaan owner. Rincian di ARCHITECTURE (Tata letak pesan kredensial Telegram).
+
+### /link — 29 November 2026 (lokal)
+Header: logo, `@axvara.tech`, judul "Tools premium, top up game & sosmed — satu tempat.", lalu baris 4 ikon sosial bulat 44px (Instagram, TikTok, YouTube, Threads) memakai `SOCIAL_ICON_PATHS` footer (monokrom, gaya sama dengan footer) menggantikan tagline dan tiga badge. Daftar tombol tidak berubah selain hint Katalog Web.

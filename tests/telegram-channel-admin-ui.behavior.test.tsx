@@ -42,6 +42,7 @@ describe("Admin UI — Telegram Channel Force-Join & Broadcast", () => {
           return Response.json({
             ok: true,
             dmPromoEnabled: body.dmPromoEnabled,
+            restockCardsEnabled: body.restockCardsEnabled,
             config: {
               channelUsername: body.channelUsername,
               channelTitle: body.channelTitle,
@@ -87,10 +88,19 @@ describe("Admin UI — Telegram Channel Force-Join & Broadcast", () => {
     expect(postCalls[1].body).toMatchObject({ forceSubEnabled: true, dmPromoEnabled: false });
     await waitFor(() => expect(screen.getByRole("switch", { name: "Auto-promo pagi & sore ke DM Bot" }).getAttribute("aria-checked")).toBe("false"));
 
+    // Kartu restok DM: default mati, tersimpan langsung seperti saklar lain.
+    expect(screen.getByText("Kabar stok baru per varian ke DM pengguna bot. Senyap 22.00–07.00 WIB.")).toBeTruthy();
+    const restockSwitch = screen.getByRole("switch", { name: "Kartu restok (DM)" });
+    expect(restockSwitch.getAttribute("aria-checked")).toBe("false");
+    await user.click(restockSwitch);
+    await waitFor(() => expect(postCalls).toHaveLength(3));
+    expect(postCalls[2].body).toMatchObject({ action: "save", restockCardsEnabled: true, dmPromoEnabled: false });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Kartu restok (DM)" }).getAttribute("aria-checked")).toBe("true"));
+
     // Tombol Simpan tetap ada untuk username/nama.
     await user.click(screen.getByRole("button", { name: /Simpan pengaturan channel/i }));
-    await waitFor(() => expect(postCalls).toHaveLength(3));
-    expect(postCalls[2].body).toMatchObject({ forceSubEnabled: true, dmPromoEnabled: false });
+    await waitFor(() => expect(postCalls).toHaveLength(4));
+    expect(postCalls[3].body).toMatchObject({ forceSubEnabled: true, dmPromoEnabled: false, restockCardsEnabled: true });
 
     await user.click(screen.getByRole("button", { name: /Cek status admin bot/i }));
     expect(await screen.findByText(/@Axvara_bot aktif sebagai Administrator di @axvaratech/)).toBeTruthy();

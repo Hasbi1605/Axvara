@@ -2690,3 +2690,14 @@ CREATE TABLE IF NOT EXISTS supplier_copy_seen (
   copy_status TEXT NOT NULL,
   seen_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Migration 0172: snapshot stok per varian untuk kartu restok DM Telegram.
+CREATE TABLE IF NOT EXISTS restock_card_state (
+  variant_id INTEGER PRIMARY KEY,
+  level INTEGER NOT NULL DEFAULT 0,
+  inv_max_id INTEGER NOT NULL DEFAULT 0,
+  pending_added INTEGER NOT NULL DEFAULT 0 CHECK (pending_added >= 0),
+  pending_since TEXT,
+  last_card_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

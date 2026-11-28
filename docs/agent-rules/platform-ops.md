@@ -298,6 +298,7 @@ daily-admin-summary tidak diubah. Cache katalog bersama masih menunggu B-H.
 
 ### Pengingat tinjauan S&K supplier —17 November2026 (lokal)
 
+- 29 November 2026 (ARCHITECTURE §16.68, lokal): job cron-lite `promo` menjalankan detektor kartu restok tiap menit dengan budget statement sendiri ≤150 (1 SELECT varian + batch per kartu, maks 5 kartu/tick), sebelum backstop siaran; error ditelan.
 - Revisi 28 November 2026 (ARCHITECTURE §16.66): cek copy kini `db.canSpend(5)` —
   settings read, CAS, SELECT varian + JOIN `supplier_copy_seen` (migrasi 0170), map write,
   satu upsert snapshot batch. Snapshot disimpan hanya setelah kirim `ok:true`; run pertama

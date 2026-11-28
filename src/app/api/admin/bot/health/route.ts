@@ -195,7 +195,8 @@ export async function GET(request: NextRequest) {
         `SELECT
            (SELECT value FROM store_settings WHERE key=?) AS channel_config,
            (SELECT value FROM store_settings WHERE key=?) AS dm_promo,
-           (SELECT value FROM store_settings WHERE key=?) AS last_delivery`,
+           (SELECT value FROM store_settings WHERE key=?) AS last_delivery,
+           (SELECT value FROM store_settings WHERE key='telegram_restock_cards_enabled') AS restock_cards`,
         TELEGRAM_CHANNEL_CONFIG_KEY,
         TELEGRAM_PROMO_SETTINGS_KEY,
         TELEGRAM_CHANNEL_LAST_DELIVERY_KEY,
@@ -204,6 +205,8 @@ export async function GET(request: NextRequest) {
       health.telegram_channel = {
         ...cfg,
         dmPromoEnabled: String(channelRow?.dm_promo ?? "").trim().toLowerCase() !== "false",
+        // Kartu restok DM (N6): default MATI, hanya "true" yang menyalakan.
+        restockCardsEnabled: String(channelRow?.restock_cards ?? "").trim().toLowerCase() === "true",
       };
 
       // "Pengirim channel": mode (userbot akun owner / bot), cek langsung userbot

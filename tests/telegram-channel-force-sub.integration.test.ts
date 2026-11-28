@@ -469,6 +469,7 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
         forceSubEnabled: true,
         channelPromoEnabled: true,
         dmPromoEnabled: false,
+        restockCardsEnabled: true,
       }),
     }));
     expect(saveRes.status).toBe(200);
@@ -476,6 +477,7 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
     expect(savedBody).toMatchObject({
       ok: true,
       dmPromoEnabled: false,
+      restockCardsEnabled: true,
       config: {
         channelUsername: "axvaratech",
         channelTitle: "Axvara Official",
@@ -493,7 +495,9 @@ describe("Smart Force-Join & Telegram Channel broadcasts", () => {
       forceSubEnabled: true,
       channelPromoEnabled: true,
       dmPromoEnabled: false,
+      restockCardsEnabled: true,
     });
+    expect(fx.sql.prepare("SELECT value FROM store_settings WHERE key='telegram_restock_cards_enabled'").get()).toEqual({ value: "true" });
 
     // "Pengirim channel": mode bot langsung tanpa cek userbot dan tanpa catatan pengiriman.
     expect(healthJson.telegram_channel_sender).toEqual({

@@ -15,6 +15,8 @@ interface TelegramChannelState {
   forceSubEnabled: boolean;
   channelPromoEnabled: boolean;
   dmPromoEnabled: boolean;
+  /** Kartu restok DM per varian (default mati; opsional untuk respons lama). */
+  restockCardsEnabled?: boolean;
   cacheTtlSeconds: number;
   /** Sambutan DM + approve otomatis permintaan gabung (tersedia dari server; opsional untuk respons lama). */
   welcomeEnabled?: boolean;
@@ -57,6 +59,7 @@ const DEFAULT_CHANNEL_STATE: TelegramChannelState = {
   forceSubEnabled: false,
   channelPromoEnabled: false,
   dmPromoEnabled: true,
+  restockCardsEnabled: false,
   cacheTtlSeconds: 21_600,
   welcomeEnabled: false,
   welcomeInviteLink: null,
@@ -127,17 +130,19 @@ export default function BotAutomationManager() {
           forceSubEnabled: next.forceSubEnabled,
           channelPromoEnabled: next.channelPromoEnabled,
           dmPromoEnabled: next.dmPromoEnabled,
+          restockCardsEnabled: Boolean(next.restockCardsEnabled),
           cacheTtlSeconds: next.cacheTtlSeconds,
           welcomeEnabled: Boolean(next.welcomeEnabled),
         }),
       });
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; dmPromoEnabled?: boolean; error?: string };
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; dmPromoEnabled?: boolean; restockCardsEnabled?: boolean; error?: string };
       if (!response.ok || !data.ok || !data.config) {
         throw new Error(data.error || "Pengaturan channel gagal disimpan.");
       }
       setChannelCfg({
         ...data.config,
         dmPromoEnabled: data.dmPromoEnabled ?? next.dmPromoEnabled,
+        restockCardsEnabled: data.restockCardsEnabled ?? Boolean(next.restockCardsEnabled),
         welcomeInviteLink: data.config.welcomeInviteLink ?? next.welcomeInviteLink ?? null,
       });
       if (options.resetVerify) setVerifyResult(null);
@@ -157,7 +162,7 @@ export default function BotAutomationManager() {
   };
 
   // Saklar tersimpan langsung saat diubah (optimistis); gagal = kembalikan nilai lama.
-  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "dmPromoEnabled" | "welcomeEnabled">>) => {
+  const toggleChannelSwitch = async (patch: Partial<Pick<TelegramChannelState, "forceSubEnabled" | "channelPromoEnabled" | "dmPromoEnabled" | "restockCardsEnabled" | "welcomeEnabled">>) => {
     if (!channelLoaded || channelSaving) return;
     const previous: Partial<TelegramChannelState> = {};
     for (const key of Object.keys(patch) as (keyof typeof patch)[]) previous[key] = channelCfg[key];
@@ -321,6 +326,18 @@ export default function BotAutomationManager() {
               checked={channelCfg.dmPromoEnabled}
               disabled={channelSaving || !channelLoaded}
               onCheckedChange={(checked) => void toggleChannelSwitch({ dmPromoEnabled: checked })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-admin-fg">Kartu restok (DM)</p>
+              <p className="text-xs text-admin-muted">Kabar stok baru per varian ke DM pengguna bot. Senyap 22.00–07.00 WIB.</p>
+            </div>
+            <Switch
+              aria-label="Kartu restok (DM)"
+              checked={Boolean(channelCfg.restockCardsEnabled)}
+              disabled={channelSaving || !channelLoaded}
+              onCheckedChange={(checked) => void toggleChannelSwitch({ restockCardsEnabled: checked })}
             />
           </div>
           <div className="flex items-center justify-between gap-4 p-3">

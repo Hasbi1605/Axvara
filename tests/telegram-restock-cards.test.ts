@@ -1,0 +1,362 @@
+// N6 — Kartu restok DM Telegram (migrasi 0172): builder, jam senyap, detektor
+// pusat (snapshot + jendela gabung 10 menit), urutan penerima, dan sender.
+// Fixture D1: SQLite nyata dari drizzle/schema.sql.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createD1Fixture } from "./helpers/d1-fixture";
+import { createDatabaseAccess } from "@/lib/db-access";
+import { UUID, type BroadcastSnapshot } from "@/lib/broadcasts/model";
+import { cb } from "@/lib/telegram/keyboards";
+import {
+  isRestockQuietHours,
+  restockCampaignId,
+  restockCardHtml,
+  restockCardKeyboard,
+} from "@/lib/telegram/restock-card";
+import {
+  RESTOCK_CARD_MERGE_WINDOW_MS,
+  TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
+  detectRestockCards,
+} from "@/lib/telegram/restock-card-detector";
+
+const send = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/telegram/api", () => ({
+  sendMessage: send,
+  sendPhoto: vi.fn(async () => ({ ok: true })),
+  editMessageReplyMarkup: vi.fn(async () => ({ ok: true })),
+  getChat: vi.fn(async () => ({ ok: false })),
+}));
+
+const T0 = new Date("2026-11-29T03:00:00Z"); // 10.00 WIB
+const at = (ms: number) => new Date(T0.getTime() + ms);
+const MIN = 60_000;
+
+describe("restockCardHtml / keyboard", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("renders the owner-approved Indonesian card with the app logo", () => {
+    vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "on");
+    const html = restockCardHtml({ productName: "Netflix Premium", variantLabel: "1 Bulan", price: 20500, added: 8, total: 12, locale: "id" });
+    expect(html).toBe([
+      "🔔 <b>RESTOK!</b>",
+      '<tg-emoji emoji-id="5366477429223209600">✅</tg-emoji> <b>Netflix Premium — 1 Bulan</b>',
+      "💰 Harga: Rp20.500",
+      "➕ Ditambah: +8 stok",
+      "📦 Total tersedia: 12",
+    ].join("\n"));
+  });
+
+  it("renders the English card and falls back to ✅ for unknown apps", () => {
+    const html = restockCardHtml({ productName: "Zzz Tool", variantLabel: "1 Month", price: 1234567, added: 1200, total: 1500, locale: "en" });
+    expect(html).toBe([
+      "🔔 <b>NEW STOCK ADDED!</b>",
+      "✅ <b>Zzz Tool — 1 Month</b>",
+      "💰 Price: Rp1.234.567",
+      "➕ Added: +1,200 stock",
+      "📦 Total available: 1,500",
+    ].join("\n"));
+  });
+
+  it("escapes HTML in product/variant names and drops a duplicate variant label", () => {
+    const html = restockCardHtml({ productName: "A<b>&\"C", variantLabel: "x</b><i>", price: 1, added: 1, total: 1, locale: "id" });
+    expect(html).toContain("<b>A&lt;b&gt;&amp;&quot;C — x&lt;/b&gt;&lt;i&gt;</b>");
+    expect(html).not.toContain("<i>");
+    const same = restockCardHtml({ productName: "Canva Pro", variantLabel: "canva pro", price: 1, added: 1, total: 1, locale: "id" });
+    expect(same).toContain("<b>Canva Pro</b>");
+  });
+
+  it("buy button opens the variant (same callback as cb.variant) with success style", () => {
+    expect(restockCardKeyboard(42, "id")).toEqual({ inline_keyboard: [[{ text: "🛒 Beli sekarang", callback_data: cb.variant(42), style: "success" }]] });
+    expect(restockCardKeyboard(42, "en").inline_keyboard[0][0].text).toBe("🛒 Buy now");
+  });
+});
+
+describe("isRestockQuietHours (Asia/Jakarta 22.00–07.00)", () => {
+  it.each([
+    ["2026-11-29T14:59:00Z", false], // 21.59 WIB
+    ["2026-11-29T15:00:00Z", true], // 22.00 WIB
+    ["2026-11-29T23:59:00Z", true], // 06.59 WIB
+    ["2026-11-30T00:00:00Z", false], // 07.00 WIB
+  ])("%s → %s", (iso, quiet) => {
+    expect(isRestockQuietHours(new Date(iso))).toBe(quiet);
+  });
+});
+
+describe("restockCampaignId", () => {
+  it("is a deterministic UUID-v4-shaped id per variant/window/locale", async () => {
+    const a = await restockCampaignId(7, T0.toISOString(), "id");
+    expect(a).toMatch(UUID);
+    expect(await restockCampaignId(7, T0.toISOString(), "id")).toBe(a);
+    expect(await restockCampaignId(7, T0.toISOString(), "en")).not.toBe(a);
+    expect(await restockCampaignId(8, T0.toISOString(), "id")).not.toBe(a);
+  });
+});
+
+describe("detectRestockCards", () => {
+  let fx: ReturnType<typeof createD1Fixture>;
+  const db = () => createDatabaseAccess(fx.db);
+  const run = (now: Date) => detectRestockCards(db(), now);
+  const setFlag = (value: string) => fx.sql.prepare(
+    `INSERT INTO store_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+  ).run(TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY, value);
+  const product = (id: number, name: string, extra: Partial<{ is_active: number; telegram_enabled: number }> = {}) =>
+    fx.sql.prepare(`INSERT INTO products(id,name,slug,price,stock,is_active,telegram_enabled) VALUES(?,?,?,1000,0,?,?)`)
+      .run(id, name, `p-${id}`, extra.is_active ?? 1, extra.telegram_enabled ?? 1);
+  const variant = (id: number, productId: number, stock: number, mode = "shared", extra: { wr?: string; label?: string } = {}) =>
+    fx.sql.prepare(`INSERT INTO product_variants(id,product_id,sku,label,price,stock,fulfillment_mode,is_active,wr_variant_id) VALUES(?,?,?,?,20500,?,?,1,?)`)
+      .run(id, productId, `SKU-${id}`, extra.label ?? "1 Bulan", stock, mode, extra.wr ?? null);
+  const setStock = (id: number, stock: number) => fx.sql.prepare(`UPDATE product_variants SET stock=? WHERE id=?`).run(stock, id);
+  const user = (id: string, opts: { locale?: string | null; optOut?: number; blocked?: number } = {}) =>
+    fx.sql.prepare(`INSERT INTO telegram_users(user_id,chat_id,locale,broadcast_opt_out,is_blocked) VALUES(?,?,?,?,?)`)
+      .run(id, id, opts.locale ?? null, opts.optOut ?? 0, opts.blocked ?? 0);
+  const campaigns = () => fx.sql.prepare(`SELECT id, snapshot_json, status, created_by FROM broadcast_campaigns ORDER BY id`).all() as { id: string; snapshot_json: string; status: string; created_by: string }[];
+  const state = (id: number) => fx.sql.prepare(`SELECT * FROM restock_card_state WHERE variant_id=?`).get(id) as Record<string, unknown> | undefined;
+  const snapshots = () => campaigns().map((c) => JSON.parse(c.snapshot_json) as BroadcastSnapshot);
+  const addUnits = (productId: number, variantId: number, n: number, status = "available") => {
+    for (let i = 0; i < n; i++) {
+      fx.sql.prepare(`INSERT INTO fulfillment_inventory(product_id,variant_id,secret_ciphertext,secret_iv,secret_fingerprint,status) VALUES(?,?,?,?,?,?)`)
+        .run(productId, variantId, "c", "iv", `fp-${variantId}-${Math.random()}`, status);
+    }
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("TELEGRAM_BOT_ENABLED", "true");
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
+    vi.stubGlobal("fetch", vi.fn(() => { throw new Error("network disabled"); }));
+    fx = createD1Fixture();
+    product(1, "Netflix Premium");
+    variant(10, 1, 2);
+    user("100");
+  });
+  afterEach(() => { fx.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it("first run only seeds the snapshot, even with the flag on", async () => {
+    setFlag("true");
+    const out = await run(T0);
+    expect(out).toMatchObject({ seeded: true, enabled: false, written: 1, cards: 0 });
+    expect(state(10)).toMatchObject({ level: 2, pending_since: null });
+    expect(campaigns()).toHaveLength(0);
+  });
+
+  it("merges a burst inside 10 minutes into ONE card per locale with the latest totals", async () => {
+    user("200", { locale: "en" });
+    await run(T0);
+    setFlag("true");
+    setStock(10, 10);
+    expect(await run(at(MIN))).toMatchObject({ opened: 1, cards: 0 });
+    setStock(10, 13);
+    expect(await run(at(5 * MIN))).toMatchObject({ opened: 0, cards: 0 });
+    expect(state(10)).toMatchObject({ pending_added: 11, level: 13 });
+    expect(campaigns()).toHaveLength(0);
+
+    const out = await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    expect(out).toMatchObject({ cards: 1, campaigns: 2, deliveries: 2 });
+    const snaps = snapshots();
+    const id = snaps.find((s) => s.restock?.locale === "id")!;
+    const en = snaps.find((s) => s.restock?.locale === "en")!;
+    expect(id.restock!.messageHtml).toContain("➕ Ditambah: +11 stok");
+    expect(id.restock!.messageHtml).toContain("📦 Total tersedia: 13");
+    expect(id.restock!.replyMarkup.inline_keyboard[0][0].callback_data).toBe("var:10");
+    expect(en.restock!.messageHtml).toContain("➕ Added: +11 stock");
+    expect(campaigns().every((c) => c.status === "queued" && c.created_by === "cron:restock")).toBe(true);
+    const rows = fx.sql.prepare(`SELECT c.snapshot_json, d.recipient_id FROM broadcast_deliveries d JOIN broadcast_campaigns c ON c.id=d.campaign_id`).all() as { snapshot_json: string; recipient_id: string }[];
+    expect(rows.map((r) => [JSON.parse(r.snapshot_json).restock.locale, r.recipient_id]).sort()).toEqual([["en", "200"], ["id", "100"]]);
+    expect(state(10)).toMatchObject({ pending_added: 0, pending_since: null });
+
+    // Ulang tick yang sama / berikutnya tidak membuat kartu kedua.
+    expect(await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS + 1))).toMatchObject({ cards: 0 });
+    expect(campaigns()).toHaveLength(2);
+  });
+
+  it("drops the window when the variant sells out again before it closes", async () => {
+    await run(T0);
+    setFlag("true");
+    setStock(10, 5);
+    await run(at(MIN));
+    setStock(10, 0);
+    expect(await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ dropped: 1, cards: 0 });
+    expect(campaigns()).toHaveLength(0);
+  });
+
+  it("ignores unlimited stock and Made-By-Order (manual) variants", async () => {
+    product(2, "Canva Pro");
+    variant(20, 2, -1);
+    product(3, "Jasa Manual");
+    variant(30, 3, 0, "manual");
+    await run(T0);
+    setFlag("true");
+    setStock(20, -1);
+    setStock(30, 50);
+    expect(await run(at(MIN))).toMatchObject({ opened: 0 });
+    expect(await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 0 });
+    expect(state(30)).toMatchObject({ level: 50, pending_since: null });
+  });
+
+  it("does not treat released reservations (cancelled/expired orders) as a restock", async () => {
+    setStock(10, 10);
+    await run(T0);
+    setFlag("true");
+    // Order pending memegang 2 unit: stok 8, level (stok + reservasi) tetap 10.
+    fx.sql.prepare(`INSERT INTO orders(code,customer_name,customer_wa,items,subtotal,payment_method,status,payment_status) VALUES('A1','x','0',?,1,'qris','pending','unpaid')`)
+      .run(JSON.stringify([{ product_id: 1, variant_id: 10, qty: 2 }]));
+    setStock(10, 8);
+    expect(await run(at(MIN))).toMatchObject({ opened: 0 });
+    // Order kedaluwarsa: stok kembali 10, reservasi lepas → level tetap 10.
+    fx.sql.prepare(`UPDATE orders SET status='kadaluarsa', payment_status='expired' WHERE code='A1'`).run();
+    setStock(10, 10);
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 0 });
+    expect(state(10)).toMatchObject({ level: 10, pending_since: null });
+  });
+
+  it("counts only NEW inventory units for unique variants (reservation flips ignored)", async () => {
+    product(4, "ChatGPT Plus");
+    variant(40, 4, -1, "unique");
+    addUnits(4, 40, 2);
+    await run(T0);
+    setFlag("true");
+    fx.sql.prepare(`UPDATE fulfillment_inventory SET status='reserved' WHERE variant_id=40`).run();
+    await run(at(MIN));
+    fx.sql.prepare(`UPDATE fulfillment_inventory SET status='available' WHERE variant_id=40`).run();
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 0 });
+    addUnits(4, 40, 3);
+    expect(await run(at(3 * MIN))).toMatchObject({ opened: 1 });
+    await run(at(3 * MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const card = snapshots().find((s) => s.restock?.locale === "id")!;
+    expect(card.restock!.messageHtml).toContain("➕ Ditambah: +3 stok");
+    expect(card.restock!.messageHtml).toContain("📦 Total tersedia: 5");
+  });
+
+  it("uses supplier-reported WR stock, not the locally reserved variant column", async () => {
+    fx.sql.prepare(`INSERT INTO wr_products(wr_product_id,wr_product_name) VALUES('WP','WR')`).run();
+    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES('WV','WP','v',1,4,'restock')`).run();
+    product(5, "Spotify Premium");
+    variant(50, 5, 4, "manual", { wr: "WV" });
+    await run(T0);
+    setFlag("true");
+    setStock(50, 3); // reservasi lokal
+    setStock(50, 4); // dilepas
+    expect(await run(at(MIN))).toMatchObject({ opened: 0 });
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=9 WHERE wr_variant_id='WV'`).run();
+    setStock(50, 9);
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 1 });
+    expect(state(50)).toMatchObject({ level: 9, pending_added: 5 });
+  });
+
+  it("hides group losers and merge_variants slot losers, shows merged variants under the winner", async () => {
+    // Grup mode winner: produk 6 kalah dari 1 → tersembunyi.
+    product(6, "Netflix Loser");
+    variant(60, 6, 0);
+    fx.sql.prepare(`INSERT INTO product_groups(id,name,winner_product_id,mode) VALUES(1,'G',1,'winner')`).run();
+    fx.sql.prepare(`INSERT INTO product_group_members(group_id,product_id) VALUES(1,1),(1,6)`).run();
+    // Grup merge_variants: produk 7 (wakil) + 8 (anggota); varian 81 kalah slot dari 80.
+    product(7, "YouTube Premium");
+    product(8, "YouTube Member");
+    variant(70, 7, 0);
+    variant(80, 8, 0, "shared", { label: "Family" });
+    variant(81, 8, 0, "shared", { label: "Family B" });
+    fx.sql.prepare(`INSERT INTO product_groups(id,name,winner_product_id,mode) VALUES(2,'M',7,'merge_variants')`).run();
+    fx.sql.prepare(`INSERT INTO product_group_members(group_id,product_id) VALUES(2,7),(2,8)`).run();
+    fx.sql.prepare(`INSERT INTO product_group_slots(id,group_id,name,winner_variant_id) VALUES(1,2,'Family',80)`).run();
+    fx.sql.prepare(`INSERT INTO product_group_slot_members(slot_id,variant_id) VALUES(1,80),(1,81)`).run();
+    await run(T0);
+    setFlag("true");
+    setStock(60, 5);
+    setStock(80, 5);
+    setStock(81, 5);
+    expect(await run(at(MIN))).toMatchObject({ opened: 1 });
+    expect(state(60)).toMatchObject({ level: 5, pending_since: null });
+    expect(state(81)).toMatchObject({ level: 5, pending_since: null });
+    await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const card = snapshots().find((s) => s.restock?.locale === "id")!;
+    expect(card.restock).toMatchObject({ variantId: 80, productId: 7 });
+    expect(card.restock!.messageHtml).toContain("YouTube Premium — Family");
+  });
+
+  it("flag off: snapshot advances but nothing is enqueued; enabling later does not replay it", async () => {
+    await run(T0);
+    setStock(10, 20);
+    expect(await run(at(MIN))).toMatchObject({ enabled: false, opened: 0, written: 1 });
+    expect(state(10)).toMatchObject({ level: 20, pending_since: null });
+    setFlag("true");
+    expect(await run(at(2 * MIN))).toMatchObject({ enabled: true, opened: 0 });
+    expect(await run(at(2 * MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 0 });
+    expect(campaigns()).toHaveLength(0);
+  });
+
+  it("puts 🔔 restock subscribers first, marks their alert sent and never doubles them", async () => {
+    user("300");
+    user("150");
+    user("400", { optOut: 1 });
+    user("500", { blocked: 1 });
+    fx.sql.prepare(`INSERT INTO telegram_restock_alerts(user_id,product_id,status) VALUES('300',1,'pending'),('400',1,'pending')`).run();
+    await run(T0);
+    setFlag("true");
+    setStock(10, 6);
+    await run(at(MIN));
+    await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const ids = fx.sql.prepare(`SELECT d.recipient_id FROM broadcast_deliveries d JOIN broadcast_campaigns c ON c.id=d.campaign_id
+      WHERE json_extract(c.snapshot_json,'$.restock.locale')='id' ORDER BY d.id`).all().map((r) => (r as { recipient_id: string }).recipient_id);
+    expect(ids).toEqual(["300", "100", "150"]);
+    const alerts = fx.sql.prepare(`SELECT user_id,status FROM telegram_restock_alerts ORDER BY user_id`).all();
+    expect(alerts).toEqual([{ user_id: "300", status: "sent" }, { user_id: "400", status: "pending" }]);
+  });
+
+  it("sends nothing while the Telegram bot is disabled", async () => {
+    await run(T0);
+    setFlag("true");
+    vi.stubEnv("TELEGRAM_BOT_ENABLED", "false");
+    setStock(10, 9);
+    expect(await run(at(MIN))).toMatchObject({ enabled: false, opened: 0 });
+    expect(state(10)).toMatchObject({ level: 9 });
+  });
+});
+
+describe("sendBroadcast restock card", () => {
+  const restock = (expiresAt: string): BroadcastSnapshot => ({
+    name: "r", title: "r", body: "b", cta_label: "", cta_url: "",
+    restock: {
+      kind: "telegram_restock", variantId: 10, productId: 1, locale: "id",
+      messageHtml: "🔔 <b>RESTOK!</b>", replyMarkup: restockCardKeyboard(10, "id"), expiresAt,
+    },
+  });
+  const row = { campaign_id: "c", recipient_id: "100", destination: "100" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("TELEGRAM_BOT_ENABLED", "true");
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
+    send.mockResolvedValue({ ok: true, result: { message_id: 77 } });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it("sends one HTML message with the buy button, audible during the day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    const { sendBroadcast } = await import("@/lib/broadcasts/sender");
+    const out = await sendBroadcast("telegram", row, restock(at(3600_000).toISOString()));
+    expect(out).toEqual({ state: "sent", providerId: "77" });
+    expect(send).toHaveBeenCalledTimes(1);
+    const params = send.mock.calls[0][0];
+    expect(params).toMatchObject({ chat_id: "100", parse_mode: "HTML", reply_markup: restockCardKeyboard(10, "id") });
+    expect(params).not.toHaveProperty("disable_notification");
+  });
+
+  it("sends silently between 22.00 and 07.00 WIB", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const night = new Date("2026-11-29T16:30:00Z"); // 23.30 WIB
+    vi.setSystemTime(night);
+    const { sendBroadcast } = await import("@/lib/broadcasts/sender");
+    await sendBroadcast("telegram", row, restock(new Date(night.getTime() + 3600_000).toISOString()));
+    expect(send.mock.calls[0][0]).toMatchObject({ disable_notification: true });
+  });
+
+  it("skips expired cards and classifies a blocked recipient", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    const { sendBroadcast } = await import("@/lib/broadcasts/sender");
+    expect(await sendBroadcast("telegram", row, restock(at(-1).toISOString()))).toEqual({ state: "skipped", error: "restock_card_expired" });
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce({ ok: false, error_code: 403 });
+    expect(await sendBroadcast("telegram", row, restock(at(3600_000).toISOString()))).toMatchObject({ state: "skipped", blocked: true });
+  });
+});

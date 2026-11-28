@@ -49,6 +49,18 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
       userbot_watch = { error: "watch_failed" };
     }
   }
+  // Kartu restok DM (N6): detektor pusat dengan budget 150 statement sendiri.
+  // Hanya mengantre kampanye; pengiriman tetap lewat queue/backstop di bawah.
+  // Error apa pun (termasuk budget sendiri) tidak menggagalkan promo/backstop.
+  let restock_cards: Record<string, unknown> | undefined;
+  try {
+    const { detectRestockCards } = await import("@/lib/telegram/restock-card-detector");
+    const restockDb = createBudgetedDatabase(150, 2, unwrapD1(db.getD1())).access;
+    const detected = await detectRestockCards(restockDb);
+    restock_cards = { ...detected };
+  } catch (error) {
+    restock_cards = { error: error instanceof Error ? error.message.slice(0, 80) : "restock_cards_failed" };
+  }
   // Paid: broadcast backstop gets its own generous 400-statement budget and ~40s
   // wall-time envelope separate from the 300-statement promo/summary DB.
   const broadcastDb = createBudgetedDatabase(400, 4, unwrapD1(db.getD1())).access;
@@ -70,5 +82,6 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
     ...(promo.queuedMessages ? { promo_queued_messages: promo.queuedMessages } : {}),
     daily_summary,
     ...(userbot_watch ? { userbot_watch } : {}),
+    ...(restock_cards ? { restock_cards } : {}),
   };
 }

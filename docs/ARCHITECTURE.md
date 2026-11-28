@@ -7439,3 +7439,25 @@ yang dikirim AXVARA.
   - UI di blok "Welcome channel" panel Kanal & Fulfillment.
 - **Prasyarat produksi:** bot admin @axvaratech dengan hak undang lewat link, kirim pesan, dan pin. Pembeli yang bergabung lewat `t.me/axvaratech` biasa tidak menerima DM.
 - **Verifikasi:** vitest fokus dan full suite lokal, tsc bersih; pratinjau pesan hanya ke grup Axvara Staging.
+
+### 16.68 Batch malam 29 November 2026 (lokal, branch `night/2026-11-29`, belum di-push)
+
+- **Kartu restok DM** (flag `store_settings.telegram_restock_cards_enabled`, default off).
+  - Detektor `src/lib/telegram/restock-card-detector.ts` jalan tiap menit dari job cron-lite `promo` dengan budget sendiri (≤150 statement, error ditelan). Satu query membaca seluruh varian, lalu dibandingkan dengan snapshot `restock_card_state` (migrasi 0172).
+  - Sumber stok:
+    - stok sendiri unique: unit `fulfillment_inventory` baru yang `available`;
+    - WR/SK: stok laporan supplier;
+    - supplier lain: stok varian + qty order pending, agar stok yang kembali dari order batal/kedaluwarsa tidak dihitung.
+  - Yang dilewati: stok tak terbatas, Made-By-Order, varian tersembunyi (nonaktif/arsip/Telegram off/pecundang grup/slot).
+  - Lonjakan beruntun per varian digabung dalam jendela 10 menit, maks 5 kartu per tick. Run pertama hanya mengisi snapshot; flag off tetap memajukan snapshot tanpa antre.
+  - Kartu: `src/lib/telegram/restock-card.ts` (ID/EN, logo aplikasi, tombol `var:<id>`), dikirim lewat antrean siaran existing sebagai snapshot `restock`. Pelanggan 🔔 diantre lebih dulu. Pukul 22.00–07.00 WIB dikirim `disable_notification`. Kartu berumur >3 jam dibuang.
+  - Saklar admin "Kartu restok (DM)" di panel Kanal & Fulfillment.
+- **Slot varian Grup Produk:**
+  - Pemenang slot memakai modal mentah (`rawCost`, SELECT `raw_cost` di `decideSlotsForGroups`); normalisasi per-30-hari hanya untuk pemenang grup.
+  - `suggestVariantSlots` membedakan kelas garansi none/limited(jam)/full dan token akses label (akun baru/sendiri, 1P1U/1P2U, PC/TV/mobile, kapasitas user/kredit, backfree).
+  - Pratinjau pindah mode `merge_variants` untuk 42 grup dibuat di luar repo; belum diterapkan.
+- **Promo channel Games & Pedia:** pembuat pesan `src/lib/telegram/promo-games-pedia.ts` (3 alternatif masing-masing), belum dijadwalkan.
+- **Situs:**
+  - `SUPPORT_WA_NUMBERS` tanpa nomor suspend; `SITE.adminWaLocal/Intl` (email pembeli, SEO, llms.txt) dipindah ke nomor aktif AXVARA 1. `store_settings.whatsapp_number` produksi masih nomor lama (hanya dibaca form admin).
+  - `/link`: baris ikon sosial (`SITE.social.youtube` baru), tanpa tagline/badge.
+- **Bot:** perintah pembeli `/stop`/`/siaran_on` dan footer `/stop` promo DM dihapus; flag lama `broadcast_opt_out` tetap dihormati.

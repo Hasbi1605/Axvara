@@ -23,10 +23,25 @@ export type BroadcastPromoPayload = {
   channelReplyMarkup?: InlineKeyboardMarkup;
   expiresAt: string;
 };
+/**
+ * Kartu restok DM (N6, 29 Nov 2026): satu pesan HTML + tombol per varian.
+ * `disable_notification` dihitung sender saat kirim (22.00–07.00 WIB senyap).
+ * Satu kampanye per locale; lewat `expiresAt` baris dilewati (stok bisa basi).
+ */
+export type BroadcastRestockPayload = {
+  kind: 'telegram_restock';
+  variantId: number;
+  productId: number;
+  locale: 'id' | 'en';
+  messageHtml: string;
+  replyMarkup: InlineKeyboardMarkup;
+  expiresAt: string;
+};
 export type BroadcastSnapshot = BroadcastContent & {
   wa?: { destination: string; botNumber: string; botRevision: string };
   tgChannel?: { destination: string; title: string };
   promo?: BroadcastPromoPayload;
+  restock?: BroadcastRestockPayload;
 };
 export const CHANNEL_LABELS: Record<BroadcastChannel, string> = {
   whatsapp: 'Grup WhatsApp',

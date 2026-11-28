@@ -20,6 +20,9 @@ import {
 } from "@/lib/telegram/force-sub";
 import { TELEGRAM_PROMO_SETTINGS_KEY } from "@/lib/telegram/promo-broadcast";
 
+/** Sama dengan `TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY` (restock-card-detector.ts); literal agar route ringan. */
+const TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY = "telegram_restock_cards_enabled";
+
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
@@ -35,6 +38,7 @@ const saveSchema = z.object({
   dmPromoEnabled: z.boolean().optional(),
   cacheTtlSeconds: z.number().int().min(MIN_FORCE_SUB_CACHE_TTL_SEC).max(MAX_FORCE_SUB_CACHE_TTL_SEC).optional(),
   welcomeEnabled: z.boolean().optional(),
+  restockCardsEnabled: z.boolean().optional(),
 }).strict();
 
 const welcomeActionSchema = z.object({
@@ -55,15 +59,26 @@ async function readDmPromoEnabled(db = createDatabaseAccess()): Promise<boolean>
   return String(row?.value ?? "").trim().toLowerCase() !== "false";
 }
 
+/** Kartu restok DM: default MATI — hanya nilai "true" yang menyalakan. */
+async function readRestockCardsEnabled(db = createDatabaseAccess()): Promise<boolean> {
+  if (!db.getD1()) return false;
+  const row = await db.queryFirst(
+    `SELECT value FROM store_settings WHERE key=?`,
+    TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
+  ).catch(() => null);
+  return String(row?.value ?? "").trim().toLowerCase() === "true";
+}
+
 export async function GET(request: NextRequest) {
   if (!(await requireAdmin(request))) return json({ error: "unauthorized" }, 401);
   const db = createDatabaseAccess();
   if (!db.getD1()) return json({ error: "db_unavailable" }, 503);
-  const [config, dmPromoEnabled] = await Promise.all([
+  const [config, dmPromoEnabled, restockCardsEnabled] = await Promise.all([
     readTelegramChannelConfig(db, { bypassMemo: true }),
     readDmPromoEnabled(db),
+    readRestockCardsEnabled(db),
   ]);
-  return json({ config, dmPromoEnabled });
+  return json({ config, dmPromoEnabled, restockCardsEnabled });
 }
 
 export async function POST(request: NextRequest) {
@@ -112,7 +127,17 @@ export async function POST(request: NextRequest) {
         dmPromoEnabled ? "true" : "false",
       );
     }
-    return json({ ok: true, config, dmPromoEnabled });
+    let restockCardsEnabled = await readRestockCardsEnabled(db);
+    if (typeof parsed.data.restockCardsEnabled === "boolean") {
+      restockCardsEnabled = parsed.data.restockCardsEnabled;
+      await db.execRun(
+        `INSERT INTO store_settings(key, value, updated_at) VALUES(?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')`,
+        TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
+        restockCardsEnabled ? "true" : "false",
+      );
+    }
+    return json({ ok: true, config, dmPromoEnabled, restockCardsEnabled });
   }
 
   if (action === "create_welcome_invite" || action === "post_welcome_pin") {

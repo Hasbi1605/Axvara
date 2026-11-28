@@ -1530,6 +1530,13 @@ validasi, consent nominal, penguncian retry pembayaran dan proof tetap existing.
   - Admin menerima pesan Telegram berisi baris yang ditambah/dihapus dengan tanda "Kurasi lepas", "EN perlu dicek" atau "Suntingan admin".
   - Kurasi lama tidak dipertahankan agar aturan baru supplier tidak tertutup.
 
+## Kartu restok DM & halaman /link baru — 29 November 2026 (lokal, belum dirilis)
+
+- **Kartu restok:** pengguna bot menerima kartu DM per varian setiap stok benar-benar bertambah. Isinya logo, harga, jumlah ditambah, total tersedia, dan tombol Beli. Lonjakan dalam 10 menit digabung. Malam hari dikirim senyap. Tanpa batas harian. Varian stok tak terbatas/Made By Order tidak dihitung. Aktif hanya setelah owner menyalakan saklar "Kartu restok (DM)".
+- **Opt-out pembeli:** pembeli tidak lagi punya perintah /stop.
+- **/link:** tanpa tagline/badge; baris ikon Instagram, TikTok, YouTube, Threads; judul mencakup Market, Games, Pedia.
+- **/wa:** nomor yang di-suspend dihapus.
+
 ## Terjemahan EN 74 varian + badge garansi otomatis — 28 November 2026 (lokal)
 
 - **Terjemahan EN untuk 74 varian live:** teks supplier yang belum punya versi EN kini tampil dalam bahasa Inggris (terjemahan disetujui owner). Terjemahan otomatis berhenti dipakai bila teks Indonesia sumbernya berubah.

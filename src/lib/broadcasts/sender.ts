@@ -2,12 +2,14 @@ import { editMessageReplyMarkup, getChat, sendMessage, sendPhoto } from '@/lib/t
 import { getUserbotConfig, type ChannelDeliveryMeta } from '@/lib/telegram/channel-sender-status';
 import type { TelegramApiResponse, TelegramMessage } from '@/lib/telegram/types';
 import { sendTextMessage } from '@/lib/whatsapp/gateway';
+import { isRestockQuietHours } from '@/lib/telegram/restock-card';
 import {
   broadcastText,
   escapeHtml,
   unsubscribeUrl,
   type BroadcastChannel,
   type BroadcastPromoPayload,
+  type BroadcastRestockPayload,
   type BroadcastSnapshot,
 } from './model';
 
@@ -391,6 +393,29 @@ export async function sendChannelPostOnce(
   return { ...outcome, ...(messageId ? { messageId } : {}) };
 }
 
+/**
+ * Kartu restok DM (N6): satu sendMessage HTML + tombol beli. Jam senyap
+ * 22.00–07.00 WIB dihitung saat kirim (`disable_notification`, tidak ditahan);
+ * kartu yang melewati `expiresAt` dilewati karena stoknya bisa sudah basi.
+ */
+async function sendTelegramRestockCard(destination: string, restock: BroadcastRestockPayload): Promise<SendOutcome> {
+  if (Date.now() >= Date.parse(restock.expiresAt)) return { state: 'skipped', error: 'restock_card_expired' };
+  try {
+    const result = await sendMessage({
+      chat_id: destination,
+      text: restock.messageHtml,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      reply_markup: restock.replyMarkup,
+      ...(isRestockQuietHours() ? { disable_notification: true } : {}),
+    });
+    if (result.ok && result.result?.message_id) return { state: 'sent', providerId: String(result.result.message_id) };
+    return classifyTelegramError(result);
+  } catch {
+    return { state: 'unknown', error: 'telegram_delivery_unknown' };
+  }
+}
+
 export async function sendBroadcast(
   channel: BroadcastChannel,
   row: { campaign_id: string; recipient_id: string; destination: string; unsubscribe_token?: string; provider_id?: string | null },
@@ -417,6 +442,10 @@ export async function sendBroadcast(
     }
     if (snapshot.promo?.kind === 'telegram_promo') {
       return sendTelegramPromo(row.destination, snapshot.promo, row.provider_id, { isChannel });
+    }
+    if (snapshot.restock?.kind === 'telegram_restock') {
+      if (isChannel) return { state: 'failed', error: 'restock_card_dm_only' };
+      return sendTelegramRestockCard(row.destination, snapshot.restock);
     }
     const result = await sendMessage({
       chat_id: row.destination,
