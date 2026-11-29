@@ -175,19 +175,44 @@ describe('channel promo via userbot forward', () => {
     expect(editMessageReplyMarkup).not.toHaveBeenCalled();
   });
 
-  it('returns unknown without any direct send when fetch throws, and a retry reuses staging + idempotency key', async () => {
+  it('schedules 1 safe idempotent retry on fetch transport error (no direct send), then marks unknown on 2nd failure', async () => {
     enableUserbot();
     mockStagingOk();
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('timeout'); }));
     const first = await sendBroadcast('telegram_channel', row, snapshot);
-    expect(first).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
+    expect(first).toMatchObject({
+      state: 'retry',
+      retryAfter: 15,
+      error: 'telegram_userbot_forward_retry',
+    });
+    expect(JSON.parse(first.providerId!)).toMatchObject({
+      channelChatId: CHANNEL_ID,
+      stagingMessageId: '55',
+      outcomeDetail: 'fetch_timeout',
+      forwardRetryUsed: true,
+    });
     expect(sendMessage).toHaveBeenCalledTimes(1);
 
+    // Kegagalan transport ke-2 langsung menandai unknown (tanpa retry tanpa batas & tanpa direct send).
+    const secondFail = await sendBroadcast('telegram_channel', { ...row, provider_id: first.providerId }, snapshot);
+    expect(secondFail).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
+    expect(JSON.parse(secondFail.providerId!)).toMatchObject({
+      channelChatId: CHANNEL_ID,
+      stagingMessageId: '55',
+      outcomeDetail: 'fetch_timeout',
+      forwardRetryUsed: true,
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(getChat).toHaveBeenCalledTimes(1);
+
+    // Retry berikutnya memakai stagingMessageId + idempotencyKey yang sama persis lalu membersihkan marker.
     const fetcher = forwardResponse(200, { ok: true, messageId: '400' });
     vi.stubGlobal('fetch', fetcher);
     vi.mocked(editMessageReplyMarkup).mockResolvedValue({ ok: true });
-    const second = await sendBroadcast('telegram_channel', { ...row, provider_id: first.providerId }, snapshot);
-    expect(second.state).toBe('sent');
+    const recovered = await sendBroadcast('telegram_channel', { ...row, provider_id: first.providerId }, snapshot);
+    expect(recovered.state).toBe('sent');
+    expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('outcomeDetail');
+    expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('forwardRetryUsed');
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(getChat).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body)).idempotencyKey)
@@ -278,15 +303,20 @@ describe('channel promo via userbot forward', () => {
     expect(JSON.parse(rNull.providerId!)).toMatchObject({ outcomeDetail: 'missing_message_id' });
 
     vi.stubGlobal('fetch', vi.fn(async () => { throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' }); }));
-    const rTimeout = await sendBroadcast('telegram_channel', { ...row, provider_id: rNull.providerId }, snapshot);
+    const rRetry = await sendBroadcast('telegram_channel', { ...row, provider_id: rNull.providerId }, snapshot);
+    expect(rRetry).toMatchObject({ state: 'retry', retryAfter: 15, error: 'telegram_userbot_forward_retry' });
+    expect(JSON.parse(rRetry.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout', forwardRetryUsed: true });
+
+    const rTimeout = await sendBroadcast('telegram_channel', { ...row, provider_id: rRetry.providerId }, snapshot);
     expect(rTimeout).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
-    expect(JSON.parse(rTimeout.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout' });
+    expect(JSON.parse(rTimeout.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout', forwardRetryUsed: true });
 
     vi.stubGlobal('fetch', forwardResponse(200, { ok: true, messageId: 901 }));
     vi.mocked(editMessageReplyMarkup).mockResolvedValue({ ok: true });
     const recovered = await sendBroadcast('telegram_channel', { ...row, provider_id: rTimeout.providerId }, snapshot);
     expect(recovered.state).toBe('sent');
     expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('outcomeDetail');
+    expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('forwardRetryUsed');
   });
 
   it('never uses the userbot for DMs', async () => {

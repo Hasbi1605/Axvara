@@ -36,6 +36,8 @@ type PromoProgress = {
   buttonsFailed?: boolean;
   /** Diagnostik hop kegagalan saat state=unknown (mis. fetch_timeout, proxy_502, missing_message_id). */
   outcomeDetail?: string;
+  /** Penanda retry otomatis 1x untuk kegagalan transport /tgu/forward (aman karena idempotencyKey sama). */
+  forwardRetryUsed?: boolean;
 };
 
 function parsePromoProgress(raw?: string | null): PromoProgress {
@@ -57,6 +59,7 @@ function parsePromoProgress(raw?: string | null): PromoProgress {
       ...(parsed.buttonsAttached === true ? { buttonsAttached: true } : {}),
       ...(parsed.buttonsFailed === true ? { buttonsFailed: true } : {}),
       ...(outcomeDetail ? { outcomeDetail } : {}),
+      ...(parsed.forwardRetryUsed === true ? { forwardRetryUsed: true } : {}),
     };
   } catch {
     return { photoId: null, sentChunks: 0 };
@@ -123,7 +126,8 @@ function classifyTelegramError(
 
 export const TELEGRAM_SAME_CHAT_PACE_MS = 300;
 
-const USERBOT_FORWARD_TIMEOUT_MS = 25_000;
+export const USERBOT_FORWARD_TIMEOUT_MS = 12_000;
+export const USERBOT_FORWARD_RETRY_AFTER_SEC = 15;
 const STAGING_CHAT_ID_PATTERN = /^-100\d{5,20}$/;
 const CHANNEL_NUMERIC_ID_PATTERN = /^-100\d{5,20}$/;
 // Status proxy yang BERARTI userbot pasti tidak memposting apa pun, sehingga
@@ -203,10 +207,17 @@ async function sendChannelPromoViaUserbot(
     // VPS hanya menerima ^[A-Za-z0-9:_-]{8,128}$ — buang '@' dan karakter lain dari username channel.
     const idempotencyKey = ['promo', destination.toLowerCase().replace(/[^a-z0-9_-]/g, ''), promo.businessDate, promo.slot, progress.stagingMessageId].join(':').slice(0, 128);
     let response: Response;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, USERBOT_FORWARD_TIMEOUT_MS);
     try {
       response = await fetch(config.proxyUrl + '/tgu/forward', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-proxy-token': config.proxyToken },
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'x-proxy-token': config.proxyToken,
+        },
         body: JSON.stringify({
           fromChatId: config.stagingChatId,
           messageId: Number(progress.stagingMessageId),
@@ -214,15 +225,32 @@ async function sendChannelPromoViaUserbot(
           idempotencyKey,
         }),
         redirect: 'manual',
-        signal: AbortSignal.timeout(USERBOT_FORWARD_TIMEOUT_MS),
+        cache: 'no-store',
+        signal: controller.signal,
       });
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       const msg = err instanceof Error ? err.message : '';
-      progress.outcomeDetail = name === 'TimeoutError' || name === 'AbortError' || /timeout|abort/i.test(msg)
+      progress.outcomeDetail = timedOut || name === 'TimeoutError' || name === 'AbortError' || /timeout|abort/i.test(msg)
         ? 'fetch_timeout'
         : 'fetch_error';
+      if (!progress.forwardRetryUsed) {
+        // Kunci idempotensi (stagingMessageId sama) persisten di state.json VPS:
+        // 1x retry otomatis di isolate/koneksi baru aman dari dobel posting
+        // (belum sampai VPS -> forward 1x; sudah done -> replay 200; pending -> 502 unknown).
+        progress.forwardRetryUsed = true;
+        return {
+          outcome: {
+            state: 'retry',
+            retryAfter: USERBOT_FORWARD_RETRY_AFTER_SEC,
+            error: 'telegram_userbot_forward_retry',
+            providerId: serializePromoProgress(progress),
+          },
+        };
+      }
       return { outcome: { state: 'unknown', error: 'telegram_userbot_outcome_unknown', providerId: serializePromoProgress(progress) } };
+    } finally {
+      clearTimeout(timer);
     }
     if (USERBOT_DEFINITE_REJECT_STATUSES.has(response.status)) {
       const rejectBody = await response.json().catch(() => null);
@@ -240,6 +268,7 @@ async function sendChannelPromoViaUserbot(
       return { outcome: { state: 'unknown', error: 'telegram_userbot_outcome_unknown', providerId: serializePromoProgress(progress) } };
     }
     delete progress.outcomeDetail;
+    delete progress.forwardRetryUsed;
     progress.channelMessageId = channelMessageId;
     progress.sentChunks = 1;
     progress.lastMessageId = channelMessageId;
