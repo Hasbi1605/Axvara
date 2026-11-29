@@ -10,6 +10,7 @@ import { translateVariantLabel } from "@/lib/i18n/variant-copy";
 import { hasAutomaticSupplierDelivery, parseCustomBuyerFieldsConfig, resolveBuyerFieldKey, type BuyerFieldKey, type CustomBuyerFieldsConfig } from "@/lib/buyer-fields";
 import { isQueuedFulfillment } from "@/lib/warung-rebahan/delivery-class";
 import { cardNameEnSql, cardNameSql, displaySoldCountSql, groupCardNameSql, mergedGroupCardJoinSql, mergedGroupVariantOwnerSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { sortBuyerVariants } from "@/lib/catalog-variant-order";
 import { purchasableStockSql } from "@/lib/catalog-availability";
 import { deriveSkDuration, durationFromSupplierText, labelContainsDuration } from "@/lib/catalog-duration";
 export { effectiveVariantStock } from "@/lib/catalog-availability";
@@ -319,7 +320,7 @@ export async function getProductDetail(
     category_id: product.category_id ? Number(product.category_id) : null,
     is_active: Number(product.is_active ?? 1),
     ...(isMergedWinner ? { merged_variants: true as const } : {}),
-    variants: variants.map(mapVariant),
+    variants: sortBuyerVariants(variants.map(mapVariant)),
   };
 }
 
