@@ -14,7 +14,7 @@ import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
 import { rateLimit, rateLimitKey } from "@/lib/rateLimit";
 import { resolveCategorySlug } from "@/lib/products";
-import { displaySoldCountSql, mergedGroupCardJoinSql, mergedGroupVariantOwnerSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { displaySoldCountSql, groupCardNameSql, mergedGroupCardJoinSql, mergedGroupVariantOwnerSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import { computeProductLiveStatusMap, type ProductLiveStatusInfo } from "@/lib/product-live-status";
 
 export const runtime = "edge";
@@ -59,6 +59,7 @@ async function readProducts(req: NextRequest) {
   const effective = effectiveVariantStockSql("pv");
   let sql = variantCatalog
     ? `SELECT p.*, c.slug as cat_slug,
+              ${groupCardNameSql("p")} AS group_card_name,
               MIN(pv.price) as min_price,
               COALESCE(MAX(CASE WHEN ${buyable} THEN pv.price END), MAX(pv.price)) as max_price,
               CASE
@@ -126,7 +127,14 @@ async function readProducts(req: NextRequest) {
   if (slug) { sql += ` AND p.slug=?`; params.push(slug.slice(0, 80)); }
   // D1 LIKE/GLOB max 50 byte (issue #14): potong pola agar query search
   // tidak gagal untuk input panjang.
-  if (q) { sql += ` AND (lower(p.name) LIKE ? OR lower(COALESCE(p.admin_description_override, p.description)) LIKE ? OR lower(COALESCE(p.name_en,'')) LIKE ? OR lower(p.slug) LIKE ? OR lower(COALESCE(p.badge,'')) LIKE ?)`; const like=`%${q.slice(0, 40)}%`; params.push(like,like,like,like,like); }
+  if (q) {
+    // Kartu gabungan publik juga dicari lewat nama grupnya (nama kartu).
+    const groupNameMatch = variantCatalog ? ` OR lower(COALESCE(${groupCardNameSql("p")},'')) LIKE ?` : "";
+    sql += ` AND (lower(p.name) LIKE ? OR lower(COALESCE(p.admin_description_override, p.description)) LIKE ? OR lower(COALESCE(p.name_en,'')) LIKE ? OR lower(p.slug) LIKE ? OR lower(COALESCE(p.badge,'')) LIKE ?${groupNameMatch})`;
+    const like=`%${q.slice(0, 40)}%`;
+    params.push(like,like,like,like,like);
+    if (groupNameMatch) params.push(like);
+  }
   if (variantCatalog) sql += ` GROUP BY p.id`;
   sql += ` ORDER BY p.sort_order ASC, p.id ASC`;
   const rows = await queryAll(sql, ...params);
@@ -329,8 +337,9 @@ async function readProducts(req: NextRequest) {
       ...(isAdminRequest ? { archivedAt: r.archived_at == null ? null : String(r.archived_at), canHardDelete: !!r.archived_at && r.hard_delete_reason === null, hardDeleteReason: r.hard_delete_reason == null ? null : String(r.hard_delete_reason), aivault_family: (r.aivault_family as string | null) ?? null, storebat_family: (r.storebat_family as string | null) ?? null, mirai_family: (r.mirai_family as string | null) ?? null, pixelverif_family: (r.pixelverif_family as string | null) ?? null } : {}),
       id: String(r.id),
       slug: r.slug,
-      name: r.name,
-      nameEn: String(r.name_en ?? "").trim() || null,
+      // Kartu gabungan merge_variants: nama grup untuk kedua bahasa (hanya katalog publik).
+      name: variantCatalog && r.group_card_name != null ? r.group_card_name : r.name,
+      nameEn: variantCatalog && r.group_card_name != null ? String(r.group_card_name) : String(r.name_en ?? "").trim() || null,
       whatsappAlias: String(r.whatsapp_alias || "").trim() || undefined,
       aliases: Array.isArray(aliases) ? aliases.map(String) : [],
       description: r.admin_description_override ?? r.description ?? "",

@@ -251,13 +251,21 @@ function representative(active: GroupMemberStats[], group: Pick<GroupStats, "pre
  * Alasan dibatasi 300 karakter agar cocok dengan kolom audit.
  */
 export function decideGroupFromStats(
-  group: Pick<GroupStats, "preferProductId" | "preferMargin">,
+  group: Pick<GroupStats, "preferProductId" | "preferMargin"> & { mode?: ProductGroupMode },
   members: GroupMemberStats[],
 ): GroupDecision {
   const active = members.filter((m) => m.exists && m.isActive && !m.archived);
   // Anggota nonaktif manual/arsip SELALU keluar dari persaingan: tidak pernah
   // winner maupun wakil "semua habis", termasuk bila ditunjuk prefer.
   if (!active.length) return { winnerProductId: null, reason: "semua anggota nonaktif manual" };
+
+  // Kartu tetap (keputusan owner 29 Nov 2026): grup merge_variants memakai
+  // produk prefer aktif sebagai kartu (foto/deskripsi/slug) apa pun stok dan
+  // modalnya; varian termurah dipilih per slot tanpa bias prefer.
+  if (group.mode === "merge_variants" && group.preferProductId != null) {
+    const prefer = active.find((m) => m.productId === group.preferProductId);
+    if (prefer) return { winnerProductId: prefer.productId, reason: `kartu tetap (prefer ${prefer.name} #${prefer.productId})`.slice(0, 300) };
+  }
 
   // 0. Manual live selalu menang atas supplier.
   const manualLive = active.filter((m) => m.supplier === "Manual" && buyable(m));
@@ -433,7 +441,8 @@ async function decideSlotsForGroups(db: DatabaseAccess, groups: GroupStats[]): P
   for (const slot of slots.values()) {
     const parentGroup = groupById.get(slot.groupId);
     if (!parentGroup) continue;
-    const decision = decideSlotFromStats(parentGroup, slot.members);
+    // Slot merge_variants selalu termurah: prefer hanya menentukan kartu.
+    const decision = decideSlotFromStats({ preferProductId: null, preferMargin: 0 }, slot.members);
     if (decision.winnerVariantId !== slot.winnerVariantId || decision.reason !== slot.reason) {
       const res = await db.execRun(
         `UPDATE product_group_slots SET winner_variant_id=?, reason=?, decided_at=?, updated_at=?
@@ -734,10 +743,12 @@ export async function updateProductGroup(id: number, input: { name?: string; mod
   const sets: string[] = [];
   const params: unknown[] = [];
   let modeChanged = false;
+  let nameChanged = false;
   if (input.name !== undefined) {
     const name = input.name.trim();
     if (!name || name.length > 120) throw new ProductGroupError("invalid_name", "Nama grup wajib 1..120 karakter", 400);
     sets.push("name=?"); params.push(name);
+    nameChanged = name !== group.name;
   }
   if (input.mode !== undefined) {
     if (input.mode !== "winner" && input.mode !== "merge_variants") {
@@ -761,7 +772,8 @@ export async function updateProductGroup(id: number, input: { name?: string; mod
     await db.execRun(`UPDATE product_groups SET ${sets.join(", ")}, updated_at=datetime('now') WHERE id=?`, ...params);
   }
   await decideGroup(id, db);
-  if (modeChanged) {
+  // Nama grup merge_variants = nama kartu publik (groupCardNameSql).
+  if (modeChanged || nameChanged) {
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("market", db);
   }
@@ -1006,6 +1018,28 @@ export function mergedGroupVariantOwnerSql(
       AND mg.mode='merge_variants'
       AND mp.is_active=1 AND mp.archived_at IS NULL${tgFilter}
   ))`;
+}
+
+/**
+ * SQL scalar: nama grup bila produk `alias` adalah kartu (winner) grup
+ * `merge_variants`; NULL selainnya. Satu-satunya sumber nama kartu gabungan
+ * (keputusan owner 29 Nov 2026) — pakai lewat cardNameSql/cardNameEnSql.
+ */
+export function groupCardNameSql(alias = "p"): string {
+  const p = assertSqlAlias(alias);
+  return `(SELECT cg.name FROM product_groups cg WHERE cg.winner_product_id=${p}.id AND cg.mode='merge_variants' ORDER BY cg.id LIMIT 1)`;
+}
+
+/** Nama kartu publik: nama grup merge_variants bila produk adalah kartunya, selainnya products.name. */
+export function cardNameSql(alias = "p"): string {
+  const p = assertSqlAlias(alias);
+  return `COALESCE(${groupCardNameSql(p)}, ${p}.name)`;
+}
+
+/** Nama kartu EN: nama grup (nama merek) untuk kartu gabungan, selainnya products.name_en. */
+export function cardNameEnSql(alias = "p"): string {
+  const p = assertSqlAlias(alias);
+  return `COALESCE(${groupCardNameSql(p)}, ${p}.name_en)`;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { displaySoldCountSql, mergedGroupVariantOwnerSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { displaySoldCountSql, groupCardNameSql, mergedGroupVariantOwnerSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import { wrNewSaleSql } from "@/lib/warung-rebahan/new-sales";
 
 import type { Metadata } from "next";
@@ -33,7 +33,8 @@ const getSeoProduct = (React.cache ?? ((fn) => fn))(async (slug: string): Promis
   const product = (await queryFirst(
     `SELECT p.slug, p.name, p.id, p.name_en, p.description, p.admin_description_override, p.description_en,
             p.image_url, p.images, p.badge,
-            ${displaySoldCountSql("p")} AS sold_count, p.updated_at
+            ${displaySoldCountSql("p")} AS sold_count, p.updated_at,
+            ${groupCardNameSql("p")} AS group_card_name
      FROM products p
      WHERE p.slug=? AND p.is_active=1`,
     slug,
@@ -60,8 +61,9 @@ const getSeoProduct = (React.cache ?? ((fn) => fn))(async (slug: string): Promis
   if (variants.length === 0) return null;
   return {
     slug: String(product.slug),
-    name: String(product.name),
-    nameEn: product.name_en ? String(product.name_en) : null,
+    // Kartu gabungan merge_variants: nama grup untuk title/H1/JSON-LD kedua bahasa.
+    name: String(product.group_card_name ?? product.name),
+    nameEn: product.group_card_name != null ? String(product.group_card_name) : product.name_en ? String(product.name_en) : null,
     // Override admin (migrasi 0030) menang atas deskripsi WR, sama seperti
     // storefront dan bot. PDP adalah halaman yang dibaca pembeli DAN mesin
     // pencari, jadi meta/OG/JSON-LD tidak boleh memakai teks yang berbeda.

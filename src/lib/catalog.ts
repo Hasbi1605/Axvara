@@ -9,7 +9,7 @@ import type { Locale } from "@/lib/i18n/locale";
 import { translateVariantLabel } from "@/lib/i18n/variant-copy";
 import { hasAutomaticSupplierDelivery, parseCustomBuyerFieldsConfig, resolveBuyerFieldKey, type BuyerFieldKey, type CustomBuyerFieldsConfig } from "@/lib/buyer-fields";
 import { isQueuedFulfillment } from "@/lib/warung-rebahan/delivery-class";
-import { displaySoldCountSql, mergedGroupCardJoinSql, mergedGroupVariantOwnerSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { cardNameEnSql, cardNameSql, displaySoldCountSql, groupCardNameSql, mergedGroupCardJoinSql, mergedGroupVariantOwnerSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import { purchasableStockSql } from "@/lib/catalog-availability";
 import { deriveSkDuration, durationFromSupplierText, labelContainsDuration } from "@/lib/catalog-duration";
 export { effectiveVariantStock } from "@/lib/catalog-availability";
@@ -167,7 +167,7 @@ export async function listActiveProducts(): Promise<ProductSummary[]> {
 
   const rows = await queryAll(`
     SELECT
-      p.id, p.slug, p.name, p.name_en, p.whatsapp_alias, p.aliases, p.image_url, p.badge, p.description,
+      p.id, p.slug, ${cardNameSql("p")} AS name, ${cardNameEnSql("p")} AS name_en, p.whatsapp_alias, p.aliases, p.image_url, p.badge, p.description,
       p.admin_description_override, p.description_en, p.category_id,
       COALESCE(MIN(CASE WHEN ${purchasableStockSql("pv")} THEN pv.price END), MIN(pv.price)) as min_price,
       COALESCE(MAX(CASE WHEN ${purchasableStockSql("pv")} THEN pv.price END), MAX(pv.price)) as max_price,
@@ -244,13 +244,15 @@ export async function getProductDetail(
   const product = isNumeric
     ? await queryFirst(
         `SELECT p.*, ${displaySoldCountSql("p")} AS display_sold_count,
-                EXISTS(SELECT 1 FROM product_groups mg WHERE mg.winner_product_id=p.id AND mg.mode='merge_variants') AS is_merged_winner
+                EXISTS(SELECT 1 FROM product_groups mg WHERE mg.winner_product_id=p.id AND mg.mode='merge_variants') AS is_merged_winner,
+                ${groupCardNameSql("p")} AS group_card_name
          FROM products p WHERE p.id=? AND p.is_active=1`,
         Number(slugOrId),
       )
     : await queryFirst(
         `SELECT p.*, ${displaySoldCountSql("p")} AS display_sold_count,
-                EXISTS(SELECT 1 FROM product_groups mg WHERE mg.winner_product_id=p.id AND mg.mode='merge_variants') AS is_merged_winner
+                EXISTS(SELECT 1 FROM product_groups mg WHERE mg.winner_product_id=p.id AND mg.mode='merge_variants') AS is_merged_winner,
+                ${groupCardNameSql("p")} AS group_card_name
          FROM products p WHERE p.slug=? AND p.is_active=1`,
         String(slugOrId),
       );
@@ -303,8 +305,9 @@ export async function getProductDetail(
   return {
     id: productId,
     slug: String(product.slug),
-    name: String(product.name),
-    nameEn: nullableText(product.name_en),
+    // Kartu gabungan memakai nama grup untuk kedua bahasa (groupCardNameSql).
+    name: String(product.group_card_name ?? product.name),
+    nameEn: product.group_card_name != null ? String(product.group_card_name) : nullableText(product.name_en),
     whatsappAlias: nullableText(product.whatsapp_alias),
     aliases: parseAliases(product.aliases),
     description: displayDescription(product),

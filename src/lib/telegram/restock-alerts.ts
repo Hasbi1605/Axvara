@@ -7,7 +7,7 @@
 
 import { createDatabaseAccess, type DatabaseAccess } from "@/lib/db-access";
 import { purchasableStockSql } from "@/lib/catalog-availability";
-import { mergedGroupVariantOwnerSql } from "@/lib/product-groups";
+import { cardNameSql, mergedGroupVariantOwnerSql } from "@/lib/product-groups";
 import { notLoserProductSql } from "@/lib/supplier-pairs";
 import { escapeHtml } from "@/lib/telegram/messages/format";
 
@@ -126,7 +126,7 @@ export async function processDueRestockAlerts(
   const { sendMessage } = await import("@/lib/telegram/api");
   const { cb } = await import("@/lib/telegram/keyboards");
   const productNames = await database.queryAll(
-    `SELECT id, name FROM products WHERE id IN (${due.map(() => "?").join(",")})`,
+    `SELECT p.id, ${cardNameSql("p")} AS name FROM products p WHERE p.id IN (${due.map(() => "?").join(",")})`,
     ...due.map((row) => Number(row.product_id)),
   ).catch(() => [] as Row[]);
   const nameById = new Map(productNames.map((row) => [Number(row.id), String(row.name)]));

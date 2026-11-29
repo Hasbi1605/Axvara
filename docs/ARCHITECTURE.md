@@ -7461,3 +7461,26 @@ yang dikirim AXVARA.
   - `SUPPORT_WA_NUMBERS` tanpa nomor suspend; `SITE.adminWaLocal/Intl` (email pembeli, SEO, llms.txt) dipindah ke nomor aktif AXVARA 1. `store_settings.whatsapp_number` produksi masih nomor lama (hanya dibaca form admin).
   - `/link`: baris ikon sosial (`SITE.social.youtube` baru), tanpa tagline/badge.
 - **Bot:** perintah pembeli `/stop`/`/siaran_on` dan footer `/stop` promo DM dihapus; flag lama `broadcast_opt_out` tetap dihormati.
+
+### 16.69 Kartu tetap untuk grup `merge_variants` — 29 November 2026
+
+- **Kartu produk grup:** di grup `merge_variants` dengan `prefer_product_id` aktif, `decideGroupFromStats` selalu menjadikan produk prefer sebagai winner (alasan "kartu tetap (prefer …)"), termasuk mengalahkan aturan "Manual live". Akibatnya:
+  - Foto, deskripsi, dan slug kartu stabil.
+  - Slug produk anggota lain tetap dialihkan ke slug kartu: PDP 307, bot via `winnerForLoserProduct`.
+  - Bila prefer kosong atau nonaktif, kembali ke logika winner lama.
+- **Pemenang slot:** dipilih tanpa bias prefer (`preferProductId: null, preferMargin: 0`), jadi selalu stok siap beli dengan modal termurah.
+- **Nama kartu = `product_groups.name`** lewat satu helper `groupCardNameSql` (`cardNameSql`/`cardNameEnSql`, EN sama). Dipakai di:
+  - `listActiveProducts` dan `getProductDetail`;
+  - `/api/products` publik, termasuk pencarian;
+  - SEO PDP;
+  - `readTelegramCatalog` dan `loadPromoProducts` (promo TG + WA);
+  - judul kartu restok dan alert restok;
+  - sitemap/llms (`catalog-index`).
+
+  Admin tetap menampilkan nama produk asli. `updateProductGroup` mem-bump revisi katalog saat nama berubah.
+- **Celah yang diketahui:** layar jumlah/checkout bot dan nama item order memakai nama produk anggota.
+- **Data produksi 29 Nov:**
+  - 20 nama grup dirapikan (CapCut Pro, Disney+ Hotstar, Grammarly Pro, Zoom Pro, NordVPN, …);
+  - prefer grup 37 = #117;
+  - `prefer_margin` 0 untuk 41 grup merge;
+  - Office365 Lifetime WR #22 dikeluarkan dari grup 38 dan dinonaktifkan.

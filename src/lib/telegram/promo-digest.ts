@@ -5,7 +5,7 @@ import { escapeHtml, formatRupiah } from "@/lib/telegram/messages/format";
 import type { InlineKeyboardMarkup } from "@/lib/telegram/types";
 import { appLogoHtml } from "@/lib/telegram/app-logo-emoji";
 import { PLAIN_EMOJI_MARK } from "@/lib/telegram/custom-emoji";
-import { mergedGroupCardJoinSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { cardNameSql, mergedGroupCardJoinSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 
 /** Panjang garis pemisah promo Telegram (sebelumnya 66 → terlipat). */
 export const TELEGRAM_PROMO_SEPARATOR_LEN = 34;
@@ -204,7 +204,7 @@ export function promoChannelKeyboard(): InlineKeyboardMarkup {
 
 export async function loadPromoProducts(database: DatabaseAccess): Promise<PromoProduct[]> {
   return (await database.queryAll(
-    `SELECT p.id, p.name, COALESCE(c.name, 'Produk Premium') AS category,
+    `SELECT p.id, ${cardNameSql("p")} AS name, COALESCE(c.name, 'Produk Premium') AS category,
             MIN(CASE WHEN pv.stock = -1 OR pv.stock >= MAX(1, COALESCE(pv.min_qty, 1)) THEN pv.price END) AS promo_price
        FROM products p
        ${mergedGroupCardJoinSql("p", "gmap", { telegramOnly: true })}

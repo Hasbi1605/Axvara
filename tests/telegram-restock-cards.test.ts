@@ -249,12 +249,13 @@ describe("detectRestockCards", () => {
     fx.sql.prepare(`INSERT INTO product_groups(id,name,winner_product_id,mode) VALUES(1,'G',1,'winner')`).run();
     fx.sql.prepare(`INSERT INTO product_group_members(group_id,product_id) VALUES(1,1),(1,6)`).run();
     // Grup merge_variants: produk 7 (wakil) + 8 (anggota); varian 81 kalah slot dari 80.
-    product(7, "YouTube Premium");
+    // Nama kartu = nama grup merge_variants (keputusan owner 29 Nov 2026), bukan nama produk wakil.
+    product(7, "YouTube Premium (SK)");
     product(8, "YouTube Member");
     variant(70, 7, 0);
     variant(80, 8, 0, "shared", { label: "Family" });
     variant(81, 8, 0, "shared", { label: "Family B" });
-    fx.sql.prepare(`INSERT INTO product_groups(id,name,winner_product_id,mode) VALUES(2,'M',7,'merge_variants')`).run();
+    fx.sql.prepare(`INSERT INTO product_groups(id,name,winner_product_id,mode) VALUES(2,'YouTube Premium',7,'merge_variants')`).run();
     fx.sql.prepare(`INSERT INTO product_group_members(group_id,product_id) VALUES(2,7),(2,8)`).run();
     fx.sql.prepare(`INSERT INTO product_group_slots(id,group_id,name,winner_variant_id) VALUES(1,2,'Family',80)`).run();
     fx.sql.prepare(`INSERT INTO product_group_slot_members(slot_id,variant_id) VALUES(1,80),(1,81)`).run();

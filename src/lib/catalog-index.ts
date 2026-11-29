@@ -1,13 +1,13 @@
 import { purchasableStockSql } from "@/lib/catalog-availability";
 import { getD1, queryAll } from "@/lib/db";
-import { mergedGroupCardJoinSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { cardNameSql, mergedGroupCardJoinSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import { wrNewSaleSql } from "@/lib/warung-rebahan/new-sales";
 
 /** Sitemap keeps visible sold-out PDPs; the AI price list only includes offers buyers can order. */
 export async function listIndexableProducts(availableOnly = false) {
   if (!getD1()) return [];
   return queryAll(
-    `SELECT p.slug, p.updated_at, p.name, MIN(pv.price) AS price, c.name AS category
+    `SELECT p.slug, p.updated_at, ${cardNameSql("p")} AS name, MIN(pv.price) AS price, c.name AS category
      FROM products p
      ${mergedGroupCardJoinSql("p", "gmap")}
      JOIN product_variants pv ON pv.product_id=gmap.member_id AND pv.is_active=1 AND ${wrNewSaleSql("pv")} AND ${notLoserSlotVariantSql("pv")}

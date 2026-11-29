@@ -32,7 +32,7 @@ import { TELEGRAM_ELIGIBLE, contentFingerprint } from "@/lib/broadcasts/store";
 import { buyerDeliveryKind, formatVariantLabel } from "@/lib/catalog";
 import { effectiveVariantStock } from "@/lib/catalog-availability";
 import { hasAutomaticSupplierDelivery } from "@/lib/buyer-fields";
-import { notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { groupCardNameSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import {
   restockCampaignId,
   restockCardHtml,
@@ -106,8 +106,8 @@ const SCAN_SQL = `SELECT pv.id, pv.product_id, pv.sku, pv.label, pv.duration_lab
       AND ${notLoserSlotVariantSql("pv")}
       AND (${notLoserProductSql("p")} OR mw.winner_id IS NOT NULL) THEN 1 ELSE 0 END AS visible,
     COALESCE(mw.winner_id, p.id) AS display_product_id,
-    CASE WHEN dp.id IS NULL THEN p.name ELSE dp.name END AS display_name,
-    CASE WHEN dp.id IS NULL THEN p.name_en ELSE dp.name_en END AS display_name_en
+    COALESCE(${groupCardNameSql("dp")}, ${groupCardNameSql("p")}, CASE WHEN dp.id IS NULL THEN p.name ELSE dp.name END) AS display_name,
+    COALESCE(${groupCardNameSql("dp")}, ${groupCardNameSql("p")}, CASE WHEN dp.id IS NULL THEN p.name_en ELSE dp.name_en END) AS display_name_en
   FROM product_variants pv
   JOIN products p ON p.id=pv.product_id
   LEFT JOIN wr_variants wv ON wv.wr_variant_id=pv.wr_variant_id

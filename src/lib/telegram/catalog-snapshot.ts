@@ -1,4 +1,4 @@
-import { displaySoldCountSql, mergedGroupCardJoinSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import { cardNameEnSql, cardNameSql, displaySoldCountSql, mergedGroupCardJoinSql, notLoserSlotVariantSql } from "@/lib/product-groups";
 import { wrNewSaleSql } from "@/lib/warung-rebahan/new-sales";
 import { getD1, queryAll } from "@/lib/db";
 import { cachePublicCatalog, getCatalogRevision } from "@/lib/catalog-cache";
@@ -69,7 +69,7 @@ export async function readTelegramCatalog(): Promise<TelegramCatalogProduct[]> {
   }
 
   const response = await cachePublicCatalog("telegram:catalog", 180, async () => {
-    const rows = await queryAll(`SELECT p.id,p.name,p.name_en,p.category_id,p.sort_order,${displaySoldCountSql("p")} AS sold_count,p.whatsapp_alias,p.aliases,
+    const rows = await queryAll(`SELECT p.id,${cardNameSql("p")} AS name,${cardNameEnSql("p")} AS name_en,p.category_id,p.sort_order,${displaySoldCountSql("p")} AS sold_count,p.whatsapp_alias,p.aliases,
       MIN(CASE WHEN pv.id IS NOT NULL AND ${purchasableStockSql("pv")} THEN pv.price END) AS price,
       CASE
         WHEN COUNT(CASE WHEN pv.id IS NOT NULL AND ${purchasableStockSql("pv")} THEN 1 END) = 0 THEN 0
