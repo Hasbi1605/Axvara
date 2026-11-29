@@ -33,6 +33,7 @@ export function ProductCopyTab({
   hasMultiVariants,
   loadingVariants,
   variantCopy,
+  focusEnNonce,
 }: {
   productId?: number | string;
   form: ProductForm;
@@ -41,6 +42,8 @@ export function ProductCopyTab({
   hasMultiVariants: boolean;
   loadingVariants: boolean;
   variantCopy: VariantCopyState;
+  /** Dinaikkan oleh modal saat admin menekan "Ubah" di hint Nama EN pada tab Produk. */
+  focusEnNonce?: number;
 }) {
   const id = useId();
   const nameEnId = `${id}-name-en`;
@@ -48,6 +51,13 @@ export function ProductCopyTab({
   const [lang, setLang] = useState<Locale>("id");
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!focusEnNonce) return;
+    setLang("en");
+    const timer = window.setTimeout(() => document.getElementById(nameEnId)?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [focusEnNonce, nameEnId]);
 
   const wrManaged = Boolean(form.wrManaged);
   const hasDescOverride = Boolean(form.adminDescriptionOverride?.trim());

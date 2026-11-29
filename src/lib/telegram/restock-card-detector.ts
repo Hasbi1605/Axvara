@@ -30,6 +30,7 @@ import { TELEGRAM_PROMO_TEMPLATE_ID, type BroadcastSnapshot } from "@/lib/broadc
 import { BROADCAST_QUEUE_MODE_KEY, enqueueCampaignDeliveriesToQueue } from "@/lib/broadcasts/queue";
 import { TELEGRAM_ELIGIBLE, contentFingerprint } from "@/lib/broadcasts/store";
 import { buyerDeliveryKind, formatVariantLabel } from "@/lib/catalog";
+import { productDisplayName } from "@/lib/i18n/product-name";
 import { effectiveVariantStock } from "@/lib/catalog-availability";
 import { hasAutomaticSupplierDelivery } from "@/lib/buyer-fields";
 import { groupCardNameSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
@@ -350,7 +351,7 @@ async function enqueueRestockCard(
   const campaignIndex: { id: string; insert: number; deliveries: number[] }[] = [];
   for (const locale of LOCALES) {
     const id = await restockCampaignId(card.variantId, card.pendingSince, locale);
-    const productName = locale === "en" ? card.productNameEn ?? card.productName : card.productName;
+    const productName = productDisplayName({ name: card.productName, nameEn: card.productNameEn }, locale);
     const fx = locale === "en" ? ctx.fx : null;
     const { currency } = restockCardPrice(card.price, locale, fx);
     const messageHtml = restockCardHtml({

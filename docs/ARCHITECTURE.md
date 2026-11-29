@@ -7450,7 +7450,7 @@ yang dikirim AXVARA.
     - supplier lain: stok varian + qty order pending, agar stok yang kembali dari order batal/kedaluwarsa tidak dihitung.
   - Yang dilewati: stok tak terbatas, Made-By-Order, varian tersembunyi (nonaktif/arsip/Telegram off/pecundang grup/slot).
   - Lonjakan beruntun per varian digabung dalam jendela 10 menit, maks 5 kartu per tick. Run pertama hanya mengisi snapshot; flag off tetap memajukan snapshot tanpa antre.
-  - Kartu: `src/lib/telegram/restock-card.ts` (ID→IDR; EN→USD lewat `loadCurrentFxSnapshot` sekali per tick saat ada kartu siap kirim + `idrToUsdCents`/`formatUsdCents`, fallback jujur ke IDR bila kurs hilang/basi, mengikuti aturan bahasa→mata uang `render-prefs.ts`; logo aplikasi, tombol `var:<id>`), dikirim lewat antrean siaran existing sebagai snapshot `restock` (dengan `currency?: 'IDR' | 'USD'`). Pelanggan 🔔 diantre lebih dulu. Pukul 22.00–07.00 WIB dikirim `disable_notification`. Kartu berumur >3 jam dibuang.
+  - Kartu: `src/lib/telegram/restock-card.ts` (ID→IDR; EN→USD lewat `loadCurrentFxSnapshot` sekali per tick saat ada kartu siap kirim + `idrToUsdCents`/`formatUsdCents`, fallback jujur ke IDR bila kurs hilang/basi, mengikuti aturan bahasa→mata uang `render-prefs.ts`; nama produk memakai `productDisplayName`; logo aplikasi, tombol `var:<id>`), dikirim lewat antrean siaran existing sebagai snapshot `restock` (dengan `currency?: 'IDR' | 'USD'`). Pelanggan 🔔 diantre lebih dulu. Pukul 22.00–07.00 WIB dikirim `disable_notification`. Kartu berumur >3 jam dibuang.
   - Saklar admin "Kartu restok (DM)" di panel Kanal & Fulfillment.
 - **Slot varian Grup Produk:**
   - Pemenang slot memakai modal mentah (`rawCost`, SELECT `raw_cost` di `decideSlotsForGroups`); normalisasi per-30-hari hanya untuk pemenang grup.

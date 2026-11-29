@@ -73,6 +73,7 @@ export function ProductEditorModal({
   // ~2600px di bawah tempat admin bekerja. Tab memotong scroll per pekerjaan;
   // footer sticky membuat Simpan selalu terjangkau.
   const [tab, setTab] = useState<"detail" | "varian" | "konten" | "media">("detail");
+  const [focusEnNonce, setFocusEnNonce] = useState(0);
   const supplierOwnsVariants = form.storebat_family != null || form.mirai_family != null || form.pixelverif_family != null || form.supplier === "StoreBat" || form.supplier === "Mirai" || form.supplier === "Pixel";
   // Badan modal di-scroll bersama semua tab; ganti tab mulai dari atas.
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -130,7 +131,33 @@ export function ProductEditorModal({
             <div ref={bodyRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pb-2">
             <TabsContent value="detail" forceMount hidden={tab !== "detail"} className="mt-0">
             <div className="mt-5 grid sm:grid-cols-2 gap-4">
-              <Label className="space-y-2"><span className="flex items-center gap-1.5 text-sm font-medium text-admin-fg">Nama *</span><Input value={form.name??""} onChange={e=>onSetForm({...form,name:e.target.value, slug: !editing? e.target.value.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""): form.slug})} placeholder="ChatGPT Plus 1 Bulan" className="w-full h-9 px-3 rounded-xl border text-sm text-admin-fg placeholder:text-admin-muted focus:outline-none bg-admin-subtle border-admin-border focus:border-admin-accent/30" /></Label>
+              <div className="space-y-2">
+                <Label htmlFor="product-editor-name" className="flex items-center gap-1.5 text-sm font-medium text-admin-fg">Nama *</Label>
+                <Input id="product-editor-name" value={form.name??""} onChange={e=>onSetForm({...form,name:e.target.value, slug: !editing? e.target.value.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""): form.slug})} placeholder="ChatGPT Plus 1 Bulan" className="w-full h-9 px-3 rounded-xl border text-sm text-admin-fg placeholder:text-admin-muted focus:outline-none bg-admin-subtle border-admin-border focus:border-admin-accent/30" />
+                {Boolean((form.nameEn ?? "").trim()) && (
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4 text-admin-muted">
+                    <span>Nama EN: <strong className="font-medium text-admin-fg">{form.nameEn!.trim()}</strong></span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => { setTab("konten"); setFocusEnNonce((n) => n + 1); if (bodyRef.current) bodyRef.current.scrollTop = 0; }}
+                      className="h-auto px-0 py-0 text-xs font-normal text-admin-accent underline underline-offset-2 hover:bg-transparent hover:opacity-80"
+                    >
+                      Ubah
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onSetForm({ ...form, nameEn: "" })}
+                      className="h-auto px-0 py-0 text-xs font-normal text-admin-muted underline underline-offset-2 hover:bg-transparent hover:text-admin-fg"
+                    >
+                      Kosongkan
+                    </Button>
+                  </p>
+                )}
+              </div>
               <Label className="space-y-2"><span className="flex items-center gap-1.5 text-sm font-medium text-admin-fg">Slug *</span><Input value={form.slug??""} onChange={e=>onSetForm({...form,slug:e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g,"-")})} placeholder="chatgpt-plus-1-bulan" className="w-full h-9 px-3 rounded-xl border text-sm text-admin-fg placeholder:text-admin-muted font-mono focus:outline-none bg-admin-subtle border-admin-border focus:border-admin-accent/30" /></Label>
               <Label className="space-y-2"><span className="flex items-center gap-1.5 text-sm font-medium text-admin-fg">Kategori</span><NativeSelect value={form.categorySlug??cats[0]?.slug??""} onChange={e=>onSetForm({...form,categorySlug:e.target.value})} className="w-full h-9 px-3 rounded-xl bg-admin-subtle border border-admin-border text-sm text-admin-fg focus:outline-none focus:border-admin-accent/30">
                 {cats.map((category) => <option key={category.id} value={category.slug} className="bg-admin-card">{category.name}</option>)}
@@ -405,6 +432,7 @@ export function ProductEditorModal({
                 hasMultiVariants={hasMultiVariants}
                 loadingVariants={loadingVariants}
                 variantCopy={variantCopy}
+                focusEnNonce={focusEnNonce}
               />
             </TabsContent>
 

@@ -916,4 +916,20 @@ describe("editor produk mode single: paritas garansi + pengiriman + template (20
     const panel = screen.getByRole("tabpanel", { name: /^Varian/ });
     expect(within(panel).getByText(/Simpan produk terlebih dahulu/).textContent).toContain("agar varian punya ID");
   });
+
+  it("tab Produk menampilkan hint Nama EN hanya saat terisi, bisa Ubah (langsung buka tab EN) atau Kosongkan", async () => {
+    const empty = renderSingleModal(singleForm);
+    expect(screen.queryByText(/Nama EN:/)).toBeNull();
+    empty.onSetForm.mockReset();
+
+    const { onSetForm } = renderSingleModal({ ...singleForm, name: "Muse AI", nameEn: "Muse AI 1 Billion Tokens" });
+    expect(screen.getByText("Muse AI 1 Billion Tokens")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Kosongkan" }));
+    expect(onSetForm).toHaveBeenCalledWith(expect.objectContaining({ nameEn: "" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Ubah" }));
+    const copyPanel = screen.getByRole("tabpanel", { name: /^Deskripsi & S&K/ });
+    expect(within(copyPanel).getByLabelText("Nama (EN)")).toBeTruthy();
+  });
 });

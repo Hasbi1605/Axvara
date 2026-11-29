@@ -390,6 +390,21 @@ describe("detectRestockCards", () => {
     expect(enSnap.restock!.messageHtml).toContain("💰 Price: $1.00");
   });
 
+  it("uses productDisplayName for EN restock cards when name_en is empty (translates Indonesian tokens)", async () => {
+    product(9, "ChatGPT Go 3 Bulan");
+    variant(90, 9, 0, "shared", { label: "3 Bulan" });
+    user("200", { locale: "en" });
+    await run(T0);
+    setFlag("true");
+    setStock(90, 4);
+    await run(at(MIN));
+    await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const idSnap = snapshots().find((s) => s.restock?.variantId === 90 && s.restock?.locale === "id")!;
+    const enSnap = snapshots().find((s) => s.restock?.variantId === 90 && s.restock?.locale === "en")!;
+    expect(idSnap.restock!.messageHtml).toContain("<b>ChatGPT Go 3 Bulan — 3 Bulan</b>");
+    expect(enSnap.restock!.messageHtml).toContain("<b>ChatGPT Go 3 Months — 3 Months</b>");
+  });
+
   it("sends nothing while the Telegram bot is disabled", async () => {
     await run(T0);
     setFlag("true");
