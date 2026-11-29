@@ -22,6 +22,9 @@ export const DISABLE_GROUP_RPCS = new Set([
   "CHAT_RESTRICTED",
   "CHAT_GUEST_SEND_FORBIDDEN",
   "CHAT_SEND_PLAIN_FORBIDDEN",
+  // Grup berbayar (Stars per pesan) dan forum dengan topik umum tertutup (produksi 29 Nov 2026).
+  "ALLOW_PAYMENT_REQUIRED",
+  "TOPIC_CLOSED",
 ]);
 
 export const GROUP_SOFT_FAIL_DISABLE_AT = 3;

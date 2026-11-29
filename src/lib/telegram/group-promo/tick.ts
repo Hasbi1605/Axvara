@@ -44,7 +44,8 @@ export const GROUP_PROMO_MIN_TIME_LEFT_MS = 16_000;
 /** Antrean sebuah slot kedaluwarsa bila sumbernya sudah lebih tua dari ini. */
 export const GROUP_PROMO_SLOT_TTL_MS = 4 * 3_600_000;
 /** Post channel yang dianggap "baru terkirim" untuk di-discover. */
-export const GROUP_PROMO_DISCOVER_WINDOW_MS = 6 * 3_600_000;
+// 2 jam: cukup untuk retry kirim channel, tapi slot lama (mis. saat deploy/jeda) tidak ikut menumpuk.
+export const GROUP_PROMO_DISCOVER_WINDOW_MS = 2 * 3_600_000;
 export const GROUP_PROMO_JITTER_MAX_MS = 30_000;
 export const GROUP_PROMO_CHECK_MIN_AGE_MS = 10 * 60_000;
 export const GROUP_PROMO_CHECK_MAX_AGE_MS = 90 * 60_000;
@@ -206,6 +207,11 @@ async function discoverSource(ctx: TickContext, now: Date): Promise<string | und
          (business_date, slot, group_id, variant, status, attempts, next_attempt_at, created_at, updated_at)
        SELECT ?, ?, id, mode, 'pending', 0, ?, ?, ? FROM telegram_promo_groups WHERE enabled=1`,
       businessDate, slot, ctx.nowIso, ctx.nowIso, ctx.nowIso));
+    // Slot baru menggantikan antrean slot lama: tiap grup tidak menerima promo bertumpuk.
+    statements.push(stmt(ctx,
+      `UPDATE telegram_promo_group_deliveries SET status='skipped', error='superseded', updated_at=?
+        WHERE status='pending' AND NOT (business_date=? AND slot=?)`,
+      ctx.nowIso, businessDate, slot));
   }
   // Retensi: sekali per slot baru (indeks UNIQUE/PK berawalan business_date).
   statements.push(

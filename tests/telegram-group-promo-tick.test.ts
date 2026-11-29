@@ -58,7 +58,7 @@ describe("classifyGroupForwardResponse", () => {
     expect(c(409, { rpc: "FLOOD_WAIT", retryAfter: 4000 })).toEqual({ kind: "flood_wait", retryAfter: 4000 });
     expect(c(409, { rpc: "PEER_FLOOD" })).toEqual({ kind: "peer_flood" });
     for (const rpc of ["CHAT_WRITE_FORBIDDEN", "USER_BANNED_IN_CHANNEL", "CHANNEL_PRIVATE", "CHAT_ADMIN_REQUIRED", "USER_NOT_PARTICIPANT",
-      "CHANNEL_INVALID", "CHAT_RESTRICTED", "CHAT_GUEST_SEND_FORBIDDEN", "CHAT_SEND_PLAIN_FORBIDDEN"]) {
+      "CHANNEL_INVALID", "CHAT_RESTRICTED", "CHAT_GUEST_SEND_FORBIDDEN", "CHAT_SEND_PLAIN_FORBIDDEN", "ALLOW_PAYMENT_REQUIRED", "TOPIC_CLOSED"]) {
       expect(c(409, { rpc })).toEqual({ kind: "disable_group", reason: rpc });
     }
     expect(c(409, { rpc: "MESSAGE_TOO_LONG" })).toEqual({ kind: "soft_fail", rpc: "MESSAGE_TOO_LONG" });
@@ -332,7 +332,7 @@ describe("runGroupPromoTick", () => {
   it("en without banner mode (games/pedia) stages with preview disabled", async () => {
     seedFx();
     group("Alpha", "en");
-    seedChannelPost({ slot: "games", bannerMode: "none", html: "🎮 <b>HARGA TOP UP GAME HARI INI</b>\n💎 86 Diamonds — Rp25.300" });
+    seedChannelPost({ slot: "games", bannerMode: "none", html: "🎮 <b>HARGA TOP UP GAME HARI INI</b>\n💎 86 Diamonds — Rp25.300", updatedAt: at(4 * 60 * MIN - 10 * MIN).toISOString() });
     await run(at(4 * 60 * MIN)); // 14.05 WIB: dalam jendela
     const [en] = stagingSends();
     expect(en.link_preview_options).toBeUndefined();
@@ -531,6 +531,28 @@ describe("runGroupPromoTick", () => {
     fx.sql.prepare(`UPDATE telegram_promo_group_deliveries SET status='sending', updated_at=? WHERE group_id=?`).run(new Date(T0.getTime() - 10 * MIN).toISOString(), a.id);
     await run(at(0));
     expect(delivery(a.id)).toMatchObject({ status: "unknown", error: "sending_stale" });
+  });
+
+  it("ignores channel posts older than the 2h discover window", async () => {
+    group("Alpha");
+    seedChannelPost({ updatedAt: new Date(T0.getTime() - 3 * 3_600_000).toISOString() });
+    await run();
+    expect(source()).toBeUndefined();
+    expect(deliveries()).toHaveLength(0);
+  });
+
+  it("a newly discovered slot supersedes pending deliveries of an older slot", async () => {
+    const a = group("Alpha");
+    group("Beta");
+    seedChannelPost({ slot: "games", updatedAt: new Date(T0.getTime() - 30 * MIN).toISOString() });
+    proxyReply = () => ({ status: 429, body: { error: "rate_limited", retryAfter: 3600 } });
+    await run();
+    seedChannelPost({ slot: "pedia" });
+    await run(at(MIN));
+    const rows = deliveries().map((d) => [d.slot, d.status, d.error]);
+    expect(rows.filter((r) => r[0] === "games")).toEqual([["games", "skipped", "superseded"], ["games", "skipped", "superseded"]]);
+    expect(rows.filter((r) => r[0] === "pedia").every((r) => r[1] === "pending" || r[1] === "sending" || r[1] === "sent")).toBe(true);
+    void a;
   });
 
   it("expires pending deliveries once the source is older than 4 hours", async () => {
