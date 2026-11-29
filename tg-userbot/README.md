@@ -92,7 +92,8 @@ update loop/`getDifference`, peer tidak di-resolve lewat storage: input peer cha
 **Sesi kedua wajib:** auth key yang sama dari dua koneksi sekaligus (gramjs service + mtcute) berisiko
 `AUTH_KEY_DUPLICATED` yang mematikan sesi utama (dan forward channel). Owner login sekali lagi dengan
 `scripts/login.mjs --out ~/.axvara-tg-userbot-paid.session` (akun yang sama, perangkat baru), salin ke VPS
-sebagai `session-paid.string` (chmod 600) dan isi `TG_PAID_SESSION_FILE`.
+sebagai `session-paid.string` (chmod 600) dan isi `TG_PAID_SESSION_FILE`. Bila login kedua memakai aplikasi lain,
+isi juga `TG_PAID_API_ID`/`TG_PAID_API_HASH` (default sama dengan `TG_API_ID`/`TG_API_HASH`).
 
 `GET /health` -> `{ ok, ready }`.
 

@@ -154,6 +154,13 @@ async function main() {
       process.exit(1);
     }
   }
+  // Sesi kedua boleh dibuat dengan aplikasi (api_id/hash) lain: pakai pasangan yang sama dengan saat login.
+  const paidApiId = process.env.TG_PAID_API_ID ? Number(process.env.TG_PAID_API_ID) : apiId;
+  const paidApiHash = (process.env.TG_PAID_API_HASH || "").trim() || apiHash;
+  if (!Number.isInteger(paidApiId) || paidApiId <= 0) {
+    log("invalid_env", { name: "TG_PAID_API_ID" });
+    process.exit(1);
+  }
   if (!Number.isInteger(apiId) || apiId <= 0) {
     log("invalid_env", { name: "TG_API_ID" });
     process.exit(1);
@@ -268,8 +275,8 @@ async function main() {
     paidInit ??= (async () => {
       const mod = await import("./paid.mjs");
       const p = mod.createPaidClient({
-        apiId,
-        apiHash,
+        apiId: paidApiId,
+        apiHash: paidApiHash,
         sessionString: mod.readSessionFile(paidSessionFile),
         invokeTimeoutMs: 15_000,
       });
