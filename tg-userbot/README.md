@@ -11,7 +11,7 @@ Tidak ada secret di folder ini. Session, API hash dan state hanya ada di VPS/Mac
 
 ## Batas keamanan
 
-- Allowlist method Telegram: `messages.ForwardMessages` (channel: `dropAuthor: true`; `group_forward`: sesuai kontrak di bawah), `channels.GetMessages` (HANYA `group_check`, baca satu id, tanpa state), `getDialogs` dan `Ping`. Selain itu tidak ada. `Ping` berkala (`TG_KEEPALIVE_MS` default 2 menit) + pre-flight ping (`TG_PING_TIMEOUT_MS` default 3 detik) sebelum menulis `pending`/meneruskan agar soket MTProto yang idle berjam-jam tidak menjadi half-open (gagal ping → `503 userbot_not_ready` + auto-reconnect proaktif sehingga worker aman fallback ke bot tanpa `outcome_unknown`), dan `getDialogs` saat start/reconnect untuk cache access hash (grup tujuan yang belum ada di cache memicu refresh paling sering 1x / 10 menit). Tidak membaca chat dan tidak ada event handler. `invoke(ForwardMessages)` dibatasi 15 detik (`invokeTimeoutMs < TGU_TIMEOUT_MS 20 dtk < Worker 25 dtk`).
+- Allowlist method Telegram: `messages.ForwardMessages` (channel: `dropAuthor: true`; `group_forward`: sesuai kontrak di bawah), `messages.forwardMessages` lewat mtcute (HANYA `group_forward` berbayar `allowPaidStars`, aktif bila `TG_GROUP_MAX_PAID_STARS` > 0; raw call tanpa update loop, storage memori), `channels.GetMessages` (HANYA `group_check`, baca satu id, tanpa state), `getDialogs` dan `Ping`. Selain itu tidak ada. `Ping` berkala (`TG_KEEPALIVE_MS` default 2 menit) + pre-flight ping (`TG_PING_TIMEOUT_MS` default 3 detik) sebelum menulis `pending`/meneruskan agar soket MTProto yang idle berjam-jam tidak menjadi half-open (gagal ping → `503 userbot_not_ready` + auto-reconnect proaktif sehingga worker aman fallback ke bot tanpa `outcome_unknown`), dan `getDialogs` saat start/reconnect untuk cache access hash (grup tujuan yang belum ada di cache memicu refresh paling sering 1x / 10 menit). Tidak membaca chat dan tidak ada event handler. `invoke(ForwardMessages)` dibatasi 15 detik (`invokeTimeoutMs < TGU_TIMEOUT_MS 20 dtk < Worker 25 dtk`).
 - Op channel (tanpa `op`): hanya dari `TG_ALLOW_FROM_CHAT` ke `TG_ALLOW_TO_CHAT` (string persis); selain itu `403 forbidden_chat`.
 - Op grup: sumber hanya `TG_ALLOW_FROM_CHAT` (staging, wajib `dropAuthor:true`) atau `TG_ALLOW_TO_CHAT` (channel, `dropAuthor` bebas). Tujuan harus `-100…`, bukan staging/channel, tidak ada di `TG_GROUP_DENY`, dan berupa supergroup (megagroup) yang diikuti akun menurut cache dialog; selain itu `403 forbidden_chat`. Pacing global `TG_GROUP_MIN_GAP_MS` (default 30000) antar percobaan `group_forward` yang benar-benar memanggil Telegram (`429 rate_limited` + `retryAfter` detik, tanpa `pending`). `PEER_FLOOD` menjeda semua `group_forward` 24 jam; `FLOOD_WAIT` > 300 detik menjeda selama nilainya (`429 group_paused` + `retryAfter`). Jeda disimpan di memori (hilang saat restart) dan tidak pernah memengaruhi op channel maupun `group_check`. Chat id/body tidak dicatat di log.
 - HTTP hanya `127.0.0.1` (cek alamat socket + header `Host`), body maks 4 KB.
@@ -42,9 +42,21 @@ op dibedakan field `op`. Tanpa `op` = forward channel (perilaku lama, tidak beru
 
 ### `op:"group_forward"`
 
-`{ op, fromChatId, messageId, toChatId, idempotencyKey, dropAuthor }` (`dropAuthor` boolean wajib).
-Semantik idempotensi/state sama dengan forward channel (fingerprint memuat `op` + `dropAuthor`:
-kunci yang sama dengan parameter berbeda → `400`).
+`{ op, fromChatId, messageId, toChatId, idempotencyKey, dropAuthor, allowPaidStars? }` (`dropAuthor` boolean wajib).
+Semantik idempotensi/state sama dengan forward channel (fingerprint memuat `op` + `dropAuthor`
++ `allowPaidStars` bila ada: kunci yang sama dengan parameter berbeda → `400`).
+
+`allowPaidStars` (opsional, integer positif aman): untuk grup yang mewajibkan Telegram Stars per
+pesan (`ALLOW_PAYMENT_REQUIRED`). Nilai = batas Stars yang boleh dipotong per forward. Hanya diterima
+bila `allowPaidStars <= TG_GROUP_MAX_PAID_STARS`; selain itu (termasuk `TG_GROUP_MAX_PAID_STARS=0`,
+default) → `400 invalid_request` (detail `paid_stars_not_allowed` hanya di log/exception, bukan body).
+Forward berbayar dijalankan klien mtcute (gramjs 2.26.x = layer 198 belum punya field ini); validasi,
+pacing, jeda `PEER_FLOOD`/`FLOOD_WAIT`, idempotensi `pending` dan klasifikasi error identik dengan
+forward biasa (error RPC mis. `BALANCE_TOO_LOW`/`ALLOW_PAYMENT_REQUIRED` → `409 telegram_rejected` + `rpc`;
+non-RPC/timeout → `502 outcome_unknown`, `pending` tetap). Bila klien mtcute gagal init
+(`paid_client_unavailable`) → `503 userbot_not_ready` tanpa `pending`/pacing. Klien dimuat malas pada
+request berbayar pertama (timeout init 8 dtk, cooldown 60 dtk setelah gagal) sehingga kegagalannya tidak
+memengaruhi jalur gramjs.
 
 | Status | Body |
 |---|---|
@@ -68,8 +80,19 @@ kunci yang sama dengan parameter berbeda → `400`).
 | 409 | `telegram_rejected` + `rpc` |
 | 503 | `userbot_not_ready` (termasuk kegagalan jaringan; aman dicoba ulang) |
 
-Env opsional: `TG_GROUP_DENY` (daftar chat id dipisah koma yang tidak boleh jadi tujuan) dan
-`TG_GROUP_MIN_GAP_MS` (default `30000`).
+Env opsional: `TG_GROUP_DENY` (daftar chat id dipisah koma yang tidak boleh jadi tujuan),
+`TG_GROUP_MIN_GAP_MS` (default `30000`), `TG_GROUP_MAX_PAID_STARS` (default `0` = forward berbayar
+mati; nilai tak valid → proses berhenti saat start) dan `TG_PAID_SESSION_FILE` (WAJIB bila `TG_GROUP_MAX_PAID_STARS > 0`: file sesi login KEDUA
+yang berbeda dari `TG_SESSION_FILE`; kosong/sama → proses berhenti saat start).
+
+Jalur berbayar (`src/paid.mjs`): StringSession gramjs dari `TG_PAID_SESSION_FILE` (sesi kedua) dikonversi dengan `@mtcute/convert`
+(`convertFromGramjsSession`) ke sesi mtcute dengan storage MEMORI (tidak ada sqlite/file sesi baru, tanpa
+update loop/`getDifference`, peer tidak di-resolve lewat storage: input peer channel dibangun dari
+`channelId`+`accessHash` cache gramjs). Timeout invoke sama (15 dtk), tanpa tidur FLOOD_WAIT, tanpa retry internal.
+**Sesi kedua wajib:** auth key yang sama dari dua koneksi sekaligus (gramjs service + mtcute) berisiko
+`AUTH_KEY_DUPLICATED` yang mematikan sesi utama (dan forward channel). Owner login sekali lagi dengan
+`scripts/login.mjs --out ~/.axvara-tg-userbot-paid.session` (akun yang sama, perangkat baru), salin ke VPS
+sebagai `session-paid.string` (chmod 600) dan isi `TG_PAID_SESSION_FILE`.
 
 `GET /health` -> `{ ok, ready }`.
 
@@ -92,6 +115,9 @@ password akun: jangan commit, jangan kirim lewat chat.
 mkdir -p ~/axvara-tg-userbot && cd ~/axvara-tg-userbot
 # salin isi tg-userbot/ (tanpa node_modules) ke sini, lalu:
 npm ci --omit=dev --ignore-scripts   # utf-8-validate opsional gagal compile di t4g.nano; tidak dibutuhkan
+# Jalur berbayar: @mtcute/node mendeklarasikan better-sqlite3 sebagai dependency, tetapi dengan
+# --ignore-scripts binding native TIDAK dibangun dan memang tidak dipakai (storage memori; addon
+# baru dimuat saat `new Database`). Jangan jalankan `npm rebuild better-sqlite3` di VPS.
 cp .env.example .env && chmod 600 .env     # isi TG_API_ID, TG_API_HASH, TG_ALLOW_*
 scp ~/.axvara-tg-userbot.session ec2-user@<vps>:~/axvara-tg-userbot/session.string
 chmod 600 session.string
@@ -99,6 +125,9 @@ which node   # sesuaikan ExecStart di unit bila bukan /usr/bin/node
 sudo cp deploy/axvara-tg-userbot.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now axvara-tg-userbot
 curl -s http://127.0.0.1:8791/health       # {"ok":true,"ready":true}
+# Opsional, forward berbayar: isi TG_GROUP_MAX_PAID_STARS=<batas Stars> di .env lalu restart service.
+# Uji baca-saja (tanpa kirim; hentikan service dulu atau pakai TG_PAID_SESSION_FILE kedua, lihat peringatan):
+#   set -a; . ./.env; set +a; node scripts/paid-smoke.mjs   # -> "ok <nama depan>"
 ```
 
 Setelah itu deploy `wr-proxy` (route `/tgu/forward`, lihat `axvara-wr-proxy/AGENTS.md`).
@@ -111,5 +140,5 @@ Telegram -> Settings -> Devices -> pilih sesi userbot -> Terminate. Lalu
 ## Test
 
 ```bash
-npm test   # node:test, tanpa jaringan/Telegram
+npm test   # node:test, tanpa jaringan/Telegram (termasuk muat modul mtcute + konversi sesi offline)
 ```

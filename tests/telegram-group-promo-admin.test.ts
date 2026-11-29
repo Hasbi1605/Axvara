@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 import { createD1Fixture } from "./helpers/d1-fixture";
 import { createAdminToken, createIdleToken } from "@/lib/auth";
 import { GET, POST } from "@/app/api/admin/telegram/group-promo/route";
-import { GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY, parseGroupPromoPause } from "@/lib/telegram/group-promo/config";
+import { GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY, GROUP_PROMO_STARS_SPENT_KEY, parseGroupPromoPause } from "@/lib/telegram/group-promo/config";
 
 const getChatMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/telegram/api", () => ({ getChat: getChatMock }));
@@ -57,7 +57,9 @@ describe("/api/admin/telegram/group-promo", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const body = await res.json();
-    expect(body.config).toEqual({ enabled: true, slots: { morning: true, games: true, pedia: true, evening: true }, minGapSec: 60 });
+    expect(body.config).toEqual({ enabled: true, slots: { morning: true, games: true, pedia: true, evening: true }, minGapSec: 60, dailyStarsCap: 8 });
+    expect(body.starsSpentToday).toBe(0);
+    expect(body.groups[0].paid_stars).toBe(0);
     expect(body.pause).toBeNull();
     expect(body.businessDate).toBe(todayWib);
     expect(body.groups).toHaveLength(2);
@@ -74,7 +76,7 @@ describe("/api/admin/telegram/group-promo", () => {
     const res = await post(good);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
-    expect(JSON.parse(setting(GROUP_PROMO_CONFIG_KEY)!)).toEqual({ enabled: false, slots: good.slots, minGapSec: 90 });
+    expect(JSON.parse(setting(GROUP_PROMO_CONFIG_KEY)!)).toEqual({ enabled: false, slots: good.slots, minGapSec: 90, dailyStarsCap: 8 });
     expect((await res.json()).config).toMatchObject({ enabled: false, minGapSec: 90 });
     for (const bad of [
       { ...good, minGapSec: 29 }, { ...good, minGapSec: 601 }, { ...good, minGapSec: 60.5 },
@@ -181,5 +183,30 @@ describe("/api/admin/telegram/group-promo", () => {
     expect((await post("{not json")).status).toBeGreaterThanOrEqual(400);
     const big = await post({ action: "pause", hours: 1, pad: "x".repeat(5000) });
     expect(big.status).toBe(413);
+  });
+  it("save_config accepts dailyStarsCap 0-100 and rejects the rest; GET reports spend for today only", async () => {
+    const base = { action: "save_config", enabled: true, slots: { morning: true, games: true, pedia: true, evening: true }, minGapSec: 60 };
+    expect((await post({ ...base, dailyStarsCap: 20 })).status).toBe(200);
+    expect(JSON.parse(setting(GROUP_PROMO_CONFIG_KEY)!).dailyStarsCap).toBe(20);
+    // tanpa dailyStarsCap = nilai tersimpan dipertahankan
+    expect((await post(base)).status).toBe(200);
+    expect(JSON.parse(setting(GROUP_PROMO_CONFIG_KEY)!).dailyStarsCap).toBe(20);
+    for (const bad of [-1, 101, 2.5, "8"]) expect((await post({ ...base, dailyStarsCap: bad })).status).toBe(400);
+    const todayWib = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+    fx.sql.prepare(`INSERT INTO store_settings(key,value) VALUES(?,?)`).run(GROUP_PROMO_STARS_SPENT_KEY, JSON.stringify({ date: todayWib, stars: 6 }));
+    expect((await (await get()).json()).starsSpentToday).toBe(6);
+    fx.sql.prepare(`UPDATE store_settings SET value=? WHERE key=?`).run(JSON.stringify({ date: "2020-01-01", stars: 6 }), GROUP_PROMO_STARS_SPENT_KEY);
+    expect((await (await get()).json()).starsSpentToday).toBe(0);
+  });
+
+  it("update_group sets paid_stars 0-10 only", async () => {
+    const r = addRow("-1001111111", "Alpha");
+    const id = Number(r.lastInsertRowid);
+    expect((await post({ action: "update_group", id, paid_stars: 3 })).status).toBe(200);
+    expect(groups()[0].paid_stars).toBe(3);
+    for (const bad of [-1, 11, 1.5, "2"]) expect((await post({ action: "update_group", id, paid_stars: bad })).status).toBe(400);
+    expect(groups()[0].paid_stars).toBe(3);
+    expect((await post({ action: "update_group", id, paid_stars: 0 })).status).toBe(200);
+    expect(groups()[0].paid_stars).toBe(0);
   });
 });

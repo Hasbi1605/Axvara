@@ -2703,6 +2703,7 @@ CREATE TABLE IF NOT EXISTS restock_card_state (
 );
 
 -- Migration 0174: Telegram group promo (grup tujuan, sumber per slot, antrean kirim).
+-- Migration 0175: telegram_promo_groups.paid_stars (Stars per pesan untuk grup berbayar).
 CREATE TABLE IF NOT EXISTS telegram_promo_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   chat_id TEXT NOT NULL UNIQUE CHECK (chat_id GLOB '-100[0-9]*'),
@@ -2719,7 +2720,8 @@ CREATE TABLE IF NOT EXISTS telegram_promo_groups (
   disabled_reason TEXT,
   auto_switched_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  paid_stars INTEGER NOT NULL DEFAULT 0 CHECK (paid_stars BETWEEN 0 AND 10)
 );
 
 CREATE TABLE IF NOT EXISTS telegram_promo_group_sources (

@@ -12,6 +12,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@mtcute/convert": "0.32.8",
+    "@mtcute/node": "0.32.8",
     "big-integer": "^1.6.48",
     "telegram": "^2.26.22"
   }

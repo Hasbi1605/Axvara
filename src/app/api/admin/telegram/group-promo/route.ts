@@ -10,6 +10,10 @@ import { checkRateLimit } from "@/lib/rateLimit";
 import { getChat } from "@/lib/telegram/api";
 import {
   GROUP_PROMO_CONFIG_KEY,
+  GROUP_PROMO_DAILY_STARS_CAP_MAX,
+  GROUP_PROMO_PAID_STARS_MAX,
+  GROUP_PROMO_STARS_SPENT_KEY,
+  parseStarsSpentToday,
   GROUP_PROMO_MIN_GAP_SEC_MAX,
   GROUP_PROMO_MIN_GAP_SEC_MIN,
   GROUP_PROMO_PAUSE_KEY,
@@ -39,6 +43,7 @@ const saveConfigSchema = z.object({
     morning: z.boolean(), games: z.boolean(), pedia: z.boolean(), evening: z.boolean(),
   }).strict(),
   minGapSec: z.number().int().min(GROUP_PROMO_MIN_GAP_SEC_MIN).max(GROUP_PROMO_MIN_GAP_SEC_MAX),
+  dailyStarsCap: z.number().int().min(0).max(GROUP_PROMO_DAILY_STARS_CAP_MAX).optional(),
 }).strict();
 
 const pauseSchema = z.object({
@@ -62,6 +67,7 @@ const updateGroupSchema = z.object({
   mode: modeSchema.optional(),
   enabled: z.boolean().optional(),
   notes: z.string().trim().max(200).nullable().optional(),
+  paid_stars: z.number().int().min(0).max(GROUP_PROMO_PAID_STARS_MAX).optional(),
 }).strict();
 
 const removeGroupSchema = z.object({
@@ -76,17 +82,19 @@ const UPSERT_SETTING =
 async function loadState(db: DatabaseAccess, now = new Date()) {
   const settings = await db.queryFirst(
     `SELECT (SELECT value FROM store_settings WHERE key=?) AS config,
-            (SELECT value FROM store_settings WHERE key=?) AS pause`,
-    GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY,
+            (SELECT value FROM store_settings WHERE key=?) AS pause,
+            (SELECT value FROM store_settings WHERE key=?) AS stars_spent`,
+    GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY, GROUP_PROMO_STARS_SPENT_KEY,
   );
   const config = parseGroupPromoConfig(settings?.config);
   const parsedPause = parseGroupPromoPause(settings?.pause);
   const pause = parsedPause ? { ...parsedPause, active: isGroupPromoPaused(parsedPause, now.getTime()) } : null;
   const businessDate = wibBusinessDate(now);
+  const starsSpentToday = parseStarsSpentToday(settings?.stars_spent, businessDate);
   const [groups, counts, recent] = await Promise.all([
     db.queryAll(
       `SELECT g.id, g.chat_id, g.username, g.title, g.mode, g.enabled, g.notes, g.last_sent_at, g.last_status,
-              g.last_error, g.consecutive_failures, g.deleted_count, g.disabled_reason, g.auto_switched_at,
+              g.last_error, g.consecutive_failures, g.deleted_count, g.disabled_reason, g.auto_switched_at, g.paid_stars,
               (SELECT COUNT(*) FROM telegram_promo_group_deliveries d WHERE d.group_id=g.id AND d.status='sent') AS sent_total,
               (SELECT COUNT(*) FROM telegram_promo_group_deliveries d WHERE d.group_id=g.id AND d.status IN ('failed','unknown')) AS failed_total
          FROM telegram_promo_groups g ORDER BY g.enabled DESC, g.id`,
@@ -108,7 +116,7 @@ async function loadState(db: DatabaseAccess, now = new Date()) {
     const slot = String(row.slot);
     (today[slot] ??= {})[String(row.status)] = Number(row.n) || 0;
   }
-  return { config, pause, businessDate, groups, today, recent };
+  return { config, pause, businessDate, starsSpentToday, groups, today, recent };
 }
 
 async function saveSetting(db: DatabaseAccess, key: string, value: string) {
@@ -142,7 +150,8 @@ export async function POST(request: NextRequest) {
   if (action === "save_config") {
     const parsed = saveConfigSchema.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error.issues[0]?.message || "Pengaturan tidak valid.");
-    const config: GroupPromoConfig = { enabled: parsed.data.enabled, slots: parsed.data.slots, minGapSec: parsed.data.minGapSec };
+    const config: GroupPromoConfig = { enabled: parsed.data.enabled, slots: parsed.data.slots, minGapSec: parsed.data.minGapSec,
+      dailyStarsCap: parsed.data.dailyStarsCap ?? parseGroupPromoConfig((await db.queryFirst(`SELECT value FROM store_settings WHERE key=?`, GROUP_PROMO_CONFIG_KEY))?.value).dailyStarsCap };
     await saveSetting(db, GROUP_PROMO_CONFIG_KEY, JSON.stringify(config));
     return done();
   }
@@ -200,14 +209,15 @@ export async function POST(request: NextRequest) {
   if (action === "update_group") {
     const parsed = updateGroupSchema.safeParse(raw);
     if (!parsed.success) return invalid("Data grup tidak valid.");
-    const { id, mode, enabled, notes } = parsed.data;
-    if (mode === undefined && enabled === undefined && notes === undefined) return invalid("Tidak ada perubahan.");
+    const { id, mode, enabled, notes, paid_stars: paidStars } = parsed.data;
+    if (mode === undefined && enabled === undefined && notes === undefined && paidStars === undefined) return invalid("Tidak ada perubahan.");
     const group = await db.queryFirst(`SELECT id FROM telegram_promo_groups WHERE id=?`, id);
     if (!group) return json({ error: "Grup tidak ditemukan." }, 404);
     const sets: string[] = ["updated_at=?"];
     const params: unknown[] = [nowIso];
     if (mode !== undefined) { sets.push("mode=?"); params.push(mode); }
     if (notes !== undefined) { sets.push("notes=?"); params.push(notes || null); }
+    if (paidStars !== undefined) { sets.push("paid_stars=?"); params.push(paidStars); }
     if (enabled === true) sets.push("enabled=1", "disabled_reason=NULL", "consecutive_failures=0");
     if (enabled === false) { sets.push("enabled=0", "disabled_reason=?"); params.push("admin"); }
     const d1 = db.getD1()!;

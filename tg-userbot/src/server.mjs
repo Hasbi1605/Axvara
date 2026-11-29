@@ -4,7 +4,9 @@
 //     belum ada di cache) untuk cache access hash dan verifikasi megagroup,
 // (b) Ping berkala/pre-flight untuk menjaga koneksi MTProto tidak stale,
 // (c) messages.ForwardMessages lewat forward.mjs, dan
-// (d) channels.GetMessages untuk SATU id (hanya op group_check, baca-saja).
+// (d) channels.GetMessages untuk SATU id (hanya op group_check, baca-saja), dan
+// (e) messages.forwardMessages via mtcute (src/paid.mjs) HANYA untuk group_forward
+//     berbayar (`allowPaidStars`) bila TG_GROUP_MAX_PAID_STARS > 0; dimuat malas.
 import http from "node:http";
 import fs from "node:fs";
 import telegram from "telegram";
@@ -130,6 +132,28 @@ async function main() {
     ? Math.max(0, Number(process.env.TG_GROUP_MIN_GAP_MS))
     : 30_000;
   const port = Number(process.env.TG_USERBOT_PORT || 8791);
+  const rawMaxPaid = process.env.TG_GROUP_MAX_PAID_STARS;
+  const maxPaidStars = rawMaxPaid === undefined || rawMaxPaid === "" ? 0 : Number(rawMaxPaid);
+  if (!Number.isSafeInteger(maxPaidStars) || maxPaidStars < 0) {
+    log("invalid_env", { name: "TG_GROUP_MAX_PAID_STARS" });
+    process.exit(1);
+  }
+  // Jalur berbayar WAJIB memakai sesi login kedua: auth key yang sama dipakai dua
+  // klien bersamaan berisiko AUTH_KEY_DUPLICATED (Telegram mematikan sesi utama).
+  const paidSessionFile = (process.env.TG_PAID_SESSION_FILE || "").trim();
+  if (maxPaidStars > 0) {
+    let samePaidSession = !paidSessionFile;
+    try {
+      if (!samePaidSession) samePaidSession = fs.realpathSync(paidSessionFile) === fs.realpathSync(sessionFile)
+        || fs.readFileSync(paidSessionFile, "utf8").trim() === fs.readFileSync(sessionFile, "utf8").trim();
+    } catch {
+      samePaidSession = true;
+    }
+    if (samePaidSession) {
+      log("invalid_env", { name: "TG_PAID_SESSION_FILE", reason: "must_be_separate_session" });
+      process.exit(1);
+    }
+  }
   if (!Number.isInteger(apiId) || apiId <= 0) {
     log("invalid_env", { name: "TG_API_ID" });
     process.exit(1);
@@ -231,6 +255,39 @@ async function main() {
     }
   }
 
+  // Klien berbayar (mtcute): dimuat malas pada request berbayar pertama; kegagalan init
+  // TIDAK memengaruhi jalur gramjs (request berbayar dijawab 503 paid_client_unavailable).
+  const PAID_INIT_TIMEOUT_MS = 8_000;
+  const PAID_RETRY_COOLDOWN_MS = 60_000;
+  let paid = null; // { invokePaidForward, destroy }
+  let paidInit = null;
+  let paidFailedAt = 0;
+  const preparePaid = async () => {
+    if (paid) return;
+    if (Date.now() - paidFailedAt < PAID_RETRY_COOLDOWN_MS) throw new Error("paid_cooldown");
+    paidInit ??= (async () => {
+      const mod = await import("./paid.mjs");
+      const p = mod.createPaidClient({
+        apiId,
+        apiHash,
+        sessionString: mod.readSessionFile(paidSessionFile),
+        invokeTimeoutMs: 15_000,
+      });
+      try {
+        await p.start();
+      } catch (e) {
+        await p.destroy();
+        throw e;
+      }
+      paid = p;
+    })().catch((e) => {
+      paidFailedAt = Date.now();
+      log("paid_init_failed", { error: String(e?.text ?? e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
+      throw e;
+    }).finally(() => { paidInit = null; });
+    await withTimeout(paidInit, PAID_INIT_TIMEOUT_MS, "paid_init_timeout");
+  };
+
   const isReady = () => ready && client.connected === true;
   const forwarder = createForwarder({
     invoke: (request) => client.invoke(request),
@@ -244,6 +301,9 @@ async function main() {
     resolveGroup,
     groupDeny,
     groupMinGapMs,
+    maxPaidStars,
+    invokePaidForward: maxPaidStars > 0 ? (args) => paid.invokePaidForward(args) : null,
+    preparePaid: maxPaidStars > 0 ? preparePaid : null,
   });
 
   const server = createServer({ forwarder, isReady });
@@ -271,6 +331,7 @@ async function main() {
     clearInterval(keepaliveTimer);
     server.close();
     try { await client.disconnect(); } catch { /* abaikan */ }
+    if (paid) await paid.destroy();
     process.exit(0);
   };
   process.on("SIGTERM", shutdown);

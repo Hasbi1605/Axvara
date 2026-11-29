@@ -28,10 +28,12 @@ import {
   GROUP_PROMO_LAST_SENT_KEY,
   GROUP_PROMO_PAUSE_KEY,
   GROUP_PROMO_SLOTS,
+  GROUP_PROMO_STARS_SPENT_KEY,
   groupIdempotencyKey,
   isGroupPromoPaused,
   parseGroupPromoConfig,
   parseGroupPromoPause,
+  parseStarsSpentToday,
   wibBusinessDate,
   type GroupPromoConfig,
   type GroupPromoSlot,
@@ -80,6 +82,8 @@ type TickContext = {
   config: GroupPromoConfig;
   userbot: NonNullable<ReturnType<typeof getUserbotConfig>>;
   random: () => number;
+  /** Stars yang sudah dibelanjakan hari ini (WIB), dibaca sekali di awal tick. */
+  starsSpentToday: number;
 };
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -321,7 +325,7 @@ async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupP
 // ---------------------------------------------------------------------------
 
 const PICK_SQL = `SELECT d.id AS delivery_id, d.business_date, d.slot, d.group_id, d.variant, d.attempts,
-         g.chat_id, g.title, g.consecutive_failures,
+         g.chat_id, g.title, g.consecutive_failures, g.paid_stars,
          s.channel_chat_id, s.channel_message_id, s.channel_html, s.banner_url,
          s.staging_text_id, s.staging_en_id, s.staging_en_text_id, s.en_status
     FROM telegram_promo_group_deliveries d
@@ -332,6 +336,12 @@ const PICK_SQL = `SELECT d.id AS delivery_id, d.business_date, d.slot, d.group_i
 
 function setLastSentStatement(ctx: TickContext): D1Statement {
   return stmt(ctx, SETTING_UPSERT, GROUP_PROMO_LAST_SENT_KEY, ctx.nowIso);
+}
+
+/** Catat belanja Stars (hari WIB) — konservatif: dihitung juga untuk hasil 'unknown'. */
+function starsSpendStatement(ctx: TickContext, paidStars: number): D1Statement {
+  return stmt(ctx, SETTING_UPSERT, GROUP_PROMO_STARS_SPENT_KEY,
+    JSON.stringify({ date: wibBusinessDate(new Date(ctx.nowMs)), stars: ctx.starsSpentToday + paidStars }));
 }
 
 function pauseStatement(ctx: TickContext, seconds: number, reason: string): D1Statement {
@@ -360,6 +370,14 @@ async function sendOne(ctx: TickContext): Promise<string> {
   const title = clip(str(row.title), 60);
   const businessDate = str(row.business_date);
   const slot = str(row.slot);
+  const paidStars = Math.max(0, Math.floor(num(row.paid_stars)));
+
+  if (paidStars > 0 && ctx.starsSpentToday + paidStars > ctx.config.dailyStarsCap) {
+    await ctx.db.execRun(
+      `UPDATE telegram_promo_group_deliveries SET status='skipped', error='stars_cap_reached', updated_at=? WHERE id=?`,
+      ctx.nowIso, deliveryId);
+    return "stars_cap_reached";
+  }
 
   let fromChatId = ctx.userbot.stagingChatId;
   let messageId = str(row.channel_message_id);
@@ -406,11 +424,12 @@ async function sendOne(ctx: TickContext): Promise<string> {
     toChatId: str(row.chat_id),
     idempotencyKey: groupIdempotencyKey(businessDate, slot, groupId, variant),
     dropAuthor,
+    ...(paidStars > 0 ? { allowPaidStars: paidStars } : {}),
   });
   const action: ForwardAction = "error" in result
     ? { kind: "unknown", reason: result.error === "timeout" ? "fetch_timeout" : "fetch_error" }
     : classifyGroupForwardResponse(result.status, result.body, variant);
-  await applyForwardAction(ctx, row, action, { deliveryId, groupId, variant, title });
+  await applyForwardAction(ctx, row, action, { deliveryId, groupId, variant, title, paidStars });
   return action.kind;
 }
 
@@ -418,9 +437,9 @@ async function applyForwardAction(
   ctx: TickContext,
   row: Row,
   action: ForwardAction,
-  info: { deliveryId: number; groupId: number; variant: GroupPromoVariant; title: string },
+  info: { deliveryId: number; groupId: number; variant: GroupPromoVariant; title: string; paidStars: number },
 ): Promise<void> {
-  const { deliveryId, groupId, variant, title } = info;
+  const { deliveryId, groupId, variant, title, paidStars } = info;
   const now = ctx.nowIso;
   const label = escapeAlert(title);
   const retryAt = (seconds: number) => iso(ctx.nowMs + seconds * 1000);
@@ -444,6 +463,7 @@ async function applyForwardAction(
               SET last_sent_at=?, last_status='sent', last_error=NULL, consecutive_failures=0, updated_at=? WHERE id=?`,
           now, now, groupId),
         setLastSentStatement(ctx),
+        ...(paidStars > 0 ? [starsSpendStatement(ctx, paidStars)] : []),
       ]);
       return;
 
@@ -497,7 +517,19 @@ async function applyForwardAction(
         ...disableGroupStatements(ctx, groupId, action.reason),
         setLastSentStatement(ctx),
       ]);
-      await sendChannelAdminAlert(`⚠️ Grup "${label}" dinonaktifkan dari share promo (${escapeAlert(action.reason)}).`);
+      await sendChannelAdminAlert(
+        action.reason === "ALLOW_PAYMENT_REQUIRED" && paidStars > 0
+          ? `⚠️ Grup "${label}" dinonaktifkan dari share promo: harga Stars grup melebihi batas ${paidStars} Stars/pesan (ALLOW_PAYMENT_REQUIRED). Naikkan "Bayar Stars/pesan" bila sesuai.`
+          : `⚠️ Grup "${label}" dinonaktifkan dari share promo (${escapeAlert(action.reason)}).`);
+      return;
+
+    case "stars_balance_low":
+      await ctx.d1.batch([
+        stmt(ctx, `UPDATE telegram_promo_group_deliveries SET status='failed', error=?, updated_at=? WHERE id=?`, "STARS_BALANCE_LOW", now, deliveryId),
+        ...disableGroupStatements(ctx, groupId, "STARS_BALANCE_LOW"),
+        setLastSentStatement(ctx),
+      ]);
+      await sendChannelAdminAlert(`⚠️ Saldo Stars Axvara Support habis/kurang — topup lalu aktifkan lagi grup ${label}.`);
       return;
 
     case "soft_fail": {
@@ -550,6 +582,7 @@ async function applyForwardAction(
         stmt(ctx, `UPDATE telegram_promo_group_deliveries SET status='unknown', error=?, updated_at=? WHERE id=?`, action.reason, now, deliveryId),
         groupNote("unknown", action.reason),
         setLastSentStatement(ctx),
+        ...(paidStars > 0 ? [starsSpendStatement(ctx, paidStars)] : []),
       ]);
       return;
   }
@@ -635,14 +668,16 @@ export async function runGroupPromoTick(
     const state = await db.queryFirst(
       `SELECT (SELECT value FROM store_settings WHERE key=?) AS config,
               (SELECT value FROM store_settings WHERE key=?) AS pause,
-              (SELECT value FROM store_settings WHERE key=?) AS last_sent`,
-      GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY, GROUP_PROMO_LAST_SENT_KEY,
+              (SELECT value FROM store_settings WHERE key=?) AS last_sent,
+              (SELECT value FROM store_settings WHERE key=?) AS stars_spent`,
+      GROUP_PROMO_CONFIG_KEY, GROUP_PROMO_PAUSE_KEY, GROUP_PROMO_LAST_SENT_KEY, GROUP_PROMO_STARS_SPENT_KEY,
     );
     const config = parseGroupPromoConfig(state?.config);
     if (!config.enabled) return { skipped: "disabled" };
     const paused = isGroupPromoPaused(parseGroupPromoPause(state?.pause), nowMs);
     const ctx: TickContext = {
       db, d1, nowMs, nowIso: iso(nowMs), config, userbot, random: options.random ?? Math.random,
+      starsSpentToday: parseStarsSpentToday(state?.stars_spent, wibBusinessDate(now)),
     };
     if (paused) summary.paused = true;
 

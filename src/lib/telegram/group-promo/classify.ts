@@ -38,6 +38,7 @@ export type ForwardAction =
   | { kind: "flood_wait"; retryAfter: number }
   | { kind: "peer_flood" }
   | { kind: "disable_group"; reason: string }
+  | { kind: "stars_balance_low"; rpc: string }
   | { kind: "soft_fail"; rpc: string }
   | { kind: "rate_limited"; retryAfter: number }
   | { kind: "group_paused"; retryAfter: number }
@@ -82,6 +83,7 @@ export function classifyGroupForwardResponse(
     if (rpc.startsWith("SLOWMODE_WAIT")) return { kind: "slowmode", retryAfter: retryAfterOf(data, 60) };
     if (rpc.startsWith("FLOOD_WAIT")) return { kind: "flood_wait", retryAfter: retryAfterOf(data, 60) };
     if (rpc === "PEER_FLOOD") return { kind: "peer_flood" };
+    if (/BALANCE|STARS/.test(rpc)) return { kind: "stars_balance_low", rpc };
     if (DISABLE_GROUP_RPCS.has(rpc)) return { kind: "disable_group", reason: rpc };
     return { kind: "soft_fail", rpc: rpc || "telegram_rejected" };
   }

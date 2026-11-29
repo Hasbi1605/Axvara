@@ -9,7 +9,7 @@ import { AsyncConfirmDialog } from "@/components/ui/ConfirmDialog";
 type Slot = "morning" | "games" | "pedia" | "evening";
 type Mode = "forward" | "text" | "en" | "en_text";
 
-interface PromoConfig { enabled: boolean; slots: Record<Slot, boolean>; minGapSec: number }
+interface PromoConfig { enabled: boolean; slots: Record<Slot, boolean>; minGapSec: number; dailyStarsCap?: number }
 interface PromoPause { until: string; reason: string; active: boolean }
 interface PromoGroup {
   id: number;
@@ -26,6 +26,7 @@ interface PromoGroup {
   deleted_count: number;
   disabled_reason: string | null;
   auto_switched_at: string | null;
+  paid_stars?: number;
   sent_total?: number;
   failed_total?: number;
 }
@@ -44,6 +45,7 @@ interface PromoState {
   config: PromoConfig;
   pause: PromoPause | null;
   businessDate: string;
+  starsSpentToday: number;
   groups: PromoGroup[];
   today: Record<string, Record<string, number>>;
   recent: PromoDelivery[];
@@ -111,6 +113,7 @@ function normalizeState(data: unknown): PromoState | null {
     config: d.config,
     pause: d.pause ?? null,
     businessDate: d.businessDate ?? "",
+    starsSpentToday: Number(d.starsSpentToday) || 0,
     groups: d.groups,
     today: d.today ?? {},
     recent: Array.isArray(d.recent) ? d.recent : [],
@@ -127,6 +130,8 @@ export default function GroupPromoManager() {
   const [enabled, setEnabled] = useState(true);
   const [slots, setSlots] = useState<Record<Slot, boolean>>({ morning: true, games: true, pedia: true, evening: true });
   const [minGap, setMinGap] = useState("60");
+  const [starsCap, setStarsCap] = useState("8");
+  const [starDrafts, setStarDrafts] = useState<Record<number, string>>({});
   const [pauseHours, setPauseHours] = useState("6");
 
   const [filter, setFilter] = useState<Filter>("all");
@@ -143,7 +148,9 @@ export default function GroupPromoManager() {
     setEnabled(next.config.enabled);
     setSlots({ ...next.config.slots });
     setMinGap(String(next.config.minGapSec));
+    setStarsCap(String(next.config.dailyStarsCap ?? 8));
     setNoteDrafts({});
+    setStarDrafts({});
   }, []);
 
   const load = useCallback(async () => {
@@ -194,8 +201,22 @@ export default function GroupPromoManager() {
   const gapNumber = Number(minGap);
   const gapValid = Number.isInteger(gapNumber) && gapNumber >= 30 && gapNumber <= 600;
 
+  const capNumber = Number(starsCap);
+  const capValid = starsCap.trim() !== "" && Number.isInteger(capNumber) && capNumber >= 0 && capNumber <= 100;
+
+  const commitStars = (g: PromoGroup) => {
+    const draft = starDrafts[g.id];
+    if (draft === undefined) return;
+    const n = Number(draft);
+    if (draft.trim() === "" || !Number.isInteger(n) || n < 0 || n > 10 || n === Number(g.paid_stars ?? 0)) {
+      setStarDrafts((prev) => { const { [g.id]: _drop, ...rest } = prev; return rest; });
+      return;
+    }
+    void mutate(`stars-${g.id}`, { action: "update_group", id: g.id, paid_stars: n }, `Stars/pesan ${g.title} disimpan.`);
+  };
+
   const saveConfig = () =>
-    void mutate("config", { action: "save_config", enabled, slots, minGapSec: gapNumber }, "Pengaturan share promo disimpan.");
+    void mutate("config", { action: "save_config", enabled, slots, minGapSec: gapNumber, dailyStarsCap: capNumber }, "Pengaturan share promo disimpan.");
 
   const submitAdd = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -292,11 +313,20 @@ export default function GroupPromoManager() {
                 <Input type="number" min={30} max={600} step={1} inputMode="numeric" className="w-40" value={minGap}
                   disabled={busy} onChange={(e) => setMinGap(e.target.value)} />
               </Label>
-              <Button size="sm" disabled={busy || !gapValid} onClick={saveConfig}>
+              <Label className="grid gap-2">
+                Batas Stars harian (0–100)
+                <Input type="number" min={0} max={100} step={1} inputMode="numeric" className="w-40" value={starsCap}
+                  disabled={busy} onChange={(e) => setStarsCap(e.target.value)} />
+              </Label>
+              <Button size="sm" disabled={busy || !gapValid || !capValid} onClick={saveConfig}>
                 {pending === "config" ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Save aria-hidden="true" />} Simpan
               </Button>
             </div>
             {!gapValid && <p role="alert" className="mt-2 text-xs text-admin-danger">Jeda harus bilangan bulat 30–600 detik.</p>}
+            {!capValid && <p role="alert" className="mt-2 text-xs text-admin-danger">Batas Stars harus bilangan bulat 0–100.</p>}
+            <p className="mt-2 text-xs text-admin-muted" data-testid="stars-today">
+              Stars hari ini: {state.starsSpentToday} / {state.config.dailyStarsCap ?? 8}
+            </p>
             <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-admin-border pt-3">
               <Label className="grid gap-2">
                 Durasi jeda darurat
@@ -370,6 +400,7 @@ export default function GroupPromoManager() {
                         </a>
                       ) : <p className="font-mono text-xs text-admin-muted">{g.chat_id}</p>}
                       <div className="mt-1 flex flex-wrap gap-1">
+                        {Number(g.paid_stars) > 0 && <Badge variant="warning">⭐ {g.paid_stars}/pesan</Badge>}
                         {g.disabled_reason && <Badge variant="destructive">Nonaktif: {g.disabled_reason}</Badge>}
                         {g.auto_switched_at && <Badge variant="warning">Mode dialihkan otomatis</Badge>}
                         {Number(g.deleted_count) > 0 && <Badge variant="warning">Dihapus {g.deleted_count} kali</Badge>}
@@ -382,10 +413,20 @@ export default function GroupPromoManager() {
                         {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </NativeSelect>
                     </Label>
+                    <div className="grid gap-2">
+                    <Label className="grid gap-1 text-xs">
+                      Bayar Stars/pesan
+                      <Input type="number" min={0} max={10} step={1} inputMode="numeric" className="w-24" disabled={busy}
+                        value={starDrafts[g.id] ?? String(g.paid_stars ?? 0)}
+                        onChange={(e) => setStarDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                        onBlur={() => commitStars(g)}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitStars(g); } }} />
+                    </Label>
                     <div className="flex items-center gap-2">
                       <Switch aria-label={`Aktifkan ${g.title}`} checked={isEnabled(g)} disabled={busy}
                         onCheckedChange={(checked) => void mutate(`enabled-${g.id}`, { action: "update_group", id: g.id, enabled: checked }, `${g.title} ${checked ? "diaktifkan" : "dinonaktifkan"}.`)} />
                       <span className="text-xs text-admin-muted">{isEnabled(g) ? "Aktif" : "Nonaktif"}</span>
+                    </div>
                     </div>
                     <div className="min-w-0 space-y-1 text-xs text-admin-muted">
                       <p>Terakhir kirim: {relativeWib(g.last_sent_at)}</p>

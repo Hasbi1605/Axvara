@@ -2,6 +2,8 @@
 // Client Telegram diinjeksi (`invoke`, `resolvePeer`) agar bisa diuji dengan fake.
 // Allowlist method Telegram yang dipakai: messages.ForwardMessages, channels.GetMessages
 // (hanya op group_check, baca-saja), getDialogs (di server.mjs) dan Ping.
+// Forward grup berbayar (`allowPaidStars`) dijalankan lewat `invokePaidForward`
+// yang diinjeksi (mtcute, src/paid.mjs); modul ini tetap murni dan bisa diuji.
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -47,9 +49,14 @@ function validate({ fromChatId, messageId, toChatId, idempotencyKey } = {}) {
   if (typeof idempotencyKey !== "string" || !KEY_RE.test(idempotencyKey)) throw new ForwardError("invalid_request", { detail: "idempotencyKey" });
 }
 
-function validateGroupForward(input) {
+function validateGroupForward(input, maxPaidStars = 0) {
   validate(input);
   if (typeof input.dropAuthor !== "boolean") throw new ForwardError("invalid_request", { detail: "dropAuthor" });
+  if (input.allowPaidStars !== undefined) {
+    const n = input.allowPaidStars;
+    if (!Number.isSafeInteger(n) || n <= 0) throw new ForwardError("invalid_request", { detail: "allowPaidStars" });
+    if (!(maxPaidStars > 0) || n > maxPaidStars) throw new ForwardError("invalid_request", { detail: "paid_stars_not_allowed" });
+  }
 }
 
 function validateGroupCheck({ chatId, messageId } = {}) {
@@ -76,12 +83,13 @@ export function withTimeout(promise, ms, label = "timeout") {
 
 /** Ambil id pesan baru di channel dari hasil Updates; null bila tak ditemukan. */
 export function extractMessageId(result, randomId) {
+  // Mendukung bentuk gramjs (`className`) dan mtcute (`_` camelCase, TL mentah).
   const updates = Array.isArray(result?.updates) ? result.updates : result?.update ? [result.update] : [];
   for (const u of updates) {
-    if (u?.className === "UpdateNewChannelMessage" && Number.isInteger(u.message?.id)) return u.message.id;
+    if ((u?.className === "UpdateNewChannelMessage" || u?._ === "updateNewChannelMessage") && Number.isInteger(u.message?.id)) return u.message.id;
   }
   for (const u of updates) {
-    if (u?.className === "UpdateMessageID" && Number.isInteger(u.id) && String(u.randomId) === String(randomId)) return u.id;
+    if ((u?.className === "UpdateMessageID" || u?._ === "updateMessageID") && Number.isInteger(u.id) && String(u.randomId) === String(randomId)) return u.id;
   }
   return null;
 }
@@ -89,6 +97,15 @@ export function extractMessageId(result, randomId) {
 /** Klasifikasi error invoke: { rpc, retryAfter } bila RPC error pasti-ditolak, else null. */
 function classifyRpcError(err) {
   if (!err || typeof err !== "object") return null;
+  // RpcError mtcute: { code, text } (mis. text "FLOOD_WAIT_%d" + seconds); samakan ke bentuk gramjs.
+  if (typeof err.errorMessage !== "string" && typeof err.text === "string" && typeof err.code === "number"
+    && /^Telegram API error/.test(String(err.message ?? ""))) {
+    const amount = [err.seconds, err.duration].find((v) => typeof v === "number");
+    const text = err.text.includes("%d")
+      ? (amount !== undefined ? err.text.replace("%d", String(amount)) : err.text.replace(/_?%d/, ""))
+      : err.text;
+    err = { errorMessage: text, code: err.code };
+  }
   const isRpc = typeof err.errorMessage === "string" || (typeof err.seconds === "number" && err.name?.includes("Flood"));
   if (!isRpc) return null; // bukan jawaban RPC (jaringan/timeout/internal) → hasil tak pasti
   if (typeof err.code === "number" && err.code >= 500) return null; // server error: tak pasti
@@ -140,6 +157,9 @@ export function createForwarder({
   resolveGroup = null,
   groupDeny = [],
   groupMinGapMs = DEFAULT_GROUP_MIN_GAP_MS,
+  maxPaidStars = 0,
+  invokePaidForward = null,
+  preparePaid = null,
 }) {
   if (typeof invoke !== "function" || typeof resolvePeer !== "function") throw new Error("invoke_and_resolvePeer_required");
   if (!CHAT_ID_RE.test(String(allowFrom)) || !CHAT_ID_RE.test(String(allowTo))) throw new Error("allow_chat_invalid");
@@ -212,7 +232,7 @@ export function createForwarder({
   }
 
   /** Bagian bersama: tulis pending, panggil ForwardMessages, catat done. */
-  async function runForward({ dropAuthor, fromPeer, toPeer, messageId, idempotencyKey, fingerprint, gate, onAttempt, onRejected }) {
+  async function runForward({ dropAuthor, fromPeer, toPeer, messageId, idempotencyKey, fingerprint, gate, onAttempt, onRejected, allowPaidStars }) {
     // Server tidak boleh memproses dua request kunci sama bersamaan: cek ulang
     // setelah await (resolvePeer/ping) sebelum menulis pending.
     if (state.has(idempotencyKey)) throw new ForwardError("outcome_unknown", { detail: "concurrent_attempt" });
@@ -230,17 +250,16 @@ export function createForwarder({
     let result;
     if (onAttempt) onAttempt();
     try {
-      result = await withTimeout(
-        invoke(new Api.messages.ForwardMessages({
+      const call = allowPaidStars !== undefined
+        ? Promise.resolve().then(() => invokePaidForward({ fromPeer, toPeer, messageId, randomId, dropAuthor, allowPaidStars }))
+        : invoke(new Api.messages.ForwardMessages({
           dropAuthor,
           fromPeer,
           toPeer,
           id: [messageId],
           randomId: [randomId],
-        })),
-        invokeTimeoutMs,
-        "invoke_timeout",
-      );
+        }));
+      result = await withTimeout(call, invokeTimeoutMs, "invoke_timeout");
     } catch (err) {
       const rejected = classifyRpcError(err);
       if (rejected) {
@@ -287,13 +306,13 @@ export function createForwarder({
   }
 
   async function groupForward(input) {
-    validateGroupForward(input);
-    const { fromChatId, messageId, toChatId, idempotencyKey, dropAuthor } = input;
+    validateGroupForward(input, maxPaidStars);
+    const { fromChatId, messageId, toChatId, idempotencyKey, dropAuthor, allowPaidStars } = input;
     if (fromChatId !== allowFrom && fromChatId !== allowTo) throw new ForwardError("forbidden_chat");
     if (fromChatId === allowFrom && dropAuthor !== true) throw new ForwardError("invalid_request", { detail: "dropAuthor_required_from_staging" });
     if (toChatId === allowFrom || toChatId === allowTo || denySet.has(toChatId)) throw new ForwardError("forbidden_chat");
 
-    const fingerprint = `group_forward:${fromChatId}:${messageId}:${toChatId}:${dropAuthor}`;
+    const fingerprint = `group_forward:${fromChatId}:${messageId}:${toChatId}:${dropAuthor}${allowPaidStars !== undefined ? `:paid${allowPaidStars}` : ""}`;
     const prior = state.get(idempotencyKey);
     if (prior) {
       if (prior.fp !== fingerprint) throw new ForwardError("invalid_request", { detail: "idempotencyKey_reused" });
@@ -312,7 +331,19 @@ export function createForwarder({
       throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
     }
     await preflightPing();
+    if (allowPaidStars !== undefined) {
+      // Klien berbayar (mtcute) harus siap SEBELUM menulis pending: kegagalan = belum ada yang terkirim.
+      if (typeof invokePaidForward !== "function") throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+      if (typeof preparePaid === "function") {
+        try {
+          await preparePaid();
+        } catch {
+          throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+        }
+      }
+    }
     return runForward({
+      allowPaidStars,
       dropAuthor,
       fromPeer,
       toPeer,

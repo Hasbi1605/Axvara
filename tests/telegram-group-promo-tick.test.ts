@@ -61,6 +61,9 @@ describe("classifyGroupForwardResponse", () => {
       "CHANNEL_INVALID", "CHAT_RESTRICTED", "CHAT_GUEST_SEND_FORBIDDEN", "CHAT_SEND_PLAIN_FORBIDDEN", "ALLOW_PAYMENT_REQUIRED", "TOPIC_CLOSED"]) {
       expect(c(409, { rpc })).toEqual({ kind: "disable_group", reason: rpc });
     }
+    for (const rpc of ["BALANCE_TOO_LOW", "STARS_BALANCE_TOO_LOW", "BOT_STARS_NOT_ENOUGH"]) {
+      expect(c(409, { rpc })).toEqual({ kind: "stars_balance_low", rpc });
+    }
     expect(c(409, { rpc: "MESSAGE_TOO_LONG" })).toEqual({ kind: "soft_fail", rpc: "MESSAGE_TOO_LONG" });
     expect(c(409, {})).toEqual({ kind: "soft_fail", rpc: "telegram_rejected" });
     expect(c(429, { error: "rate_limited", retryAfter: 20 })).toEqual({ kind: "rate_limited", retryAfter: 20 });
@@ -87,10 +90,13 @@ describe("classifyGroupForwardResponse", () => {
   });
 
   it("parses config/pause defensively", () => {
-    expect(parseGroupPromoConfig(null)).toEqual({ enabled: true, slots: { morning: true, games: true, pedia: true, evening: true }, minGapSec: 60 });
+    expect(parseGroupPromoConfig(null)).toEqual({ enabled: true, slots: { morning: true, games: true, pedia: true, evening: true }, minGapSec: 60, dailyStarsCap: 8 });
     expect(parseGroupPromoConfig("{bad")).toMatchObject({ enabled: true });
     expect(parseGroupPromoConfig(JSON.stringify({ enabled: false, slots: { pedia: false }, minGapSec: 5 })))
-      .toEqual({ enabled: false, slots: { morning: true, games: true, pedia: false, evening: true }, minGapSec: 30 });
+      .toEqual({ enabled: false, slots: { morning: true, games: true, pedia: false, evening: true }, minGapSec: 30, dailyStarsCap: 8 });
+    expect(parseGroupPromoConfig(JSON.stringify({ dailyStarsCap: 500 })).dailyStarsCap).toBe(100);
+    expect(parseGroupPromoConfig(JSON.stringify({ dailyStarsCap: 0 })).dailyStarsCap).toBe(0);
+    expect(parseGroupPromoConfig(JSON.stringify({ dailyStarsCap: "x" })).dailyStarsCap).toBe(8);
     expect(parseGroupPromoPause('{"until":"2026-11-30T00:00:00Z","reason":"flood wait!"}')).toEqual({ until: "2026-11-30T00:00:00.000Z", reason: "flood wait" });
     expect(parseGroupPromoPause('{"until":"nope"}')).toBeNull();
     expect(parseGroupPromoPause(null)).toBeNull();
@@ -115,6 +121,22 @@ describe("migration 0174", () => {
         .toMatchObject({ enabled: true, minGapSec: 60 });
       expect(() => fx.sql.prepare(`INSERT INTO telegram_promo_groups(chat_id,title,mode,created_at,updated_at) VALUES('12345','x','forward','a','b')`).run()).toThrow();
       expect(() => fx.sql.prepare(`INSERT INTO telegram_promo_groups(chat_id,title,mode,created_at,updated_at) VALUES('-100999','x','bogus','a','b')`).run()).toThrow();
+    } finally { fx.close(); }
+  });
+});
+
+describe("migration 0175", () => {
+  it("adds paid_stars (default 0, 0-10) and prices Gemini GPT Upgrade at 2 Stars while keeping it disabled", () => {
+    const fx = createD1Fixture();
+    try {
+      fx.sql.exec("DROP TABLE telegram_promo_group_deliveries; DROP TABLE telegram_promo_groups;");
+      fx.sql.exec(fs.readFileSync("drizzle/migrations/0174_telegram_group_promo.sql", "utf8").replace(/CREATE TABLE IF NOT EXISTS telegram_promo_group_sources[\s\S]*?\);\n/, ""));
+      fx.sql.prepare(`UPDATE telegram_promo_groups SET enabled=0, disabled_reason='ALLOW_PAYMENT_REQUIRED', consecutive_failures=2 WHERE chat_id='-1003812308476'`).run();
+      fx.sql.exec(fs.readFileSync("drizzle/migrations/0175_telegram_group_promo_paid_stars.sql", "utf8"));
+      expect(fx.sql.prepare(`SELECT paid_stars, enabled, disabled_reason, consecutive_failures FROM telegram_promo_groups WHERE chat_id='-1003812308476'`).get())
+        .toEqual({ paid_stars: 2, enabled: 0, disabled_reason: 'ALLOW_PAYMENT_REQUIRED', consecutive_failures: 0 });
+      expect(fx.sql.prepare(`SELECT COUNT(*) AS n FROM telegram_promo_groups WHERE paid_stars=0`).get()).toEqual({ n: 38 });
+      expect(() => fx.sql.prepare(`UPDATE telegram_promo_groups SET paid_stars=11 WHERE id=1`).run()).toThrow();
     } finally { fx.close(); }
   });
 });
@@ -219,6 +241,95 @@ describe("runGroupPromoTick", () => {
     expect(proxy).not.toHaveBeenCalled();
     expect(source()).toBeUndefined();
     expect(await runGroupPromoTick({ ...createDatabaseAccess(null), getD1: () => null } as never, T0)).toEqual({ skipped: "no_d1" });
+  });
+
+  describe("paid Stars groups", () => {
+    const paid = (title: string, stars: number) => {
+      const g = group(title);
+      fx.sql.prepare(`UPDATE telegram_promo_groups SET paid_stars=? WHERE id=?`).run(stars, g.id);
+      return g;
+    };
+    const spent = () => JSON.parse(getSetting("telegram_group_promo_stars_spent") ?? "null");
+
+    it("sends allowPaidStars only for paid groups and counts the spend on success", async () => {
+      const a = paid("Alpha", 2);
+      seedChannelPost();
+      await run();
+      expect(proxyBodies()[0]).toMatchObject({ op: "group_forward", allowPaidStars: 2 });
+      expect(delivery(a.id)).toMatchObject({ status: "sent" });
+      expect(spent()).toEqual({ date: DATE, stars: 2 });
+    });
+
+    it("unpaid groups send no allowPaidStars and record no spend", async () => {
+      group("Free");
+      seedChannelPost();
+      await run();
+      expect(proxyBodies()[0]).not.toHaveProperty("allowPaidStars");
+      expect(getSetting("telegram_group_promo_stars_spent")).toBeUndefined();
+    });
+
+    it("skips with stars_cap_reached when spend + price exceeds the daily cap (no fetch)", async () => {
+      const a = paid("Alpha", 2);
+      seedChannelPost();
+      setting("telegram_group_promo_stars_spent", JSON.stringify({ date: DATE, stars: 7 }));
+      expect(await run()).toMatchObject({ send: "stars_cap_reached" });
+      expect(proxy).not.toHaveBeenCalled();
+      expect(delivery(a.id)).toMatchObject({ status: "skipped", error: "stars_cap_reached" });
+      expect(spent()).toEqual({ date: DATE, stars: 7 });
+    });
+
+    it("spend from a previous WIB date does not count; cap 0 blocks all paid sends", async () => {
+      const a = paid("Alpha", 2);
+      const b = paid("Beta", 1);
+      seedChannelPost();
+      setting("telegram_group_promo_stars_spent", JSON.stringify({ date: "2026-11-28", stars: 8 }));
+      await run();
+      expect(delivery(a.id)).toMatchObject({ status: "sent" });
+      expect(spent()).toEqual({ date: DATE, stars: 2 });
+      setting(GROUP_PROMO_CONFIG_KEY, JSON.stringify({ enabled: true, slots: {}, minGapSec: 30, dailyStarsCap: 0 }));
+      await run(at(2 * MIN));
+      expect(delivery(b.id)).toMatchObject({ status: "skipped", error: "stars_cap_reached" });
+    });
+
+    it("counts spend on unknown outcomes but not on definite rejections", async () => {
+      const a = paid("Alpha", 2);
+      const b = paid("Beta", 3);
+      const c = paid("Gamma", 1);
+      seedChannelPost();
+      proxyReply = () => ({ status: 502, body: { error: "outcome_unknown" } });
+      await run();
+      expect(delivery(a.id)).toMatchObject({ status: "unknown" });
+      expect(spent()).toEqual({ date: DATE, stars: 2 });
+      proxyReply = () => ({ status: 409, body: { rpc: "MESSAGE_TOO_LONG" } });
+      await run(at(2 * MIN));
+      expect(delivery(b.id)).toMatchObject({ status: "failed" });
+      proxyReply = () => ({ status: 400, body: { error: "invalid_request" } });
+      await run(at(4 * MIN));
+      expect(delivery(c.id)).toMatchObject({ status: "failed" });
+      expect(spent()).toEqual({ date: DATE, stars: 2 });
+    });
+
+    it("BALANCE rpc fails the delivery, disables the group as STARS_BALANCE_LOW and alerts without spend", async () => {
+      const a = paid("Alpha", 2);
+      seedChannelPost();
+      proxyReply = () => ({ status: 409, body: { rpc: "BALANCE_TOO_LOW" } });
+      await run();
+      expect(delivery(a.id)).toMatchObject({ status: "failed", error: "STARS_BALANCE_LOW" });
+      expect(grp(a.id)).toMatchObject({ enabled: 0, disabled_reason: "STARS_BALANCE_LOW" });
+      expect(adminAlerts()).toEqual([expect.stringContaining("Saldo Stars Axvara Support habis/kurang")]);
+      expect(adminAlerts()[0]).toContain("Alpha");
+      expect(getSetting("telegram_group_promo_stars_spent")).toBeUndefined();
+    });
+
+    it("ALLOW_PAYMENT_REQUIRED on a paid group disables it with a price-above-allowance alert", async () => {
+      const a = paid("Alpha", 2);
+      seedChannelPost();
+      proxyReply = () => ({ status: 409, body: { rpc: "ALLOW_PAYMENT_REQUIRED" } });
+      await run();
+      expect(grp(a.id)).toMatchObject({ enabled: 0, disabled_reason: "ALLOW_PAYMENT_REQUIRED" });
+      expect(adminAlerts()[0]).toContain("melebihi");
+      expect(spent()).toBeNull();
+    });
   });
 
   it("discovers the slot post, queues enabled groups with their mode, and forwards the oldest from the channel", async () => {

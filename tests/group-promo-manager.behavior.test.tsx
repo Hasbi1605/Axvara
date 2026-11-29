@@ -12,12 +12,13 @@ afterEach(() => {
 });
 
 const state = {
-  config: { enabled: true, slots: { morning: true, games: true, pedia: false, evening: true }, minGapSec: 60 },
+  config: { enabled: true, slots: { morning: true, games: true, pedia: false, evening: true }, minGapSec: 60, dailyStarsCap: 8 },
   pause: null,
   businessDate: "2026-11-29",
+  starsSpentToday: 4,
   groups: [
     { id: 1, chat_id: "-1001234567890", username: "grupsatu", title: "Grup Satu", mode: "forward", enabled: 1, notes: null,
-      last_sent_at: null, last_status: null, last_error: null, consecutive_failures: 0, deleted_count: 0, disabled_reason: null, auto_switched_at: null },
+      last_sent_at: null, last_status: null, last_error: null, consecutive_failures: 0, deleted_count: 0, disabled_reason: null, auto_switched_at: null, paid_stars: 2 },
     { id: 2, chat_id: "-1009999999999", username: null, title: "Grup Dua", mode: "text", enabled: 0, notes: "catatan", last_sent_at: null,
       last_status: "failed", last_error: "forbidden_chat", consecutive_failures: 3, deleted_count: 1, disabled_reason: "forbidden_chat", auto_switched_at: null },
   ],
@@ -57,6 +58,44 @@ describe("GroupPromoManager", () => {
     await user.selectOptions(screen.getByLabelText("Mode untuk Grup Satu"), "en");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ action: "update_group", id: 1, mode: "en" });
+  });
+
+  it("shows Stars spend, badge and posts paid_stars on blur and Enter", async () => {
+    const posts = stubFetch();
+    const user = userEvent.setup();
+    render(<GroupPromoManager />);
+    await screen.findByTestId("group-1");
+    expect(screen.getByTestId("stars-today").textContent).toContain("4 / 8");
+    expect(within(screen.getByTestId("group-1")).getByText(/⭐ 2\/pesan/)).toBeTruthy();
+    expect(within(screen.getByTestId("group-2")).queryByText(/⭐/)).toBeNull();
+    const input = within(screen.getByTestId("group-1")).getByLabelText("Bayar Stars/pesan");
+    await user.clear(input);
+    await user.type(input, "5");
+    await user.tab();
+    await waitFor(() => expect(posts).toEqual([{ action: "update_group", id: 1, paid_stars: 5 }]));
+    const input2 = within(screen.getByTestId("group-2")).getByLabelText("Bayar Stars/pesan");
+    await user.clear(input2);
+    await user.type(input2, "3{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({ action: "update_group", id: 2, paid_stars: 3 });
+  });
+
+  it("does not post an out-of-range paid_stars and saves dailyStarsCap with the config", async () => {
+    const posts = stubFetch();
+    const user = userEvent.setup();
+    render(<GroupPromoManager />);
+    await screen.findByTestId("group-1");
+    const input = within(screen.getByTestId("group-1")).getByLabelText("Bayar Stars/pesan");
+    await user.clear(input);
+    await user.type(input, "11");
+    await user.tab();
+    expect(posts).toHaveLength(0);
+    const cap = screen.getByLabelText(/Batas Stars harian/);
+    await user.clear(cap);
+    await user.type(cap, "20");
+    await user.click(screen.getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ action: "save_config", dailyStarsCap: 20, minGapSec: 60 });
   });
 
   it("posts pause with chosen hours", async () => {
