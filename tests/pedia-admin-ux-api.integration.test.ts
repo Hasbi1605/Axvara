@@ -448,3 +448,42 @@ it("retired credit actions reject before changing an order or issuing value",asy
   expect(response.status).toBe(410);expect((await response.json()).error).toBe("credits_retired");
   expect(await createDatabaseAccess().queryFirst("SELECT status FROM pedia_order_items WHERE order_code='AXP-RETIRED'")).toEqual({status:"needs_check"});
 });
+
+async function setRow(code: string, set: string, ...args: unknown[]) { await createDatabaseAccess().execRun(`UPDATE pedia_order_items SET ${set} WHERE order_code=?`, ...args, code); }
+const itemOf = (code: string) => createDatabaseAccess().queryFirst(`SELECT status,submit_attempts,last_error,lease_until FROM pedia_order_items WHERE order_code=?`, code);
+
+it("balance rejection: legacy needs_check row is retryable with confirm only, attempt restored; ambiguous row is not", async () => {
+  await order("AXP-BAL", "indosmm", 1); await setRow("AXP-BAL", "last_error=?", "Not enough funds on balance");
+  await order("AXP-AMB2", "indosmm", 1); await setRow("AXP-AMB2", "last_error=?", "submit timeout; reconcile before retry");
+  const { canResubmit } = await import("@/app/api/admin/pedia/_shared");
+  const { GET: list } = await import("@/app/api/admin/pedia/orders/route");
+  const rows = (await (await list(new NextRequest("http://localhost/api/admin/pedia/orders", { headers: { cookie } }))).json()).rows;
+  expect(rows.find((r: Record<string, unknown>) => r.order_code === "AXP-BAL")).toMatchObject({ can_resubmit: true, can_quick_retry: true });
+  expect(rows.find((r: Record<string, unknown>) => r.order_code === "AXP-AMB2")).toMatchObject({ can_resubmit: false, can_quick_retry: false });
+  expect(canResubmit({ status: "needs_check", submit_attempts: 1, last_error: "Not enough funds on balance" })).toBe(true);
+  const { POST: act } = await import("@/app/api/admin/pedia/orders/[code]/route");
+  const amb = await act(req({ action: "resubmit", confirm: true }), { params: Promise.resolve({ code: "AXP-AMB2" }) });
+  expect(amb.status).toBe(400);
+  expect((await act(req({ action: "resubmit", confirm: true }), { params: Promise.resolve({ code: "AXP-AMB2" }) })).status).toBe(400);
+  expect((await act(req({ action: "resubmit", confirm: true, checked_supplier: true, accept_charge: true }), { params: Promise.resolve({ code: "AXP-AMB2" }) })).status).toBe(409);
+  expect((await act(req({ action: "resubmit", confirm: true }), { params: Promise.resolve({ code: "AXP-BAL" }) })).status).toBe(200);
+  expect(await itemOf("AXP-BAL")).toMatchObject({ status: "queued", submit_attempts: 0, last_error: null, lease_until: null });
+});
+
+it("balance-blocked queued row: confirm-only retry keeps attempts; CAS loses on a changed row; cancel allowed", async () => {
+  await order("AXP-BLK", "indosmm", 0); await setRow("AXP-BLK", "status='queued', last_error=?, lease_until=datetime('now','+10 minutes')", "saldo_indosmm_habis: Not enough funds on balance");
+  const { POST: act } = await import("@/app/api/admin/pedia/orders/[code]/route");
+  const params = { params: Promise.resolve({ code: "AXP-BLK" }) };
+  // Row changes (cron picked it up) between read and write: simulate through a failing-CAS by changing state first.
+  await setRow("AXP-BLK", "status='submitting'");
+  expect((await act(req({ action: "resubmit", confirm: true }), params)).status).toBe(409);
+  await setRow("AXP-BLK", "status='queued'");
+  expect((await act(req({ action: "resubmit", confirm: true }), params)).status).toBe(200);
+  expect(await itemOf("AXP-BLK")).toMatchObject({ status: "queued", submit_attempts: 0, last_error: null, lease_until: null });
+  await order("AXP-BLK2", "indosmm", 0); await setRow("AXP-BLK2", "status='queued', last_error=?", "saldo_indosmm_habis: Not enough funds on balance");
+  expect((await act(req({ action: "cancel_manual", confirm: true }), { params: Promise.resolve({ code: "AXP-BLK2" }) })).status).toBe(200);
+  expect(await itemOf("AXP-BLK2")).toMatchObject({ status: "canceled" });
+  // A plain queued row (no balance marker) is not actionable.
+  await order("AXP-Q", "indosmm", 0); await setRow("AXP-Q", "status='queued'");
+  expect((await act(req({ action: "resubmit", confirm: true }), { params: Promise.resolve({ code: "AXP-Q" }) })).status).toBe(409);
+});

@@ -1,3 +1,4 @@
+import { isPediaBalanceBlocked, isPediaBalanceRejection } from "@/lib/pedia/balance-block";
 import { callPediaProxy, type PediaProvider } from "@/lib/pedia/proxy";
 
 // A successful IndoSMM services response also proves the VPS rate-unit gate passed.
@@ -9,7 +10,15 @@ export async function providerPricingGate(provider: PediaProvider): Promise<stri
   return services.ok && Array.isArray(services.data) && services.data.length ? null : "pricing_unverified";
 }
 
+/** Penolakan saldo: supplier pasti belum membuat order, jadi aman dicoba ulang 1 klik. */
+export function isBalanceRetry(item: Record<string, unknown>): boolean {
+  if (item.supplier_order_id) return false;
+  return isPediaBalanceBlocked(item) || (String(item.status) === "needs_check" && isPediaBalanceRejection(item.last_error));
+}
+
 export function canResubmit(item: Record<string, unknown>): boolean {
   // Once add was attempted, absence cannot be established from a timeout/error string.
-  return Number(item.submit_attempts) === 0 && !item.supplier_order_id;
+  // Pengecualian: penolakan saldo IndoSMM (2xx {error}) terbukti belum membuat order.
+  if (item.supplier_order_id) return false;
+  return Number(item.submit_attempts) === 0 || isBalanceRetry(item);
 }

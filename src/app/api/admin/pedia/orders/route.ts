@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { isPediaProvider } from "@/lib/pedia/proxy";
-import { canResubmit } from "../_shared";
+import { canResubmit, isBalanceRetry } from "../_shared";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -37,6 +37,6 @@ export async function GET(request: NextRequest) {
       LIMIT 100`,
     ...params,
   );
-  return NextResponse.json({ ok: true, rows: rows.map((row) => ({ ...row, can_resubmit: canResubmit(row) })) });
+  return NextResponse.json({ ok: true, rows: rows.map((row) => ({ ...row, can_resubmit: canResubmit(row), can_quick_retry: isBalanceRetry(row) })) });
   } catch { return NextResponse.json({ error: "load_failed" }, { status: 500 }); }
 }

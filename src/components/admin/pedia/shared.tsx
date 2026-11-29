@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { isPediaBalanceBlocked, isPediaBalanceRejection } from "@/lib/pedia/balance-block";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { pediaMargin } from "@/lib/pedia/pricing";
 import { pediaServiceHealth } from "@/lib/pedia/service-stats";
@@ -59,7 +60,12 @@ export function productStatus(p: Product, tiers: Tier[]) {
   const reason = !active.length ? "Belum ada varian aktif" : active.every(t => !Object.values(parse<Record<string, number>>(t.package_prices_json, {})).some(v => Number(v) > 0)) ? "Belum ada harga" : "Periksa batas jumlah, layanan, dan margin";
   return { label: "Aktif, belum bisa dijual", reason, style: "text-admin-warning", variant: "warning" as const };
 }
-export function needsAction(r: Row) { return r.status === "needs_check" || r.followup_state === "open" || ["manual_requested", "needs_check", "requested"].includes(String(r.refill_status)); }
+/** Penolakan saldo IndoSMM (order pasti belum dibuat; boleh "Coba lagi" 1 klik). */
+export function isBalanceRow(r: Row) { return r.can_quick_retry === true || isPediaBalanceBlocked(r) || (r.status === "needs_check" && !r.supplier_order_id && isPediaBalanceRejection(r.last_error)); }
+export const BALANCE_LABEL = "Tertahan: saldo IndoSMM habis";
+export const BALANCE_HINT = "Supplier menolak karena saldo kurang; belum ada order di IndoSMM. Otomatis dicoba ulang tiap 10 menit, atau klik Coba lagi setelah top up.";
+export function adminStatusLabel(status: string, lastError?: unknown) { return isPediaBalanceBlocked({ status, last_error: lastError }) || (status === "needs_check" && isPediaBalanceRejection(lastError)) ? BALANCE_LABEL : STATUS[status] ?? "Status tidak dikenal"; }
+export function needsAction(r: Row) { return r.status === "needs_check" || isBalanceRow(r) || r.followup_state === "open" || ["manual_requested", "needs_check", "requested"].includes(String(r.refill_status)); }
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
   const data = await res.json().catch(() => null);

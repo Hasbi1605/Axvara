@@ -6,7 +6,7 @@ import { formatRupiah, formatWibDateTime } from "@/lib/utils";
 import { refillStatusLabel } from "@/lib/pedia/refill-policy";
 import { Badge, Button, Checkbox, Input, Label, Textarea } from "@/components/admin/ui";
 import { OrderAccessAdmin } from "../OrderAccessAdmin";
-import { Field, Feedback, STATUS, needsAction, type Row, type PanelState } from "./shared";
+import { Field, Feedback, BALANCE_HINT, adminStatusLabel, isBalanceRow, needsAction, type Row, type PanelState } from "./shared";
 
 /**
  * Tab "Perlu tindakan": HANYA pesanan Pedia yang memerlukan tindakan admin,
@@ -15,7 +15,7 @@ import { Field, Feedback, STATUS, needsAction, type Row, type PanelState } from 
  */
 export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
   const [copied, setCopied] = useState("");
-  const [action, setAction] = useState<{ code: string; action: string; sid?: string } | null>(null);
+  const [action, setAction] = useState<{ code: string; action: string; sid?: string; quick?: boolean } | null>(null);
   // Data bisa berubah setelah aksi; form konfirmasi menutup diri bila ordernya
   // sudah tidak lagi memerlukan tindakan.
   useEffect(() => { if (action && !panel.loading && !panel.data.rows.some(r => String(r.order_code) === action.code && needsAction(r))) setAction(null); }, [action, panel.loading, panel.data.rows]);
@@ -37,7 +37,7 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
           <Button variant="ghost" size="sm" className="shrink-0 px-2" onClick={() => void copy(r)} aria-label={`Salin target ${code}`}><ClipboardCopy />{copied === code ? "Tersalin" : "Salin"}</Button>
         </div>
         <strong className="text-admin-fg tabular-nums">{formatRupiah(Number(r.total))}</strong>
-        <Badge variant={r.status === "completed" ? "success" : r.status === "needs_check" ? "warning" : "secondary"} className="w-fit">{STATUS[String(r.status)] ?? "Status tidak dikenal"}</Badge>
+        <Badge variant={r.status === "completed" ? "success" : r.status === "needs_check" || isBalanceRow(r) ? "warning" : "secondary"} className="w-fit">{adminStatusLabel(String(r.status), r.last_error)}</Badge>
       </div>
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 text-xs text-admin-muted">
         <p className="break-words">Layanan IndoSMM #{String(r.supplier_service_id ?? "-")} · {r.supplier_order_id ? "sudah dibuat di supplier" : "belum dibuat di supplier"}</p>
@@ -72,7 +72,15 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
             <Button size="sm" variant="outline" className="text-admin-danger" disabled={panel.busy} onClick={() => void write(r, { action: "refill_resolve", refill_outcome: "rejected", confirm: true }, "Refill ditandai ditolak.")}>Ditolak supplier</Button>
           </div>
         </div>}
-        {r.status === "needs_check" && <>
+        {isBalanceRow(r) && <div className="space-y-2">
+          <p className="text-admin-warning">{BALANCE_HINT}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={panel.busy} onClick={() => setAction({ code, action: "resubmit", quick: true })}>Coba lagi</Button>
+            <Button size="sm" variant="outline" disabled={panel.busy} onClick={async () => { const result = await write(r, { action: "check_balance" }, "Saldo diperiksa."); if (result) panel.setSuccess(`Saldo IndoSMM: ${formatRupiah(Number((result.balance as Row)?.balance))}`); }}>Cek saldo supplier</Button>
+            <Button size="sm" variant="outline" className="text-admin-danger" disabled={panel.busy} onClick={() => setAction({ code, action: "cancel_manual" })}>Batalkan &amp; tindak lanjuti</Button>
+          </div>
+        </div>}
+        {r.status === "needs_check" && !isBalanceRow(r) && <>
           <p className="text-admin-warning">{r.can_resubmit === true ? "Pesanan belum dikirim. Periksa IndoSMM sebelum memilih tindakan." : "Hasil pengiriman belum pasti. Cocokkan ID order di IndoSMM."}</p>
           <form aria-label={`Tandai sudah dibuat ${code}`} className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); setAction({ code, action: "mark_submitted", sid: String(new FormData(e.currentTarget).get("sid")) }); }}>
             <Field label="ID order supplier"><Input name="sid" required maxLength={60} className="w-40" /></Field>
@@ -104,12 +112,12 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
       : <p className="rounded-xl border border-admin-border p-8 text-center text-sm text-admin-muted">Tidak ada pesanan yang perlu tindakan.</p>)}
     {action && <form aria-label="Verifikasi tindakan pesanan" className="space-y-3 rounded-xl border border-admin-warning/40 bg-admin-warning/5 p-4" onSubmit={e => {
       e.preventDefault(); const f = new FormData(e.currentTarget);
-      if (action.action === "resubmit" && (!f.has("checked_supplier") || !f.has("accept_charge"))) return;
-      void panel.write(`/api/admin/pedia/orders/${encodeURIComponent(action.code)}`, { action: action.action, supplier_order_id: action.sid, confirm: true, ...(action.action === "resubmit" ? { checked_supplier: true, accept_charge: true } : {}) }, "Tindakan pesanan tersimpan.", "POST").then(result => { if (result) setAction(null); });
+      if (action.action === "resubmit" && !action.quick && (!f.has("checked_supplier") || !f.has("accept_charge"))) return;
+      void panel.write(`/api/admin/pedia/orders/${encodeURIComponent(action.code)}`, { action: action.action, supplier_order_id: action.sid, confirm: true, ...(action.action === "resubmit" && !action.quick ? { checked_supplier: true, accept_charge: true } : {}) }, "Tindakan pesanan tersimpan.", "POST").then(result => { if (result) setAction(null); });
     }}>
       <p className="break-all font-semibold text-admin-fg">Konfirmasi {action.code}</p>
-      <p className="text-sm text-admin-muted">{action.action === "resubmit" ? "Periksa dashboard supplier. Jangan kirim ulang pesanan yang sudah dibuat." : action.action === "cancel_manual" ? "Pesanan dibatalkan. Penyelesaian dengan pembeli dilakukan manual di luar website." : `Tandai pesanan telah dibuat dengan ID ${action.sid}.`}</p>
-      {action.action === "resubmit" && <>
+      <p className="text-sm text-admin-muted">{action.action === "resubmit" && action.quick ? "Kirim ulang ke IndoSMM sekarang. Percobaan yang ditolak karena saldo tidak dihitung." : action.action === "resubmit" ? "Periksa dashboard supplier. Jangan kirim ulang pesanan yang sudah dibuat." : action.action === "cancel_manual" ? "Pesanan dibatalkan. Penyelesaian dengan pembeli dilakukan manual di luar website." : `Tandai pesanan telah dibuat dengan ID ${action.sid}.`}</p>
+      {action.action === "resubmit" && !action.quick && <>
         <div className="flex items-start gap-2">
           <Checkbox id={`checked-${action.code}`} name="checked_supplier" required />
           <Label htmlFor={`checked-${action.code}`} className="text-sm font-normal leading-6 text-admin-muted">Saya telah memastikan pesanan belum ada di supplier</Label>

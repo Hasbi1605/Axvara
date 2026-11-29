@@ -485,6 +485,20 @@ export async function notifyPediaNeedsCheck(db: Db, orderCode: string, reason: s
   return result && [400,403,429].includes(Number(result.error_code)) ? "rejected" : "unknown";
 }
 
+/** Admin: order ditahan karena saldo IndoSMM habis (sekali per episode). */
+export async function notifyPediaBalanceBlocked(db: Db, orderCode: string): Promise<boolean> {
+  void db;
+  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  if (!chatId) return false;
+  const { sendMessage } = await import("@/lib/telegram/api");
+  const result = await sendMessage({
+    chat_id: chatId,
+    text: `💰 <b>Saldo IndoSMM habis</b> — order <code>${escapeHtml(orderCode)}</code> ditahan (tidak makan percobaan). Top up untuk memulihkan otomatis.`,
+    parse_mode: "HTML",
+  }).catch(() => null);
+  return Boolean(result?.ok);
+}
+
 const PEDIA_LOW_BALANCE_STEP_IDR = 25_000;
 
 /** Reset marker alert saldo IndoSMM saat saldo pulih (>= ambang) agar episode

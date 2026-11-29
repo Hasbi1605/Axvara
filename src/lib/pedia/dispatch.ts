@@ -11,6 +11,7 @@
 // supplier this build no longer knows (historical rows) never dispatches.
 
 import type { createDatabaseAccess } from "@/lib/db-access";
+import { PEDIA_BALANCE_BLOCK_PREFIX, isPediaBalanceRejection } from "@/lib/pedia/balance-block";
 import { callPediaProvider, isPediaProvider, type ProxyCaller } from "@/lib/pedia/proxy";
 export type { ProxyCaller } from "@/lib/pedia/proxy";
 
@@ -28,6 +29,8 @@ function pollSeconds(item: Item): number {
   return age >= 60 * 60_000 ? 300 : age >= 15 * 60_000 ? 120 : POLL_SECONDS;
 }
 const MAX_ATTEMPTS = 6;
+const BALANCE_RETRY_MINUTES = 10;
+const BALANCE_TTL_HOURS = 72;
 
 type Item = {
   order_code: string;
@@ -55,7 +58,7 @@ type TierInfo = {
  * `caller` diinjeksi test (default provider router). `sharedDb` opsional:
  * cron lite meneruskan budgeted access-nya agar statement ikut budget 40;
  * bila absen (webhook/admin/test), buat koneksi sendiri seperti dulu. */
-export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db, options: { orderCode?: string; deadlineMs?: number } = {}): Promise<{ dispatched: number; polled: number; needsCheck: number; emails_retried?: number }> {
+export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db, options: { orderCode?: string; deadlineMs?: number } = {}): Promise<{ dispatched: number; polled: number; needsCheck: number; emails_retried?: number; blocked?: number }> {
   let db: Db;
   if (sharedDb) {
     db = sharedDb;
@@ -64,7 +67,7 @@ export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db
     db = createDatabaseAccess();
   }
   if (options.orderCode) {
-    const out = { dispatched: 0, polled: 0, needsCheck: 0 };
+    const out: { dispatched: number; polled: number; needsCheck: number; blocked?: number } = { dispatched: 0, polled: 0, needsCheck: 0 };
     const remaining = () => Date.now() < (options.deadlineMs ?? Infinity);
     if (!remaining()) return out;
     const item = await db.queryFirst(`SELECT i.* FROM pedia_order_items i JOIN orders o ON o.code=i.order_code
@@ -83,6 +86,7 @@ export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db
     if (result === "dispatched") out.dispatched++;
     if (result === "polled") out.polled++;
     if (result === "needs_check") out.needsCheck++;
+    if (result === "blocked") out.blocked = (out.blocked ?? 0) + 1;
     if (catalogChanged) {
       const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
       await bumpCatalogRevision("pedia", db, { metered: true });
@@ -92,7 +96,7 @@ export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db
   const { expirePediaCheckouts } = await import("./expire");
   await expirePediaCheckouts(db);
   const call = caller ?? callPediaProvider;
-  const out: { dispatched: number; polled: number; needsCheck: number; emails_retried?: number } = { dispatched: 0, polled: 0, needsCheck: 0 };
+  const out: { dispatched: number; polled: number; needsCheck: number; emails_retried?: number; blocked?: number } = { dispatched: 0, polled: 0, needsCheck: 0 };
   // Klaim lease atomik untuk item queued (wegen race webhook + cron
   // bersamaan). Bila tidak ada yang terklaim, lanjut ke poll — JANGAN
   // return awal (poll submitted/in_progress tetap harus jalan).
@@ -145,6 +149,7 @@ export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db
       if (r === "dispatched") out.dispatched++;
       else if (r === "polled") out.polled++;
       else if (r === "needs_check") out.needsCheck++;
+      else if (r === "blocked") out.blocked = (out.blocked ?? 0) + 1;
     } catch { /* satu item gagal tidak menghentikan sisanya */ }
   }
   if (pediaCatalogChanged && db.canSpend(1)) {
@@ -224,7 +229,7 @@ async function tierInfo(db: Db, tierId: number): Promise<TierInfo | null> {
 /** Dispatch satu item: guard margin → submit → poll awal60 detik. */
 async function dispatchOne(
   db: Db, item: Item, call: ProxyCaller, onPediaCatalogChanged?: () => void,
-): Promise<"dispatched" | "polled" | "needs_check" | "skipped"> {
+): Promise<"dispatched" | "polled" | "needs_check" | "blocked" | "skipped"> {
   if (!isPediaProvider(item.supplier)) {
     return await toNeedsCheck(db, item.order_code, "invalid_provider", "queued", item.supplier);
   }
@@ -276,6 +281,9 @@ async function dispatchOne(
     const kind = res.kind;
     // api_error (saldo kurang, quantity invalid dari supplier, dsb) →
     // MANUSIA yang menangani; ambiguous transport failures also stop here.
+    if (kind === "api_error" && isPediaBalanceRejection(res.supplierMessage)) {
+      return await blockOnBalance(db, item, String(res.supplierMessage));
+    }
     if (kind === "api_error") {
       return await toNeedsCheck(db, item.order_code, String(res.supplierMessage || "supplier menolak order").slice(0, 200), "submitting");
     }
@@ -313,6 +321,34 @@ async function dispatchOne(
     } catch { /* fenced sender owns retry; poll continues */ }
   }
   return "dispatched";
+}
+
+/** Saldo IndoSMM habis (2xx {error}, order pasti belum dibuat): tahan di
+ * 'queued' tanpa menghitung percobaan; cron mengulang tiap 10 menit. Lewat
+ * 72 jam sejak lunas → needs_check agar tidak menggantung selamanya. */
+async function blockOnBalance(db: Db, item: Item, message: string): Promise<"blocked" | "needs_check" | "skipped"> {
+  const row = item as unknown as Record<string, unknown>;
+  const paid = await db.queryFirst(`SELECT paid_at FROM orders WHERE code=?`, item.order_code).catch(() => null);
+  const since = String(paid?.paid_at || row.created_at || "");
+  const ms = Date.parse(since.includes("T") ? since : since.replace(" ", "T") + "Z");
+  if (Number.isFinite(ms) && Date.now() - ms > BALANCE_TTL_HOURS * 3_600_000) {
+    return await toNeedsCheck(db, item.order_code, message.slice(0, 200), "submitting");
+  }
+  const firstBlock = !String(row.last_error ?? "").startsWith(PEDIA_BALANCE_BLOCK_PREFIX);
+  const changed = await db.execRun(
+    `UPDATE pedia_order_items SET status='queued', submit_attempts=MAX(submit_attempts-1,0),
+       lease_until=datetime('now','+${BALANCE_RETRY_MINUTES} minutes'), last_error=?, updated_at=datetime('now')
+      WHERE order_code=? AND status='submitting' AND supplier_order_id IS NULL`,
+    (PEDIA_BALANCE_BLOCK_PREFIX + message).slice(0, 220), item.order_code,
+  );
+  if (!changed.changes) return "skipped";
+  if (firstBlock) {
+    try {
+      const { notifyPediaBalanceBlocked } = await import("./notify");
+      await notifyPediaBalanceBlocked(db, item.order_code);
+    } catch { /* admin alert best-effort; the 10-minute retry continues */ }
+  }
+  return "blocked";
 }
 
 /** Poll satu item: status supplier → completed/partial/in_progress/canceled. */

@@ -2,6 +2,12 @@
 
 Job `pedia_orders` dimuat dinamis dari `src/lib/cron/lite/jobs/pedia.ts`. Dispatch/poll tetap berjalan sebelum cek saldo IndoSMM (checkpoint 5 menit) dan refresh statistik layanan. Gagal dispatch tetap ditandai sebagai subjob inti gagal; penanda sukses dikelola route.
 
+## Saldo IndoSMM habis = tertahan, bukan needs_check — 29 November 2026 (lokal, publikasi via CI `main`)
+
+- Meniru Market `blocked_balance` tanpa status/migrasi baru (CHECK `pedia_order_items.status` tetap). Bila `/indosmm/add` dijawab **2xx** `{error:"Not enough funds on balance"}` (`kind:"api_error"`, order pasti belum dibuat; VPS menghapus reservasi idempotensi), `dispatchOne` mengembalikan item ke `queued` (`submit_attempts-1`, `lease_until=+10 menit`, `last_error="saldo_indosmm_habis: ..."`, helper `src/lib/pedia/balance-block.ts`). Cron mengulang tiap 10 menit; setelah top up pulih otomatis. Telegram admin "💰 Saldo IndoSMM habis" hanya pada blok pertama. Lewat 72 jam sejak `paid_at` → `needs_check` dengan pesan saldo.
+- `callPediaProxy` memberi `api_error` HANYA untuk 2xx + `{error}`. Non-2xx dengan `{error}` (409 `indosmm_add_needs_check`, 502/503/504) = `http` (ambigu) → `needs_check`, tidak pernah retryable. Efek samping: refill non-2xx kini `needs_check`, bukan `supplier_rejected`.
+- Admin: `canResubmit` juga true untuk baris balance-blocked dan baris lama `needs_check` ber-`last_error` "Not enough funds on balance" (`can_quick_retry` di API). `resubmit` untuk kasus ini cukup `confirm:true` (UI "Coba lagi", satu konfirmasi), CAS atas status/attempts/last_error yang dibaca; baris lama juga mengurangi `submit_attempts`. `cancel_manual` tetap boleh. Label admin "Tertahan: saldo IndoSMM habis" (bukan "Sedang kami cek"); copy pembeli tidak berubah.
+
 ## Pemesanan & Refill Native di Bot Telegram (`@Axvara_bot`) — 25 November 2026 (lokal, publikasi via CI `main`)
 
 - Pembeli dapat memesan Pedia langsung di DM `@Axvara_bot` lewat tombol hijau `📈 Sosmed Pedia` (`pdh`), reply menu `📈 Sosmed`, `/pedia`, atau **tempel link media sosial langsung di chat** (`detectPediaLink` → `pd_linkctx:` → lompati prompt link). Rail pembayaran = **QRIS + Crypto (NOWPayments)** saja (tanpa email/WA, tanpa env/migrasi baru); gerbang tetap `PEDIA_ENABLED=true` & `PEDIA_ORDERS_ENABLED=true`.

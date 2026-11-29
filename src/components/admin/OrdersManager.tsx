@@ -4,7 +4,8 @@ import { Badge, Button, Card, Input, Label, Textarea, Table, TableHeader, TableH
 import { ChevronDown, Download, MoreHorizontal, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deriveNameFromEmail, formatRupiah, formatWibDateTime } from "@/lib/utils";
-import { pediaStatusLabel } from "@/components/pedia/StatusWidgets";
+import { BALANCE_HINT, adminStatusLabel } from "@/components/admin/pedia/shared";
+import { isPediaBalanceBlocked, isPediaBalanceRejection } from "@/lib/pedia/balance-block";
 import { formatCount, knownCount } from "@/components/pedia/status-view";
 import { ChannelBadge, IosIcon } from "@/components/admin/AdminIcon";
 import { Spinner } from "@/components/ui/Loading";
@@ -458,7 +459,7 @@ function OrderDetail({ order, onClose, onAction, onChanged }: { order: Order; on
 </div>
 <Separator />
 <div className="rounded-md border border-admin-border bg-admin-subtle p-4">
-<p className="text-sm font-medium text-admin-muted">Item</p>{order.kind === "games" ? <GamesItemBox order={order} onChanged={onChanged} /> : isPedia ? <PediaItemBox order={order} /> : order.items.map((item, index) => <div key={`${item.name}-${index}`} className="mt-3 flex justify-between gap-4 text-sm">
+<p className="text-sm font-medium text-admin-muted">Item</p>{order.kind === "games" ? <GamesItemBox order={order} onChanged={onChanged} /> : isPedia ? <PediaItemBox order={order} onChanged={onChanged} /> : order.items.map((item, index) => <div key={`${item.name}-${index}`} className="mt-3 flex justify-between gap-4 text-sm">
 <span className="text-admin-muted">{item.name} x{item.qty}</span>
 <span className="font-semibold text-admin-fg">{formatRupiah(item.price * item.qty)}</span>
 </div>)}</div>{isPedia && <PediaFollowUpLink order={order} />}{order.status === "lunas" && <RefundReplaceAction order={order} onChanged={onChanged} />}{qris && <div className="rounded-md border border-admin-info/20 bg-admin-info/10 p-3 text-xs leading-5 text-admin-info">QRIS diproses otomatis. Bukti gambar, jika ada, hanya dipakai sebagai referensi.</div>}{order.fileName && <ProofThumbnail proof={order.fileName} />}{order.adminNote && <Info label="Catatan admin" value={order.adminNote} />}{order.proofStatus === "rejected" && <Info label="Bukti ditolak" value={order.proofRejectionReason || "Tanpa alasan tercatat"} />}{needsHandover && <div className="flex flex-wrap justify-end gap-2 border-t border-admin-border pt-4">
@@ -663,9 +664,11 @@ function PediaChip() { return <Badge variant="outline" className="rounded-md bor
 function PediaStatusChip({ order }: { order: Order }) {
   if (order.status !== "lunas") return null;
   const status = order.pedia?.status;
-  const label = status ? pediaStatusLabel(status) : "Status belum diketahui";
+  const label = status ? adminStatusLabel(status, order.pedia?.lastError) : "Status belum diketahui";
+  const balance = status ? isBalanceHold(order) : false;
   const tone = !status ? "border-admin-border bg-admin-subtle text-admin-muted"
     : status === "completed" ? "border-admin-success/25 bg-admin-success/10 text-admin-success"
+    : balance ? "border-admin-warning/30 bg-admin-warning/10 text-admin-warning"
     : status === "needs_check" ? "border-admin-info/30 bg-admin-info/10 text-admin-info"
     : status === "partial" || status === "canceled" ? "border-admin-warning/30 bg-admin-warning/10 text-admin-warning"
     : "border-admin-accent/25 bg-admin-primary/10 text-admin-accent";
@@ -699,11 +702,36 @@ function pediaItemLine(order: Order): string {
   return parts.join(" · ");
 }
 
-function PediaItemBox({ order }: { order: Order }) {
+/** Pedia ditolak karena saldo IndoSMM habis (order belum ada di supplier). */
+function isBalanceHold(order: Order): boolean {
+  const status = order.pedia?.status, lastError = order.pedia?.lastError;
+  return Boolean(status) && order.status === "lunas" && (isPediaBalanceBlocked({ status, last_error: lastError }) || (status === "needs_check" && isPediaBalanceRejection(lastError)));
+}
+
+function PediaRetry({ order, onChanged }: { order: Order; onChanged?: () => void }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  if (!isBalanceHold(order)) return null;
+  async function retry() {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      const r = await fetch(`/api/admin/pedia/orders/${encodeURIComponent(order.code)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "resubmit", confirm: true }) });
+      if (!r.ok) throw new Error();
+      onChanged?.();
+    } catch { setError("Gagal mencoba lagi. Muat ulang lalu coba lagi."); } finally { setBusy(false); }
+  }
+  return <div className="space-y-2 rounded-md border border-admin-warning/30 p-3 text-xs">
+    <p className="text-admin-warning">{BALANCE_HINT}</p>
+    <Button variant="outline" size="sm" type="button" disabled={busy} onClick={() => void retry()}>Coba lagi</Button>
+    {error && <p role="alert" className="text-admin-danger">{error}</p>}
+  </div>;
+}
+
+function PediaItemBox({ order, onChanged }: { order: Order; onChanged?: () => void }) {
   const quantity = pediaQuantity(order);
   const done = order.pedia?.done;
   return <div className="mt-3 space-y-2 text-sm">
-<p className="text-admin-muted">{order.items[0]?.name || "Layanan Pedia"}{quantity !== null ? ` · ${formatCount(quantity)}` : ""}</p>{order.pedia?.target && <p className="break-all text-xs text-admin-muted">Tujuan: {order.pedia.target}</p>}{order.status === "lunas" && quantity !== null && typeof done === "number" && <p className="text-xs text-admin-muted">{formatCount(done)}/{formatCount(quantity)} masuk</p>}{order.pedia?.lastError && <p className="break-words text-xs text-admin-warning">Catatan: {order.pedia.lastError}</p>}<p className="pt-1 font-semibold text-admin-fg">{formatRupiah(order.paymentAmount)}</p>
+<p className="text-admin-muted">{order.items[0]?.name || "Layanan Pedia"}{quantity !== null ? ` · ${formatCount(quantity)}` : ""}</p>{order.pedia?.target && <p className="break-all text-xs text-admin-muted">Tujuan: {order.pedia.target}</p>}{order.status === "lunas" && quantity !== null && typeof done === "number" && <p className="text-xs text-admin-muted">{formatCount(done)}/{formatCount(quantity)} masuk</p>}{order.pedia?.lastError && <p className="break-words text-xs text-admin-warning">Catatan: {order.pedia.lastError}</p>}<PediaRetry order={order} onChanged={onChanged} /><p className="pt-1 font-semibold text-admin-fg">{formatRupiah(order.paymentAmount)}</p>
 </div>;
 }
 

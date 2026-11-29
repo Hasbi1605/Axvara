@@ -223,6 +223,21 @@ describe("Admin OrdersManager Pedia rows", () => {
     expect(within(row).getByText("Ahmad Fauzi")).toBeTruthy();
   });
 
+  it("admin chip uses admin wording (not buyer 'Sedang kami cek') and offers Coba lagi for a balance hold", async () => {
+    stubAdmin([adminRow({ pedia: { status: "needs_check", quantity: 100, done: 0, target: "https://instagram.com/buyer", supplier: "indosmm", last_error: "Not enough funds on balance" } })]);
+    render(<OrdersManager />);
+    const row = (await screen.findAllByText(CODE))[0].closest("tr")!;
+    expect(within(row).getByTestId("pedia-status-chip").textContent).toBe("Tertahan: saldo IndoSMM habis");
+    fireEvent.click(within(row).getByRole("button", { name: "Detail" }));
+    const dialog = await screen.findByRole("dialog", { name: "Detail pesanan" });
+    expect(within(dialog).getByRole("button", { name: "Coba lagi" })).toBeTruthy();
+    cleanup();
+    stubAdmin([adminRow({ pedia: { status: "needs_check", quantity: 100, done: 0, target: "x", supplier: "indosmm", last_error: "submit timeout" } })]);
+    render(<OrdersManager />);
+    const row2 = (await screen.findAllByText(CODE))[0].closest("tr")!;
+    expect(within(row2).getByTestId("pedia-status-chip").textContent).toBe("Perlu diperiksa");
+  });
+
   it("derives a name from the email for legacy blank rows and keeps the unknown state for a missing item", async () => {
     stubAdmin([adminRow({ customer_name: "", pedia: null })]);
     render(<OrdersManager />);

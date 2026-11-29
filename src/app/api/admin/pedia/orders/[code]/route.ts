@@ -12,7 +12,7 @@ import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { callPediaProxy, isPediaProvider } from "@/lib/pedia/proxy";
-import { canResubmit } from "../../_shared";
+import { canResubmit, isBalanceRetry } from "../../_shared";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -66,7 +66,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ ok: changed.changes === 1 }, { status: changed.changes === 1 ? 200 : 409 });
   }
 
-  if (String(item.status) !== "needs_check") {
+  const balanceCase = isBalanceRetry(item);
+  if (String(item.status) !== "needs_check" && !(balanceCase && String(item.status) === "queued")) {
     return NextResponse.json({ error: "not_needs_check" }, { status: 409 });
   }
 
@@ -94,8 +95,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   if (action === "resubmit") {
-    // Konfirmasi ganda: UI meminta 2×; server mewajibkan flag confirm.
-    if (parsed.data.confirm !== true || parsed.data.checked_supplier !== true || parsed.data.accept_charge !== true) {
+    // Kasus saldo IndoSMM habis: supplier pasti belum membuat order, cukup satu
+    // konfirmasi. Selain itu tetap konfirmasi ganda (UI meminta 2x).
+    if (parsed.data.confirm !== true || (!balanceCase && (parsed.data.checked_supplier !== true || parsed.data.accept_charge !== true))) {
       return NextResponse.json({ error: "confirm_required" }, { status: 400 });
     }
     if (!canResubmit(item)) return NextResponse.json({ error: "reconcile_required" }, { status: 409 });
@@ -104,11 +106,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (Number(item.submit_attempts) >= 6) {
       return NextResponse.json({ error: "max_attempts" }, { status: 409 });
     }
+    // CAS atas nilai yang dibaca; percobaan saldo yang ditolak tidak dihitung.
     const changed = await db.execRun(
       `UPDATE pedia_order_items SET status='queued', lease_until=NULL, last_error=NULL,
-          updated_at=datetime('now') WHERE order_code=? AND status='needs_check'
-          AND submit_attempts=0 AND supplier_order_id IS NULL`,
-      code,
+          submit_attempts=${balanceCase && String(item.status) === "needs_check" ? "MAX(submit_attempts-1,0)" : "submit_attempts"}, updated_at=datetime('now')
+        WHERE order_code=? AND status=? AND submit_attempts=? AND COALESCE(last_error,'')=?
+          AND supplier_order_id IS NULL`,
+      code, String(item.status), Number(item.submit_attempts), String(item.last_error ?? ""),
     );
     if (!changed.changes) return NextResponse.json({ error: "not_needs_check" }, { status: 409 });
     return NextResponse.json({ ok: true });
@@ -120,7 +124,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const order = await db.queryFirst(`SELECT status,payment_status FROM orders WHERE code=?`, code);
   if (order?.status !== "lunas" || order.payment_status !== "paid") return NextResponse.json({ error: "payment_required" }, { status: 409 });
   const { finishWithFollowup } = await import("@/lib/pedia/followup");
-  const changed = await finishWithFollowup(db, code, "canceled", "admin_canceled_before_submit", true);
+  const changed = await finishWithFollowup(db, code, "canceled", "admin_canceled_before_submit", true,
+    balanceCase ? { status: String(item.status), lastError: String(item.last_error ?? "") } : undefined);
   return NextResponse.json({ ok: changed }, { status: changed ? 200 : 409 });
   } catch { return NextResponse.json({ error: "save_failed" }, { status: 500 }); }
 }

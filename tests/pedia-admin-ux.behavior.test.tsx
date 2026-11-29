@@ -169,3 +169,16 @@ it("saved storefront preview stays private and does not follow unsaved edits or 
   for (const button of within(preview).getAllByRole("button", { name: "Lanjut: isi target" })) expect((button as HTMLButtonElement).disabled).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(count); expect(writes).toHaveLength(0); expect(preview.querySelector(".fixed")).toBeNull(); expect(preview.textContent).not.toMatch(/IndoSMM|ProviderSMM/);
 });
+
+it("balance-held order shows an admin label and a one-confirm Coba lagi that sends confirm only", async () => {
+  orderRows = [{ order_code: "AXP-BAL", supplier: "indosmm", status: "queued", last_error: "saldo_indosmm_habis: Not enough funds on balance", can_resubmit: true, can_quick_retry: true, product_name: "Followers", quantity: 100, total: 5000 }];
+  render(<PediaManager initialTab="orders" />);
+  expect(await screen.findByText("Tertahan: saldo IndoSMM habis")).toBeTruthy();
+  expect(screen.getByText(/Otomatis dicoba ulang tiap 10 menit/)).toBeTruthy();
+  expect(screen.queryByText("Sedang kami cek")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+  expect(screen.queryByLabelText(/memastikan pesanan belum ada/)).toBeNull();
+  fireEvent.submit(screen.getByRole("form", { name: "Verifikasi tindakan pesanan" }));
+  await screen.findByText("Tindakan pesanan tersimpan.");
+  expect(writes[0].body).toMatchObject({ action: "resubmit", confirm: true }); expect(writes[0].body).not.toHaveProperty("checked_supplier");
+});

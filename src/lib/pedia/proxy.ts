@@ -70,14 +70,19 @@ export async function callPediaProxy<T = unknown>(
   } catch {
     return { ok: false, kind: "unreadable", status: res.status, body: text.slice(0, 200) };
   }
-  if (res.status < 200 || res.status >= 300 || json === null || typeof json !== "object" || "error" in json) {
-    // Business rejection from the supplier (via VPS): {error: "..."} = saldo
-    // kurang / quantity invalid → api_error = MANUAL, bukan retry.
-    const msg = (json as Record<string, unknown>)?.error;
-    if (typeof msg === "string" && msg) {
-      return { ok: false, kind: "api_error", status: res.status, body: json, supplierMessage: msg.slice(0, 200) };
+  const ok2xx = res.status >= 200 && res.status < 300;
+  const errMsg = json !== null && typeof json === "object" ? (json as Record<string, unknown>).error : undefined;
+  if (!ok2xx || json === null || typeof json !== "object" || "error" in json) {
+    // api_error HANYA untuk 2xx + {error:"..."}: penolakan bisnis supplier
+    // (saldo kurang / quantity invalid) yang pasti belum membuat order. Non-2xx
+    // (409/502/503/504) ambigu → "http", tidak pernah boleh diulang otomatis.
+    if (ok2xx && typeof errMsg === "string" && errMsg) {
+      return { ok: false, kind: "api_error", status: res.status, body: json, supplierMessage: errMsg.slice(0, 200) };
     }
-    return { ok: false, kind: "http", status: res.status, body: json ?? text.slice(0, 200) };
+    return {
+      ok: false, kind: "http", status: res.status, body: json ?? text.slice(0, 200),
+      ...(typeof errMsg === "string" && errMsg ? { supplierMessage: errMsg.slice(0, 200) } : {}),
+    };
   }
   const duplicate = (json as Record<string, unknown>)?.duplicate === true;
   return { ok: true, data: json as T, status: res.status, duplicate };
