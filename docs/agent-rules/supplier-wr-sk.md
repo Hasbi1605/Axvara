@@ -1,5 +1,9 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Timeout baca katalog Sekalipay Games — 29 Nov 2026 (keputusan owner, lokal → publikasi via CI)
+
+- `SK_CATALOG_READ_TIMEOUT_MS = 28_000` di `src/lib/sekalipay/client.ts` berlaku khusus endpoint baca bulk pada `SK_EXTENDED_READ_ENDPOINTS` (`GET v1/item`, dipakai `fetchGamesSkCatalog()` untuk ~1.644 varian Games, di bawah batas proxy VPS `SK_TIMEOUT_MS = 30_000` dan cron `STEP_TIMEOUT_MS = 45_000`). Endpoint tulis order (`POST v1/trx`) dan cek status/saldo tetap ketat pada `SK_API_TIMEOUT_MS = 12_000`, sementara `/sk/catalog-slice` tetap `min(35 dtk, sisa budget sweep)`.
+
 ## Timeout baca WR & dedupe `/wr/transactions` cron — 23 Nov 2026 (keputusan owner, lokal → publikasi via CI)
 
 - `WR_READ_TIMEOUT_MS = 22_000` di `src/lib/warung-rebahan/client.ts` berlaku khusus baca bulk non-order: `fetchJaspayProducts()` (default 22 dtk) dan `fetchTransactions({ timeoutMs })` saat dipanggil cron `wr_orders` (`min(22 dtk, sisa deadline - 8 dtk)`). Endpoint tulis `/order` dan `/jaspay/order` tetap `WR_API_TIMEOUT_MS = 12_000`, jalur pembeli `fetchTransactions()` tanpa argumen tetap 12 dtk, dan `/products-slice` tetap `min(35 dtk, sisa budget sweep)`.

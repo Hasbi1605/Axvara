@@ -214,6 +214,14 @@ export class SkTemporarilyUnavailableError extends SkApiError {
 // Timeout per panggilan SK — sama dengan WR (12 dtk): satu invocation cron
 // merangkai beberapa panggilan dan plafon platform ~125 dtk.
 export const SK_API_TIMEOUT_MS = 12_000;
+/**
+ * Batas timeout khusus baca katalog bulk non-order (mis. Games ~1.644 varian
+ * via `GET v1/item?category=Game&per_page=all`). Tetap di bawah batas proxy
+ * VPS `SK_TIMEOUT_MS` (30 dtk) dan cron `STEP_TIMEOUT_MS` (45 dtk). Endpoint
+ * tulis order (`POST v1/trx`) tetap ketat di `SK_API_TIMEOUT_MS` (12 dtk).
+ */
+export const SK_CATALOG_READ_TIMEOUT_MS = 28_000;
+const SK_EXTENDED_READ_ENDPOINTS = new Set(["GET v1/item"]);
 // Outbound langsung HANYA ke host ini (SSRF-safe). Produksi WAJIB lewat proxy
 // Heroku (egress statis yang di-whitelist SK); mode langsung hanya dev lokal.
 const SK_ALLOWED_HOST = "sekalipay.com";
@@ -328,6 +336,8 @@ type SkRequestOptions = {
   query?: Record<string, string | number>;
   body?: Record<string, unknown>;
   sliceBudgetMs?: number;
+  /** Hanya dihormati untuk endpoint baca bulk pada SK_EXTENDED_READ_ENDPOINTS (dibatasi SK_CATALOG_READ_TIMEOUT_MS). */
+  timeoutMs?: number;
 };
 
 /**
@@ -368,7 +378,12 @@ export async function skFetch<T>(path: string, options: SkRequestOptions = {}): 
     bodyText = JSON.stringify(options.body);
   }
   const controller = new AbortController();
-  const timeoutMs = proxyUrl && endpoint === "GET catalog-slice" ? Math.min(35_000, options.sliceBudgetMs ?? Infinity) : SK_API_TIMEOUT_MS;
+  const timeoutMs =
+    proxyUrl && endpoint === "GET catalog-slice"
+      ? Math.min(35_000, options.sliceBudgetMs ?? Infinity)
+      : typeof options.timeoutMs === "number" && !Number.isNaN(options.timeoutMs) && SK_EXTENDED_READ_ENDPOINTS.has(endpoint)
+        ? Math.min(SK_CATALOG_READ_TIMEOUT_MS, options.timeoutMs)
+        : SK_API_TIMEOUT_MS;
   if (timeoutMs <= 0) throw new SkNetworkError("sk_request_timeout", endpoint);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

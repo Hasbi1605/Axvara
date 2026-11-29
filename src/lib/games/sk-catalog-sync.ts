@@ -17,6 +17,7 @@
 import type { DatabaseAccess } from "@/lib/db-access";
 import { recordSyncError, recordSyncSuccess } from "@/lib/sync-status";
 import {
+  SK_CATALOG_READ_TIMEOUT_MS,
   getSkProxyUrl,
   isSkEnabled,
   skFetch,
@@ -98,6 +99,7 @@ export async function fetchGamesSkCatalog(): Promise<GamesSkCatalogFetch> {
   try {
     res = await skFetch<{ data?: unknown; meta?: { total_items?: unknown; is_delta?: unknown } }>("v1/item", {
       query: { category: "Game", per_page: "all" },
+      timeoutMs: SK_CATALOG_READ_TIMEOUT_MS,
     });
   } catch (error) {
     return { ok: false, error: "fetch_failed", detail: (error instanceof Error ? error.message : String(error)).slice(0, 200) };

@@ -2,9 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBudgetedDatabase, createDatabaseAccess } from "@/lib/db-access";
 import {
   GAMES_SK_CATALOG_STATEMENT_BUDGET,
+  fetchGamesSkCatalog,
   syncGamesSkCatalog,
   type GamesSkCatalogSyncResult,
 } from "@/lib/games/sk-catalog-sync";
+import {
+  SK_API_TIMEOUT_MS,
+  SK_CATALOG_READ_TIMEOUT_MS,
+  SkNetworkError,
+  skFetch,
+} from "@/lib/sekalipay/client";
 import { getGamesCatalog, getGamesDetail } from "@/lib/games/catalog";
 import {
   gamesSkRowPurchasable,
@@ -432,5 +439,54 @@ describe("DB-driven Games catalog resolution", () => {
 
     const detail = await getGamesDetail("mobile-legends");
     expect(detail!.products.map((entry) => entry.available)).toEqual([false, false, false, true]);
+  });
+
+  it("uses extended 28s read timeout for Games catalog while keeping write/order endpoints at 12s", async () => {
+    expect(SK_API_TIMEOUT_MS).toBe(12_000);
+    expect(SK_CATALOG_READ_TIMEOUT_MS).toBe(28_000);
+    vi.useFakeTimers();
+    try {
+      const delayedFetch = (delayMs: number, response: () => Response) =>
+        vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+          const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+          if (init?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          init?.signal?.addEventListener("abort", onAbort, { once: true });
+          setTimeout(() => {
+            init?.signal?.removeEventListener("abort", onAbort);
+            resolve(response());
+          }, delayMs);
+        }));
+
+      // 1) Games catalog 15s (> 12s default, < 28s catalog read timeout) → berhasil.
+      vi.stubGlobal("fetch", delayedFetch(15_000, () => catalogResponse([product(33, "Mobile Legends", [variant(101)])])));
+      const okPromise = fetchGamesSkCatalog();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await okPromise).toMatchObject({ ok: true, products: 1, variants: 1 });
+
+      // 2) Games catalog > 28s → tetap abort dengan sk_request_timeout pada detik ke-28.
+      vi.stubGlobal("fetch", delayedFetch(30_000, () => catalogResponse([product(33, "Mobile Legends", [variant(101)])])));
+      const timeoutPromise = fetchGamesSkCatalog();
+      await vi.advanceTimersByTimeAsync(SK_CATALOG_READ_TIMEOUT_MS);
+      expect(await timeoutPromise).toEqual({ ok: false, error: "fetch_failed", detail: "sk_request_timeout" });
+
+      // 3) GET v1/item dengan timeoutMs > 28s tetap dibatasi plafon SK_CATALOG_READ_TIMEOUT_MS (28s).
+      vi.stubGlobal("fetch", delayedFetch(35_000, () => catalogResponse([product(33, "Mobile Legends", [variant(101)])])));
+      const cappedPromise = skFetch("v1/item", { query: { category: "Game", per_page: "all" }, timeoutMs: 99_000 });
+      const cappedReject = expect(cappedPromise).rejects.toThrow(SkNetworkError);
+      await vi.advanceTimersByTimeAsync(SK_CATALOG_READ_TIMEOUT_MS);
+      await cappedReject;
+
+      // 4) Endpoint tulis order POST v1/trx mengabaikan timeoutMs besar dan tetap abort ketat di 12s.
+      vi.stubGlobal("fetch", delayedFetch(15_000, () => new Response(JSON.stringify({ data: {} }), { status: 200 })));
+      const orderPromise = skFetch("v1/trx", { method: "POST", body: { ref_id: "R1", carts: [] }, timeoutMs: SK_CATALOG_READ_TIMEOUT_MS });
+      const orderReject = expect(orderPromise).rejects.toThrow("sk_request_timeout");
+      await vi.advanceTimersByTimeAsync(SK_API_TIMEOUT_MS);
+      await orderReject;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
