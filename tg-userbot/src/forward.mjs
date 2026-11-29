@@ -41,9 +41,20 @@ function validate({ fromChatId, messageId, toChatId, idempotencyKey } = {}) {
 }
 
 /** Long 64-bit signed acak sebagai BigInteger (format yang dipakai gramjs). */
-function randomLong() {
+export function randomLong() {
   const v = bigInt(randomBytes(8).toString("hex"), 16);
   return v.greaterOrEquals(bigInt(2).pow(63)) ? v.subtract(bigInt(2).pow(64)) : v;
+}
+
+/** Batasi eksekusi promise dengan batas waktu agar soket stale tidak menggantung. */
+export function withTimeout(promise, ms, label = "timeout") {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(label), { code: label })), ms);
+    if (typeof timer.unref === "function") timer.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** Ambil id pesan baru di channel dari hasil Updates; null bila tak ditemukan. */
@@ -98,7 +109,18 @@ function loadState(stateFile) {
   return map;
 }
 
-export function createForwarder({ invoke, resolvePeer, allowFrom, allowTo, stateFile, now = Date.now, isReady = () => true }) {
+export function createForwarder({
+  invoke,
+  resolvePeer,
+  allowFrom,
+  allowTo,
+  stateFile,
+  now = Date.now,
+  isReady = () => true,
+  ping = null,
+  pingTimeoutMs = 3_000,
+  invokeTimeoutMs = 15_000,
+}) {
   if (typeof invoke !== "function" || typeof resolvePeer !== "function") throw new Error("invoke_and_resolvePeer_required");
   if (!CHAT_ID_RE.test(String(allowFrom)) || !CHAT_ID_RE.test(String(allowTo))) throw new Error("allow_chat_invalid");
   if (!stateFile) throw new Error("state_file_required");
@@ -143,8 +165,18 @@ export function createForwarder({ invoke, resolvePeer, allowFrom, allowTo, state
     } catch {
       throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
     }
+    // Pre-flight ping SEBELUM menulis pending/memanggil Telegram: bila soket MTProto
+    // sedang stale/half-open, kembalikan 503 (pasti tidak ada post di channel)
+    // agar worker bisa fallback bersih ke bot daripada terjebak outcome_unknown.
+    if (typeof ping === "function") {
+      try {
+        await withTimeout(Promise.resolve().then(() => ping()), pingTimeoutMs, "ping_timeout");
+      } catch {
+        throw new ForwardError("userbot_not_ready", { detail: "ping_failed" });
+      }
+    }
     // Server tidak boleh memproses dua request kunci sama bersamaan: cek ulang
-    // setelah await (resolvePeer) sebelum menulis pending.
+    // setelah await (resolvePeer/ping) sebelum menulis pending.
     if (state.has(idempotencyKey)) throw new ForwardError("outcome_unknown", { detail: "concurrent_attempt" });
 
     state.set(idempotencyKey, { status: "pending", at: now(), fp: fingerprint });
@@ -158,13 +190,17 @@ export function createForwarder({ invoke, resolvePeer, allowFrom, allowTo, state
     const randomId = randomLong();
     let result;
     try {
-      result = await invoke(new Api.messages.ForwardMessages({
-        dropAuthor: true,
-        fromPeer,
-        toPeer,
-        id: [messageId],
-        randomId: [randomId],
-      }));
+      result = await withTimeout(
+        invoke(new Api.messages.ForwardMessages({
+          dropAuthor: true,
+          fromPeer,
+          toPeer,
+          id: [messageId],
+          randomId: [randomId],
+        })),
+        invokeTimeoutMs,
+        "invoke_timeout",
+      );
     } catch (err) {
       const rejected = classifyRpcError(err);
       if (rejected) {

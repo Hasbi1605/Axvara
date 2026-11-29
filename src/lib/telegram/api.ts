@@ -28,6 +28,20 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 export const TELEGRAM_WEBHOOK_MAX_CONNECTIONS = 40;
 export const TELEGRAM_WEBHOOK_ALLOWED_UPDATES = ["message", "callback_query", "chat_join_request"] as const;
 
+/**
+ * Daftar tipe update wajib yang tidak ada pada `allowed_updates` webhook Telegram.
+ * Sesuai Bot API, `allowed_updates` kosong/tidak ada berarti default semua update
+ * standar (mencakup message, callback_query, chat_join_request), sehingga hanya
+ * array eksplisit non-kosong yang diperiksa kekurangannya.
+ */
+export function missingRequiredWebhookUpdates(
+  allowedUpdates: readonly string[] | null | undefined,
+): string[] {
+  if (!Array.isArray(allowedUpdates) || allowedUpdates.length === 0) return [];
+  const present = new Set(allowedUpdates.map((item) => String(item).trim()));
+  return TELEGRAM_WEBHOOK_ALLOWED_UPDATES.filter((required) => !present.has(required));
+}
+
 export function canonicalWebhookUrl(): string {
   return `${siteOrigin()}/api/telegram/webhook`;
 }
@@ -249,6 +263,35 @@ export async function setWebhook(
 
 export async function getWebhookInfo(): Promise<TelegramApiResponse<WebhookInfo>> {
   return callApi<WebhookInfo>("getWebhookInfo");
+}
+
+/**
+ * Sinkronkan `allowed_updates` webhook secara in-place (tanpa deleteWebhook)
+ * bila URL webhook sudah kanonis tetapi ada tipe update wajib yang tertinggal
+ * (mis. `chat_join_request` belum terdaftar saat Welcome channel dinyalakan).
+ */
+export async function ensureWebhookAllowedUpdates(): Promise<{
+  checked: boolean;
+  synced: boolean;
+  missingBefore: string[];
+  ok: boolean;
+}> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (!token || !secret) return { checked: false, synced: false, missingBefore: [], ok: true };
+  const info = await getWebhookInfo().catch(() => null);
+  if (!info?.ok || !info.result) return { checked: false, synced: false, missingBefore: [], ok: false };
+  const canonicalUrl = canonicalWebhookUrl();
+  const actualUrl = String(info.result.url ?? "").trim();
+  const missing = missingRequiredWebhookUpdates(info.result.allowed_updates);
+  if (actualUrl === canonicalUrl && missing.length === 0) {
+    return { checked: true, synced: false, missingBefore: [], ok: true };
+  }
+  if (actualUrl !== canonicalUrl) {
+    return { checked: true, synced: false, missingBefore: missing, ok: false };
+  }
+  const updated = await setWebhook(canonicalUrl, secret).catch(() => null);
+  return { checked: true, synced: Boolean(updated?.ok), missingBefore: missing, ok: Boolean(updated?.ok) };
 }
 
 export async function deleteWebhook(): Promise<TelegramApiResponse> {

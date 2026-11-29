@@ -47,7 +47,14 @@ interface HealthData {
   whatsapp_discovery: boolean;
   whatsapp_payment: boolean;
   whatsapp_proof_intake: boolean;
-  webhook?: { url?: string; pending_updates?: number; last_error?: string | null; error?: string };
+  webhook?: {
+    url?: string;
+    pending_updates?: number;
+    last_error?: string | null;
+    allowed_updates?: string[] | null;
+    missing_updates?: string[];
+    error?: string;
+  };
   telegram_channel?: TelegramChannelState;
   telegram_channel_sender?: ChannelSenderStatus;
   telegram_orders?: { status: string; count: number }[];
@@ -143,7 +150,7 @@ export default function BotAutomationManager() {
           welcomeEnabled: Boolean(next.welcomeEnabled),
         }),
       });
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; dmPromoEnabled?: boolean; restockCardsEnabled?: boolean; error?: string };
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; dmPromoEnabled?: boolean; restockCardsEnabled?: boolean; webhook_synced?: boolean; error?: string };
       if (!response.ok || !data.ok || !data.config) {
         throw new Error(data.error || "Pengaturan channel gagal disimpan.");
       }
@@ -154,7 +161,12 @@ export default function BotAutomationManager() {
         welcomeInviteLink: data.config.welcomeInviteLink ?? next.welcomeInviteLink ?? null,
       });
       if (options.resetVerify) setVerifyResult(null);
-      toast.success("Pengaturan channel Telegram disimpan.");
+      if (data.webhook_synced) {
+        toast.success("Pengaturan channel disimpan & webhook Telegram diperbarui.");
+        await fetchHealth();
+      } else {
+        toast.success("Pengaturan channel Telegram disimpan.");
+      }
       return true;
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Pengaturan channel gagal disimpan.");
@@ -189,10 +201,15 @@ export default function BotAutomationManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "create_welcome_invite" }),
       });
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; error?: string };
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; config?: TelegramChannelState; webhook_synced?: boolean; error?: string };
       if (!response.ok || !data.ok || !data.config) throw new Error(data.error || "Tautan undangan gagal dibuat.");
       setChannelCfg((current) => ({ ...current, welcomeInviteLink: data.config?.welcomeInviteLink ?? null }));
-      toast.success("Tautan undangan welcome dibuat.");
+      if (data.webhook_synced) {
+        toast.success("Tautan undangan welcome dibuat & webhook Telegram diperbarui.");
+        await fetchHealth();
+      } else {
+        toast.success("Tautan undangan welcome dibuat.");
+      }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Tautan undangan gagal dibuat.");
     } finally {
@@ -254,6 +271,14 @@ export default function BotAutomationManager() {
       <div className="grid gap-4 lg:grid-cols-2">
         <ChannelCard title="Telegram" ready={Boolean(health?.bot_configured && health.bot_enabled)} rows={[["Token", health?.bot_configured], ["Bot aktif", health?.bot_enabled], ["Webhook", Boolean(health?.webhook?.url && !health.webhook.error)]]}>
           <p className="mt-3 break-all font-mono text-xs text-admin-muted">{health?.webhook?.url || "Webhook belum tersedia"}</p>
+          {health?.webhook?.allowed_updates && health.webhook.allowed_updates.length > 0 && (
+            <p className="mt-1 font-mono text-xs text-admin-muted">Update: {health.webhook.allowed_updates.join(", ")}</p>
+          )}
+          {health?.webhook?.missing_updates && health.webhook.missing_updates.length > 0 && (
+            <p className="mt-1 text-xs text-admin-warning">
+              Update belum terdaftar: {health.webhook.missing_updates.join(", ")} — klik &quot;Pasang/perbarui webhook&quot;.
+            </p>
+          )}
           {health?.webhook?.last_error && <p className="mt-1 text-xs text-admin-danger">{health.webhook.last_error}</p>}
           <Button size="sm" onClick={() => void setTelegramWebhook()} disabled={webhookLoading || !health?.bot_configured} className="mt-4">{webhookLoading ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />} Pasang/perbarui webhook</Button>
         </ChannelCard>

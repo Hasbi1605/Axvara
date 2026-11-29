@@ -4,6 +4,7 @@ import {
   canonicalWebhookUrl,
   deleteWebhook,
   getWebhookInfo,
+  missingRequiredWebhookUpdates,
   sendMessage,
   setWebhook,
 } from "@/lib/telegram/api";
@@ -24,7 +25,7 @@ export type TgWebhookGuardState = {
   last_kick_at?: number | null;
   last_alert_at?: number | null;
   stuck_alert_active?: boolean;
-  last_kick_reason?: "stuck" | "wrong_url" | null;
+  last_kick_reason?: "stuck" | "wrong_url" | "missing_updates" | null;
   last_kick_ok?: boolean | null;
 };
 
@@ -37,6 +38,8 @@ export type TgWebhookGuardResult = {
     | "stuck_cooldown"
     | "wrong_url_kicked"
     | "wrong_url_cooldown"
+    | "updates_synced"
+    | "updates_cooldown"
     | "kick_failed"
     | "info_failed"
     | "error";
@@ -45,6 +48,7 @@ export type TgWebhookGuardResult = {
   pending_update_count?: number;
   is_stuck?: boolean;
   is_wrong_url?: boolean;
+  missing_updates?: string[];
   kicked?: boolean;
   kick_ok?: boolean;
   alerted?: boolean;
@@ -91,7 +95,7 @@ export function parseWebhookGuardState(raw: unknown): TgWebhookGuardState {
           : null,
       stuck_alert_active: parsed.stuck_alert_active === true,
       last_kick_reason:
-        parsed.last_kick_reason === "stuck" || parsed.last_kick_reason === "wrong_url"
+        parsed.last_kick_reason === "stuck" || parsed.last_kick_reason === "wrong_url" || parsed.last_kick_reason === "missing_updates"
           ? parsed.last_kick_reason
           : null,
       last_kick_ok: typeof parsed.last_kick_ok === "boolean" ? parsed.last_kick_ok : null,
@@ -180,6 +184,8 @@ export async function guardTelegramWebhook(
       lastErrorSec !== null && nowMs - lastErrorSec * 1000 <= STUCK_ERROR_WINDOW_MS;
     const isStuck = pending >= STUCK_PENDING_THRESHOLD && hasRecentError;
     const isWrongUrl = actualUrl !== canonicalUrl;
+    const missingUpdates = missingRequiredWebhookUpdates(info.allowed_updates);
+    const isMissingUpdates = missingUpdates.length > 0;
 
     const row = await db.queryFirst(
       `SELECT value FROM store_settings WHERE key=?`,
@@ -189,7 +195,7 @@ export async function guardTelegramWebhook(
     const state = parseWebhookGuardState(rawState);
     const adminChatId = (process.env.TELEGRAM_ADMIN_CHAT_ID ?? "").trim();
 
-    if (!isStuck && !isWrongUrl) {
+    if (!isStuck && !isWrongUrl && !isMissingUpdates) {
       if (pending === 0 && state.stuck_alert_active) {
         let recoveryAlerted = false;
         if (adminChatId) {
@@ -223,7 +229,11 @@ export async function guardTelegramWebhook(
       };
     }
 
-    const reason: "stuck" | "wrong_url" = isStuck ? "stuck" : "wrong_url";
+    const reason: "stuck" | "wrong_url" | "missing_updates" = isStuck
+      ? "stuck"
+      : isWrongUrl
+        ? "wrong_url"
+        : "missing_updates";
     const canKick = !state.last_kick_at || nowMs - state.last_kick_at >= KICK_COOLDOWN_MS;
     let kicked = false;
     let kickOk = false;
@@ -240,8 +250,11 @@ export async function guardTelegramWebhook(
       const claimedRaw = await casGuardState(db, rawState, claimedState);
       if (claimedRaw !== null) {
         kicked = true;
-        // Selalu drop_pending_updates:false agar tidak ada update pembeli yang terbuang.
-        await deleteWebhook();
+        // Untuk melengkapi allowed_updates saja, cukup setWebhook in-place tanpa deleteWebhook.
+        // Untuk stuck/wrong_url, tetap deleteWebhook(drop_pending_updates:false) lalu setWebhook.
+        if (reason !== "missing_updates") {
+          await deleteWebhook();
+        }
         let setRes = await setWebhook(canonicalUrl, webhookSecret);
         if (!setRes.ok) {
           // Retry segera sekali lagi; jangan biarkan webhook dalam kondisi terhapus.
@@ -253,9 +266,12 @@ export async function guardTelegramWebhook(
           kickOk = false;
           kickError = sanitizeGuardError(setRes.description || "setWebhook_failed");
           if (adminChatId) {
+            const failMsg = reason === "missing_updates"
+              ? `⚠️ Sinkronisasi allowed_updates webhook Bot Telegram gagal (${missingUpdates.join(", ")}) · error: ${kickError}`
+              : `🚨 KRITIS: Pemasangan ulang webhook Bot Telegram GAGAL setelah deleteWebhook (${pending} update antre) · error: ${kickError}`;
             await sendMessage({
               chat_id: adminChatId,
-              text: `🚨 KRITIS: Pemasangan ulang webhook Bot Telegram GAGAL setelah deleteWebhook (${pending} update antre) · error: ${kickError}`,
+              text: failMsg,
               disable_web_page_preview: true,
             });
           }
@@ -293,14 +309,19 @@ export async function guardTelegramWebhook(
         : kicked
           ? isStuck
             ? "stuck_kicked"
-            : "wrong_url_kicked"
+            : isWrongUrl
+              ? "wrong_url_kicked"
+              : "updates_synced"
           : isStuck
             ? "stuck_cooldown"
-            : "wrong_url_cooldown",
+            : isWrongUrl
+              ? "wrong_url_cooldown"
+              : "updates_cooldown",
       url: actualUrl,
       pending_update_count: pending,
       is_stuck: isStuck,
       is_wrong_url: isWrongUrl,
+      ...(isMissingUpdates ? { missing_updates: missingUpdates } : {}),
       kicked,
       ...(kicked ? { kick_ok: kickOk } : {}),
       alerted,

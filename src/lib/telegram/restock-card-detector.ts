@@ -3,7 +3,7 @@
 //
 // Satu scan varian dibandingkan dengan snapshot `restock_card_state`
 // (migrasi 0172). Kenaikan stok NYATA pada varian yang terlihat pembeli
-// Telegram membuka jendela gabung 10 menit; saat jendela tutup satu kartu per
+// Telegram membuka jendela gabung 3 menit; saat jendela tutup satu kartu per
 // varian (per locale) diantrekan lewat infrastruktur siaran (BROADCAST_QUEUE +
 // worker, idempoten, retry & pacing Telegram) — tidak ada sendMessage di sini.
 //
@@ -13,12 +13,15 @@
 //    Unit reserved yang dilepas order batal/kedaluwarsa tidak punya id baru.
 //  - WR / SK: stok yang dilaporkan supplier (`wr_variants.wr_stock`,
 //    `sk_products.sk_stock`), tidak pernah dikurangi reservasi lokal.
-//  - lainnya (stok sendiri shared, TUNVN/AIVault/StoreBat/Mirai): stok varian
-//    + qty order pending yang masih memegang reservasi, sehingga reservasi
-//    dibuat/dilepas tidak mengubah level.
-// Diabaikan: stok tak terbatas (-1), varian Made-By-Order/antrean
-// (`buyerDeliveryKind` ≠ instant), varian/produk tersembunyi (nonaktif,
-// arsip, telegram_enabled=0, pecundang grup, pecundang slot merge_variants).
+//  - lainnya (stok sendiri shared/manual berstok terbatas, TUNVN/AIVault/
+//    StoreBat/Mirai): stok varian + qty order pending yang masih memegang
+//    reservasi, sehingga reservasi dibuat/dilepas tidak mengubah level.
+// Diabaikan: stok tak terbatas (-1), varian supplier Made-By-Order/antrean
+// (`buyerDeliveryKind` ≠ instant untuk WR/SK/PixelVerif), varian/produk
+// tersembunyi (nonaktif, arsip, telegram_enabled=0, pecundang grup, pecundang
+// slot merge_variants).
+// Angka `Ditambah` dibatasi paling banyak sama dengan `Total tersedia` saat
+// jendela ditutup agar tidak tampil janggal bila sebagian stok terjual cepat.
 //
 // Flag `store_settings.telegram_restock_cards_enabled` default MATI: selama
 // mati snapshot tetap maju (menyalakan tidak meledakkan kenaikan lama) tetapi
@@ -48,7 +51,7 @@ type Row = Record<string, unknown>;
 
 export const TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY = "telegram_restock_cards_enabled";
 /** Kenaikan berulang pada varian yang sama dalam jendela ini = satu kartu. */
-export const RESTOCK_CARD_MERGE_WINDOW_MS = 10 * 60_000;
+export const RESTOCK_CARD_MERGE_WINDOW_MS = 3 * 60_000;
 /** Kartu yang belum terkirim setelah ini dilewati (stok bisa sudah habis). */
 export const RESTOCK_CARD_TTL_MS = 3 * 3_600_000;
 /** Batas kartu (varian) per tick; sisanya tetap terbuka untuk tick berikutnya. */
@@ -95,7 +98,7 @@ const SCAN_SQL = `SELECT pv.id, pv.product_id, pv.sku, pv.label, pv.duration_lab
     pv.price, pv.stock, pv.min_qty, pv.max_qty, pv.fulfillment_mode, pv.buyer_field_key,
     pv.tunvn_source_product_id, pv.tunvn_buff_quantity_b, pv.aivault_service_id, pv.storebat_product_id, pv.mirai_package_code,
     pv.wr_variant_id, pv.sk_variant_id,
-    p.slug AS product_slug, p.aivault_family, p.storebat_family, p.mirai_family,
+    p.slug AS product_slug, p.source AS product_source, p.aivault_family, p.storebat_family, p.mirai_family, p.pixelverif_family,
     wv.wr_delivery_class, wv.wr_stock, sp.sk_order_process, sp.sk_stock, sp.sk_description,
     CASE WHEN pv.fulfillment_mode='unique' THEN (SELECT COUNT(*) FROM fulfillment_inventory fi
       WHERE fi.product_id=pv.product_id AND fi.variant_id=pv.id AND fi.status='available') END AS inventory_available,
@@ -177,6 +180,26 @@ function isInstant(row: Row): boolean {
   }) === "instant";
 }
 
+/** Produk manual milik sendiri (bukan supplier MBO) yang memakai stok angka terbatas. */
+function isOwnManualVariant(row: Row): boolean {
+  const source = String(row.product_source ?? "manual").trim().toLowerCase();
+  const mode = String(row.fulfillment_mode ?? "manual").trim().toLowerCase();
+  if (source !== "manual" || mode !== "manual") return false;
+  return !(
+    String(row.wr_variant_id ?? "").trim()
+    || String(row.sk_variant_id ?? "").trim()
+    || row.tunvn_source_product_id != null
+    || row.tunvn_buff_quantity_b != null
+    || row.aivault_service_id != null
+    || row.storebat_product_id != null
+    || row.mirai_package_code != null
+    || String(row.aivault_family ?? "").trim()
+    || String(row.storebat_family ?? "").trim()
+    || String(row.mirai_family ?? "").trim()
+    || String(row.pixelverif_family ?? "").trim()
+  );
+}
+
 function buyerTotal(row: Row): number {
   return effectiveVariantStock({
     stock: num(row.stock, -1),
@@ -250,7 +273,8 @@ export async function detectRestockCards(
     }
     const total = buyerTotal(row);
     const minQty = Math.max(1, num(row.min_qty, 1));
-    const eligible = Number(row.visible) === 1 && total !== -1 && total >= minQty && isInstant(row);
+    const eligible = Number(row.visible) === 1 && total !== -1 && total >= minQty
+      && (isInstant(row) || isOwnManualVariant(row));
 
     const next: StateRow = { level, invMaxId, pendingAdded: prev.pendingAdded, pendingSince: prev.pendingSince };
     if (!enabled) {
@@ -265,7 +289,8 @@ export async function detectRestockCards(
       }
     }
     if (enabled && next.pendingSince && nowMs - Date.parse(next.pendingSince) >= RESTOCK_CARD_MERGE_WINDOW_MS) {
-      if (eligible && next.pendingAdded > 0) {
+      const effectiveAdded = Math.min(next.pendingAdded, total);
+      if (eligible && effectiveAdded > 0) {
         due.push({
           variantId,
           productId: num(row.product_id),
@@ -276,7 +301,7 @@ export async function detectRestockCards(
           labelEn: variantLabel(row, "en"),
           price: num(row.price),
           total,
-          added: next.pendingAdded,
+          added: effectiveAdded,
           pendingSince: next.pendingSince,
         });
       } else {

@@ -168,14 +168,15 @@ describe("detectRestockCards", () => {
     expect(campaigns()).toHaveLength(0);
   });
 
-  it("merges a burst inside 10 minutes into ONE card per locale with the latest totals", async () => {
+  it("merges a burst inside the 3-minute window into ONE card per locale with the latest totals", async () => {
+    expect(RESTOCK_CARD_MERGE_WINDOW_MS).toBe(3 * MIN);
     user("200", { locale: "en" });
     await run(T0);
     setFlag("true");
     setStock(10, 10);
     expect(await run(at(MIN))).toMatchObject({ opened: 1, cards: 0 });
     setStock(10, 13);
-    expect(await run(at(5 * MIN))).toMatchObject({ opened: 0, cards: 0 });
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 0, cards: 0 });
     expect(state(10)).toMatchObject({ pending_added: 11, level: 13 });
     expect(campaigns()).toHaveLength(0);
 
@@ -198,6 +199,22 @@ describe("detectRestockCards", () => {
     expect(campaigns()).toHaveLength(2);
   });
 
+  it("caps added stock to total available when fast sales reduce stock before the window closes", async () => {
+    setStock(10, 0);
+    await run(T0);
+    setFlag("true");
+    // Supplier tambah 40 unit, lalu dalam jendela 3 menit laku 30 sehingga sisa 10.
+    setStock(10, 40);
+    expect(await run(at(MIN))).toMatchObject({ opened: 1, cards: 0 });
+    setStock(10, 10);
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 0, cards: 0 });
+    const out = await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    expect(out).toMatchObject({ cards: 1, campaigns: 2 });
+    const id = snapshots().find((s) => s.restock?.locale === "id")!;
+    expect(id.restock!.messageHtml).toContain("➕ Ditambah: +10 stok");
+    expect(id.restock!.messageHtml).toContain("📊 Total tersedia: 10");
+  });
+
   it("drops the window when the variant sells out again before it closes", async () => {
     await run(T0);
     setFlag("true");
@@ -208,18 +225,33 @@ describe("detectRestockCards", () => {
     expect(campaigns()).toHaveLength(0);
   });
 
-  it("ignores unlimited stock and Made-By-Order (manual) variants", async () => {
+  it("notifies own manual products with finite stock, while ignoring unlimited stock and supplier Made-By-Order variants", async () => {
     product(2, "Canva Pro");
-    variant(20, 2, -1);
-    product(3, "Jasa Manual");
-    variant(30, 3, 0, "manual");
+    variant(20, 2, -1); // shared unlimited → diabaikan
+    product(3, "Google AI Invite Manual");
+    variant(30, 3, 0, "manual", { label: "Invite 12 Bulan" }); // manual berstok terbatas → ikut notif
+    variant(31, 3, -1, "manual", { label: "Unlimited Manual" }); // manual tak terbatas → diabaikan
+    fx.sql.prepare(`INSERT INTO wr_products(wr_product_id,wr_product_name) VALUES('WPM','WR MBO')`).run();
+    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES('WVM','WPM','v',1,0,'made_by_order')`).run();
+    product(4, "WR MBO Product");
+    variant(40, 4, 0, "manual", { wr: "WVM" }); // supplier Made-By-Order → tetap diabaikan
     await run(T0);
     setFlag("true");
     setStock(20, -1);
-    setStock(30, 50);
-    expect(await run(at(MIN))).toMatchObject({ opened: 0 });
-    expect(await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 0 });
-    expect(state(30)).toMatchObject({ level: 50, pending_since: null });
+    setStock(30, 5);
+    setStock(31, -1);
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=10 WHERE wr_variant_id='WVM'`).run();
+    setStock(40, 10);
+    expect(await run(at(MIN))).toMatchObject({ opened: 1 });
+    expect(state(30)).toMatchObject({ level: 5, pending_added: 5 });
+    expect(state(31)).toMatchObject({ level: -1, pending_since: null });
+    expect(state(40)).toMatchObject({ level: 10, pending_since: null });
+    const out = await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    expect(out).toMatchObject({ cards: 1 });
+    const card = snapshots().find((s) => s.restock?.variantId === 30 && s.restock?.locale === "id")!;
+    expect(card.restock!.messageHtml).toContain("Google AI Invite Manual — Invite 12 Bulan");
+    expect(card.restock!.messageHtml).toContain("➕ Ditambah: +5 stok");
+    expect(card.restock!.messageHtml).toContain("📊 Total tersedia: 5");
   });
 
   it("does not treat released reservations (cancelled/expired orders) as a restock", async () => {

@@ -9,9 +9,7 @@ Tidak ada secret di folder ini. Session, API hash dan state hanya ada di VPS/Mac
 
 ## Batas keamanan
 
-- Hanya satu method Telegram: `messages.ForwardMessages` (`dropAuthor: true`). Tidak
-  membaca chat, tidak ada event handler. `getDialogs` dipanggil sekali saat start
-  hanya untuk mengisi cache access hash.
+- Hanya method Telegram minimal: `messages.ForwardMessages` (`dropAuthor: true`), `Ping` berkala (`TG_KEEPALIVE_MS` default 2 menit) + pre-flight ping (`TG_PING_TIMEOUT_MS` default 3 detik) sebelum menulis `pending`/meneruskan agar soket MTProto yang idle berjam-jam tidak menjadi half-open (gagal ping → `503 userbot_not_ready` + auto-reconnect proaktif sehingga worker aman fallback ke bot tanpa `outcome_unknown`), dan `getDialogs` sekali saat start/reconnect untuk cache access hash. Tidak membaca chat dan tidak ada event handler. `invoke(ForwardMessages)` dibatasi 15 detik (`invokeTimeoutMs < TGU_TIMEOUT_MS 20 dtk < Worker 25 dtk`).
 - Hanya dari `TG_ALLOW_FROM_CHAT` ke `TG_ALLOW_TO_CHAT` (string persis); selain itu `403 forbidden_chat`.
 - HTTP hanya `127.0.0.1` (cek alamat socket + header `Host`), body maks 4 KB.
   Akses dari luar lewat `POST /tgu/forward` di `wr-proxy` (butuh `x-proxy-token`).

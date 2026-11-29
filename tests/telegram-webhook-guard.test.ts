@@ -590,10 +590,67 @@ describe("Telegram webhook guard (tg_webhook)", () => {
         last_error: "500 Internal Server Error",
         last_error_message: "500 Internal Server Error",
         last_error_date: new Date(errSec * 1000).toISOString(),
+        allowed_updates: null,
+        missing_updates: [],
         last_auto_kick_at: new Date(kickMs).toISOString(),
       });
     } finally {
       vi.doUnmock("@/lib/auth");
+      fx.close();
+    }
+  });
+
+  it("syncs allowed_updates in-place (without deleteWebhook) when chat_join_request is missing, and respects cooldown", async () => {
+    const fx = createD1Fixture();
+    try {
+      const db = createDatabaseAccess(fx.db);
+      const nowMs = Date.UTC(2026, 10, 29, 6, 0, 0);
+      const { calls } = mockTelegramFetch((method) => {
+        if (method === "getWebhookInfo") {
+          return {
+            ok: true,
+            result: {
+              url: CANONICAL_URL,
+              has_custom_certificate: false,
+              pending_update_count: 0,
+              allowed_updates: ["message", "callback_query"],
+            },
+          };
+        }
+        return { ok: true, result: true };
+      });
+
+      const first = await guardTelegramWebhook(db, { nowMs });
+      expect(first).toMatchObject({
+        status: "updates_synced",
+        url: CANONICAL_URL,
+        pending_update_count: 0,
+        is_stuck: false,
+        is_wrong_url: false,
+        missing_updates: ["chat_join_request"],
+        kicked: true,
+        kick_ok: true,
+        alerted: false,
+      });
+      expect(calls.map((c) => c.method)).toEqual(["getWebhookInfo", "setWebhook"]);
+      expect(calls[1].body).toEqual({
+        url: CANONICAL_URL,
+        secret_token: WEBHOOK_SECRET,
+        max_connections: 40,
+        allowed_updates: ["message", "callback_query", "chat_join_request"],
+        drop_pending_updates: false,
+      });
+
+      // Dalam jendela cooldown, tidak memanggil setWebhook berulang.
+      calls.length = 0;
+      const second = await guardTelegramWebhook(db, { nowMs: nowMs + 60_000 });
+      expect(second).toMatchObject({
+        status: "updates_cooldown",
+        missing_updates: ["chat_join_request"],
+        kicked: false,
+      });
+      expect(calls.map((c) => c.method)).toEqual(["getWebhookInfo"]);
+    } finally {
       fx.close();
     }
   });

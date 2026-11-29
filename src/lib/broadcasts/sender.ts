@@ -34,6 +34,8 @@ type PromoProgress = {
   channelMessageId?: string;
   buttonsAttached?: boolean;
   buttonsFailed?: boolean;
+  /** Diagnostik hop kegagalan saat state=unknown (mis. fetch_timeout, proxy_502, missing_message_id). */
+  outcomeDetail?: string;
 };
 
 function parsePromoProgress(raw?: string | null): PromoProgress {
@@ -44,6 +46,7 @@ function parsePromoProgress(raw?: string | null): PromoProgress {
     const channelChatId = str(parsed.channelChatId);
     const stagingMessageId = str(parsed.stagingMessageId);
     const channelMessageId = str(parsed.channelMessageId);
+    const outcomeDetail = str(parsed.outcomeDetail);
     return {
       photoId: typeof parsed.photoId === 'string' && parsed.photoId ? parsed.photoId : null,
       sentChunks: typeof parsed.sentChunks === 'number' && Number.isInteger(parsed.sentChunks) && parsed.sentChunks >= 0 ? parsed.sentChunks : 0,
@@ -53,6 +56,7 @@ function parsePromoProgress(raw?: string | null): PromoProgress {
       ...(channelMessageId ? { channelMessageId } : {}),
       ...(parsed.buttonsAttached === true ? { buttonsAttached: true } : {}),
       ...(parsed.buttonsFailed === true ? { buttonsFailed: true } : {}),
+      ...(outcomeDetail ? { outcomeDetail } : {}),
     };
   } catch {
     return { photoId: null, sentChunks: 0 };
@@ -212,7 +216,12 @@ async function sendChannelPromoViaUserbot(
         redirect: 'manual',
         signal: AbortSignal.timeout(USERBOT_FORWARD_TIMEOUT_MS),
       });
-    } catch {
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      const msg = err instanceof Error ? err.message : '';
+      progress.outcomeDetail = name === 'TimeoutError' || name === 'AbortError' || /timeout|abort/i.test(msg)
+        ? 'fetch_timeout'
+        : 'fetch_error';
       return { outcome: { state: 'unknown', error: 'telegram_userbot_outcome_unknown', providerId: serializePromoProgress(progress) } };
     }
     if (USERBOT_DEFINITE_REJECT_STATUSES.has(response.status)) {
@@ -227,8 +236,10 @@ async function sendChannelPromoViaUserbot(
       ? String(rawId)
       : typeof rawId === 'string' && /^\d+$/.test(rawId) ? rawId : '';
     if (response.status !== 200 || !channelMessageId) {
+      progress.outcomeDetail = response.status !== 200 ? `proxy_${response.status}` : 'missing_message_id';
       return { outcome: { state: 'unknown', error: 'telegram_userbot_outcome_unknown', providerId: serializePromoProgress(progress) } };
     }
+    delete progress.outcomeDetail;
     progress.channelMessageId = channelMessageId;
     progress.sentChunks = 1;
     progress.lastMessageId = channelMessageId;

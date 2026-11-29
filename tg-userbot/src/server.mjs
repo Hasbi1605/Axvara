@@ -1,14 +1,15 @@
 // src/server.mjs — userbot sempit AXVARA: HANYA melayani POST /forward di loopback.
 // Tidak membaca chat, tidak mendaftarkan event handler, tidak memakai method
-// Telegram lain selain (a) getDialogs sekali saat start untuk cache access hash
-// dan (b) messages.ForwardMessages lewat forward.mjs.
+// Telegram lain selain (a) getDialogs sekali saat start untuk cache access hash,
+// (b) Ping berkala/pre-flight untuk menjaga koneksi MTProto tidak stale, dan
+// (c) messages.ForwardMessages lewat forward.mjs.
 import http from "node:http";
 import fs from "node:fs";
 import telegram from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
-import { createForwarder, ForwardError } from "./forward.mjs";
+import { createForwarder, ForwardError, randomLong, withTimeout } from "./forward.mjs";
 
-const { TelegramClient } = telegram;
+const { Api, TelegramClient } = telegram;
 
 const MAX_BODY = 4 * 1024;
 const LOOPBACK_ADDRS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -131,8 +132,13 @@ async function main() {
   client.setLogLevel("error");
 
   let ready = false;
+  let reconnecting = null;
+  let shuttingDown = false;
   const peers = new Map();
   let dialogs = [];
+  const keepaliveMs = Math.max(15_000, Number(process.env.TG_KEEPALIVE_MS) || 120_000);
+  const pingTimeoutMs = Math.max(1_000, Number(process.env.TG_PING_TIMEOUT_MS) || 3_000);
+
   const resolvePeer = async (chatId) => {
     const cached = peers.get(chatId);
     if (cached) return cached;
@@ -146,6 +152,7 @@ async function main() {
   async function connectAndPrime() {
     await client.connect();
     if (!(await client.checkAuthorization())) {
+      ready = false;
       log("not_authorized");
       return;
     }
@@ -156,6 +163,35 @@ async function main() {
     log("ready");
   }
 
+  function scheduleReconnect(reason) {
+    if (shuttingDown || reconnecting) return reconnecting;
+    ready = false;
+    log("reconnect_start", { reason });
+    reconnecting = (async () => {
+      try {
+        try { await withTimeout(client.disconnect(), 5_000, "disconnect_timeout"); } catch { /* abaikan */ }
+        await connectAndPrime();
+      } catch (e) {
+        ready = false;
+        log("reconnect_failed", { reason, error: String(e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
+      } finally {
+        reconnecting = null;
+      }
+    })();
+    return reconnecting;
+  }
+
+  async function pingSession(timeoutMs = pingTimeoutMs) {
+    if (!ready || client.connected !== true) throw new Error("not_connected");
+    try {
+      await withTimeout(client.invoke(new Api.Ping({ pingId: randomLong() })), timeoutMs, "ping_timeout");
+    } catch (e) {
+      log("ping_failed", { error: String(e?.code ?? e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
+      void scheduleReconnect("ping_failed");
+      throw e;
+    }
+  }
+
   const isReady = () => ready && client.connected === true;
   const forwarder = createForwarder({
     invoke: (request) => client.invoke(request),
@@ -164,6 +200,8 @@ async function main() {
     allowTo,
     stateFile,
     isReady,
+    ping: () => pingSession(pingTimeoutMs),
+    pingTimeoutMs,
   });
 
   const server = createServer({ forwarder, isReady });
@@ -174,7 +212,21 @@ async function main() {
     log("startup_failed", { error: String(e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
   });
 
+  // Keepalive berkala mencegah soket MTProto menjadi half-open saat idle berjam-jam
+  // di antara slot promo (09:00 → 13:00 → 15:00 → 17:00 WIB).
+  const keepaliveTimer = setInterval(() => {
+    if (shuttingDown) return;
+    if (isReady()) {
+      pingSession(Math.max(pingTimeoutMs, 5_000)).catch(() => { /* sudah dicatat & dijadwalkan reconnect */ });
+    } else if (!reconnecting) {
+      void scheduleReconnect("keepalive_unready");
+    }
+  }, keepaliveMs);
+  if (typeof keepaliveTimer.unref === "function") keepaliveTimer.unref();
+
   const shutdown = async () => {
+    shuttingDown = true;
+    clearInterval(keepaliveTimer);
     server.close();
     try { await client.disconnect(); } catch { /* abaikan */ }
     process.exit(0);

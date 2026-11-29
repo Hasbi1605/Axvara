@@ -5,7 +5,7 @@ import { isActiveQrisConfigured, activeQrisProvider } from "@/lib/payments/qris"
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
-import { setWebhook, getWebhookInfo, deleteWebhook, setMyCommands, canonicalWebhookUrl } from "@/lib/telegram/api";
+import { setWebhook, getWebhookInfo, deleteWebhook, setMyCommands, canonicalWebhookUrl, missingRequiredWebhookUpdates } from "@/lib/telegram/api";
 
 export const runtime = "edge";
 
@@ -63,6 +63,8 @@ export async function GET(request: NextRequest) {
       last_error_date: info.result?.last_error_date
         ? new Date(info.result.last_error_date * 1000).toISOString()
         : null,
+      allowed_updates: info.result?.allowed_updates ?? null,
+      missing_updates: missingRequiredWebhookUpdates(info.result?.allowed_updates),
     } : null,
     bot_enabled: process.env.TELEGRAM_BOT_ENABLED === "true",
     payment_enabled: isActiveQrisConfigured(),

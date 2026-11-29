@@ -201,3 +201,38 @@ test("kunci '__proto__' tidak merusak state", async () => {
   assert.equal(Object.getOwnPropertyDescriptor(read().entries, "__proto__")?.value.status, "done");
   assert.deepEqual(await f.forward(req({ idempotencyKey: "__proto__" })), { messageId: 777, replay: true });
 });
+
+test("pre-flight ping gagal/timeout -> 503 userbot_not_ready tanpa menulis pending dan tanpa invoke", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tgu-"));
+  const stateFile = path.join(dir, "state.json");
+  const calls = [];
+  const f = createForwarder({
+    invoke: async (r) => { calls.push(r); return { updates: [] }; },
+    resolvePeer: async (id) => ({ peer: id }),
+    allowFrom: FROM,
+    allowTo: TO,
+    stateFile,
+    ping: () => new Promise(() => {}), // hang tak pernah selesai
+    pingTimeoutMs: 25,
+  });
+  await rejects(f.forward(req()), "userbot_not_ready", 503);
+  assert.equal(calls.length, 0);
+  assert.equal(fs.existsSync(stateFile), false);
+});
+
+test("invoke melewati invokeTimeoutMs -> 502 outcome_unknown dengan pending tetap tersimpan", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tgu-"));
+  const stateFile = path.join(dir, "state.json");
+  const f = createForwarder({
+    invoke: () => new Promise(() => {}), // hang
+    resolvePeer: async (id) => ({ peer: id }),
+    allowFrom: FROM,
+    allowTo: TO,
+    stateFile,
+    ping: async () => true,
+    invokeTimeoutMs: 25,
+  });
+  await rejects(f.forward(req()), "outcome_unknown", 502);
+  const saved = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  assert.equal(saved.entries["key-aaaaaaaa"].status, "pending");
+});

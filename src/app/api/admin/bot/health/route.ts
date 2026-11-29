@@ -2,7 +2,7 @@ import { isActiveQrisConfigured, activeQrisProvider } from "@/lib/payments/qris"
 // GET /api/admin/bot/health — Bot health check (no secrets)
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { getWebhookInfo } from "@/lib/telegram/api";
+import { getWebhookInfo, missingRequiredWebhookUpdates } from "@/lib/telegram/api";
 import { TG_WEBHOOK_GUARD_STATE_KEY, parseWebhookGuardState } from "@/lib/telegram/webhook-guard";
 import { TELEGRAM_CHANNEL_CONFIG_KEY, parseTelegramChannelConfig } from "@/lib/telegram/force-sub";
 import { TELEGRAM_PROMO_SETTINGS_KEY } from "@/lib/telegram/promo-broadcast";
@@ -68,6 +68,7 @@ export async function GET(request: NextRequest) {
     try {
       const info = await getWebhookInfo();
       if (info.ok && info.result) {
+        const missingUpdates = missingRequiredWebhookUpdates(info.result.allowed_updates);
         health.webhook = {
           url: info.result.url || "(not set)",
           pending_updates: info.result.pending_update_count,
@@ -77,6 +78,8 @@ export async function GET(request: NextRequest) {
           last_error_date: info.result.last_error_date
             ? new Date(info.result.last_error_date * 1000).toISOString()
             : null,
+          allowed_updates: info.result.allowed_updates ?? null,
+          missing_updates: missingUpdates,
           last_auto_kick_at: lastAutoKickAt,
         };
       } else {

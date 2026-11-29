@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
 import { checkRateLimit } from "@/lib/rateLimit";
-import { createChatInviteLink } from "@/lib/telegram/api";
+import { createChatInviteLink, ensureWebhookAllowedUpdates } from "@/lib/telegram/api";
 import { postWelcomePin } from "@/lib/telegram/channel-welcome-post";
 import { createDatabaseAccess } from "@/lib/db-access";
 import {
@@ -141,7 +141,16 @@ export async function POST(request: NextRequest) {
         restockCardsEnabled ? "true" : "false",
       );
     }
-    return json({ ok: true, config, dmPromoEnabled, restockCardsEnabled });
+    const webhookSync = parsed.data.welcomeEnabled === true
+      ? await ensureWebhookAllowedUpdates()
+      : null;
+    return json({
+      ok: true,
+      config,
+      dmPromoEnabled,
+      restockCardsEnabled,
+      ...(webhookSync ? { webhook_synced: webhookSync.synced, webhook_missing_updates: webhookSync.synced ? [] : webhookSync.missingBefore } : {}),
+    });
   }
 
   if (action === "create_welcome_invite" || action === "post_welcome_pin") {
@@ -166,7 +175,13 @@ export async function POST(request: NextRequest) {
         }, 502);
       }
       const saved = await saveTelegramChannelConfig({ welcomeInviteLink: link }, db);
-      return json({ ok: true, config: saved });
+      const webhookSync = await ensureWebhookAllowedUpdates();
+      return json({
+        ok: true,
+        config: saved,
+        webhook_synced: webhookSync.synced,
+        webhook_missing_updates: webhookSync.synced ? [] : webhookSync.missingBefore,
+      });
     }
 
     const result = await postWelcomePin(config, db);

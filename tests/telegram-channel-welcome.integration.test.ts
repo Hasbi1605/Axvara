@@ -277,6 +277,41 @@ describe("Channel welcome via join requests", () => {
       expect(await res.json()).toMatchObject({ ok: true, pinned: false, pinError: expect.stringContaining("not enough rights") });
     });
 
+    it("save with welcomeEnabled=true auto-syncs webhook allowed_updates when chat_join_request is missing", async () => {
+      const inner = globalThis.fetch as unknown as (u: unknown, i?: RequestInit) => Promise<Response>;
+      vi.stubGlobal("fetch", vi.fn(async (u: unknown, i?: RequestInit) => {
+        if (String(u).endsWith("/getWebhookInfo")) {
+          calls.push({ method: "getWebhookInfo", body: {} });
+          return Response.json({
+            ok: true,
+            result: {
+              url: "https://axvara.tech/api/telegram/webhook",
+              has_custom_certificate: false,
+              pending_update_count: 0,
+              allowed_updates: ["message", "callback_query"],
+            },
+          });
+        }
+        return inner(u, i);
+      }));
+      const res = await adminPost({
+        action: "save",
+        channelUsername: "axvaratech",
+        forceSubEnabled: true,
+        channelPromoEnabled: true,
+        welcomeEnabled: true,
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toMatchObject({ ok: true, webhook_synced: true, webhook_missing_updates: [] });
+      const setCall = calls.find((c) => c.method === "setWebhook");
+      expect(setCall?.body).toMatchObject({
+        url: "https://axvara.tech/api/telegram/webhook",
+        allowed_updates: ["message", "callback_query", "chat_join_request"],
+        drop_pending_updates: false,
+      });
+    });
+
     it("rate limits the new write actions", async () => {
       let last = 200;
       for (let i = 0; i < 25; i++) last = (await adminPost({ action: "create_welcome_invite" })).status;

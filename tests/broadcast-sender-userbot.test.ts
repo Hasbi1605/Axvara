@@ -264,6 +264,31 @@ describe('channel promo via userbot forward', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('records diagnostic outcomeDetail on unknown (proxy_502, fetch_timeout, missing_message_id) and clears it on retry', async () => {
+    enableUserbot();
+    mockStagingOk();
+    vi.stubGlobal('fetch', forwardResponse(502, { error: 'outcome_unknown' }));
+    const r502 = await sendBroadcast('telegram_channel', row, snapshot);
+    expect(r502).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
+    expect(JSON.parse(r502.providerId!)).toMatchObject({ outcomeDetail: 'proxy_502' });
+
+    vi.stubGlobal('fetch', forwardResponse(200, { ok: true, messageId: null }));
+    const rNull = await sendBroadcast('telegram_channel', { ...row, provider_id: r502.providerId }, snapshot);
+    expect(rNull).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
+    expect(JSON.parse(rNull.providerId!)).toMatchObject({ outcomeDetail: 'missing_message_id' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' }); }));
+    const rTimeout = await sendBroadcast('telegram_channel', { ...row, provider_id: rNull.providerId }, snapshot);
+    expect(rTimeout).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
+    expect(JSON.parse(rTimeout.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout' });
+
+    vi.stubGlobal('fetch', forwardResponse(200, { ok: true, messageId: 901 }));
+    vi.mocked(editMessageReplyMarkup).mockResolvedValue({ ok: true });
+    const recovered = await sendBroadcast('telegram_channel', { ...row, provider_id: rTimeout.providerId }, snapshot);
+    expect(recovered.state).toBe('sent');
+    expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('outcomeDetail');
+  });
+
   it('never uses the userbot for DMs', async () => {
     enableUserbot();
     const fetcher = vi.fn();

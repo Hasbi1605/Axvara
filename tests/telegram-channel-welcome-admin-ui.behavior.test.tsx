@@ -80,4 +80,29 @@ describe("Admin UI — Welcome channel block", () => {
     await waitFor(() => expect(posts.some((p) => p.action === "post_welcome_pin")).toBe(true));
     await waitFor(() => expect(screen.queryByText("Kirim & pin posting welcome?")).toBeNull());
   });
+
+  it("displays webhook allowed_updates and warns when chat_join_request is missing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/admin/bot/health") {
+        return Response.json({
+          bot_configured: true,
+          bot_enabled: true,
+          webhook: {
+            url: "https://axvara.tech/api/telegram/webhook",
+            pending_updates: 0,
+            allowed_updates: ["message", "callback_query"],
+            missing_updates: ["chat_join_request"],
+          },
+          telegram_channel: {
+            channelUsername: "axvaratech", channelTitle: "Axvara Official", forceSubEnabled: true, channelPromoEnabled: true,
+            dmPromoEnabled: false, cacheTtlSeconds: 21600, welcomeEnabled: true, welcomeInviteLink: LINK,
+          },
+        });
+      }
+      return Response.json({ ok: true });
+    }));
+    render(<ToastProvider><BotAutomationManager /></ToastProvider>);
+    expect(await screen.findByText(/Update: message, callback_query/)).toBeTruthy();
+    expect(screen.getByText(/Update belum terdaftar: chat_join_request/)).toBeTruthy();
+  });
 });
