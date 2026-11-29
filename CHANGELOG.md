@@ -1,5 +1,7 @@
 # CHANGELOG — AXVARA
 
+- 2026-11-29 — Produksi: slot Netflix Premium "1P1U 1 Bulan" (#14) [SK #123 "1 Profile 1 User", WR #3515 "1P1U 1 Bulan"] di grup #14 (permintaan owner agar tidak duplikat di daftar habis); pemenang cron SK #123 Rp37.000 (stok 32; otomatis beralih ke WR bila SK habis dan WR tersedia) — D1 product_group_slots — (verifikasi: D1 slot #14 winner=123 pending=0; /api/catalog netflix-sk turun 11 → 10 varian, #3515 tidak lagi tampil terpisah)
+
 - 2026-11-29 — Kartu restok DM kini menampilkan harga sesuai bahasa pembeli (mengikuti aturan `render-prefs.ts`: EN → USD lewat `loadCurrentFxSnapshot` + `idrToUsdCents`/`formatUsdCents` dengan fallback jujur ke Rupiah bila kurs tidak tersedia/basi, mengabaikan kolom legacy `display_currency`; ID → Rupiah; kurs dibaca sekali per tick hanya saat ada kartu siap kirim; snapshot `restock` menyimpan `currency?: 'IDR'|'USD'`) — src/lib/telegram/restock-card{,-detector}.ts, src/lib/broadcasts/model.ts, tests/telegram-restock-cards{,.workerd}.test.ts, docs/{ARCHITECTURE,PRD}.md — (verifikasi: 47 test fokus + full suite 682/682 file 9324 pass + 1 todo, tsc bersih)
 
 - 2026-11-29 — Produksi: slot Proton VPN Plus "Plus 1 Bulan" (#13) [AIVault #893986, StoreBat #34619] di grup #44 (varian 14–28 Days #13153 tetap terpisah); pemenang cron AIVault #893986 Rp29.800 — D1 product_group_slots — (verifikasi: D1 slot #13 winner=893986 pending=0; /api/catalog proton-vpn-plus-14-28-days-607a572e-av menampilkan 2 varian tanpa duplikat 1 bulan)
