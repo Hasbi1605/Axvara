@@ -23,6 +23,16 @@
 // Angka `Ditambah` dibatasi paling banyak sama dengan `Total tersedia` saat
 // jendela ditutup agar tidak tampil janggal bila sebagian stok terjual cepat.
 //
+// Filter anti-spam untuk varian supplier eksternal (WR/SK/TUNVN/AIVault/
+// StoreBat/Mirai — stok bisa naik +1 karena order batal reseller lain di
+// supplier): jendela kartu baru hanya dibuka bila:
+//   (1) sebelumnya habis (< min_qty, biasanya 0) lalu kembali tersedia, ATAU
+//   (2) sebelumnya stok menipis (<= 5) lalu bertambah signifikan (>= +10),
+// dengan cooldown 6 jam per varian (`last_card_at`).
+// Varian milik sendiri yang dikelola manual di Admin (`source='manual'` tanpa
+// tautan/family supplier — mode `manual`, `shared`, maupun `unique`) tetap
+// mengabari setiap penambahan stok nyata (tetap digabung dalam jendela 3 mnt).
+//
 // Flag `store_settings.telegram_restock_cards_enabled` default MATI: selama
 // mati snapshot tetap maju (menyalakan tidak meledakkan kenaikan lama) tetapi
 // tidak ada kampanye. Run pertama (tabel kosong) hanya mengisi snapshot.
@@ -52,6 +62,12 @@ type Row = Record<string, unknown>;
 export const TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY = "telegram_restock_cards_enabled";
 /** Kenaikan berulang pada varian yang sama dalam jendela ini = satu kartu. */
 export const RESTOCK_CARD_MERGE_WINDOW_MS = 3 * 60_000;
+/** Jeda minimum antar kartu untuk varian supplier yang sama (anti-spam bolak-balik 0↔1). */
+export const RESTOCK_CARD_SUPPLIER_COOLDOWN_MS = 6 * 3_600_000;
+/** Batas stok sebelumnya agar varian supplier dianggap menipis (bukan melimpah). */
+export const RESTOCK_CARD_LOW_STOCK_THRESHOLD = 5;
+/** Kenaikan minimum dari kondisi stok menipis agar varian supplier mengirim kartu. */
+export const RESTOCK_CARD_LOW_STOCK_MIN_DELTA = 10;
 /** Kartu yang belum terkirim setelah ini dilewati (stok bisa sudah habis). */
 export const RESTOCK_CARD_TTL_MS = 3 * 3_600_000;
 /** Batas kartu (varian) per tick; sisanya tetap terbuka untuk tick berikutnya. */
@@ -109,6 +125,7 @@ const SCAN_SQL = `SELECT pv.id, pv.product_id, pv.sku, pv.label, pv.duration_lab
         AND fi.id>COALESCE(s.inv_max_id,0)) END AS inv_new_available,
     s.variant_id AS s_variant_id, s.level AS s_level, s.inv_max_id AS s_inv_max_id,
     s.pending_added AS s_pending_added, s.pending_since AS s_pending_since,
+    s.last_card_at AS s_last_card_at,
     CASE WHEN pv.is_active=1 AND p.is_active=1 AND p.archived_at IS NULL AND COALESCE(p.telegram_enabled,1)=1
       AND ${notLoserSlotVariantSql("pv")}
       AND (${notLoserProductSql("p")} OR mw.winner_id IS NOT NULL) THEN 1 ELSE 0 END AS visible,
@@ -180,11 +197,20 @@ function isInstant(row: Row): boolean {
   }) === "instant";
 }
 
-/** Produk manual milik sendiri (bukan supplier MBO) yang memakai stok angka terbatas. */
-function isOwnManualVariant(row: Row): boolean {
+function parseUtcMs(value: unknown): number {
+  if (value == null) return NaN;
+  const text = String(value).trim();
+  if (!text) return NaN;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) {
+    return Date.parse(text.replace(" ", "T") + "Z");
+  }
+  return Date.parse(text);
+}
+
+/** Varian stok milik sendiri yang dikelola manual di Admin (bukan katalog supplier eksternal). */
+function isOwnStockVariant(row: Row): boolean {
   const source = String(row.product_source ?? "manual").trim().toLowerCase();
-  const mode = String(row.fulfillment_mode ?? "manual").trim().toLowerCase();
-  if (source !== "manual" || mode !== "manual") return false;
+  if (source !== "manual") return false;
   return !(
     String(row.wr_variant_id ?? "").trim()
     || String(row.sk_variant_id ?? "").trim()
@@ -198,6 +224,11 @@ function isOwnManualVariant(row: Row): boolean {
     || String(row.mirai_family ?? "").trim()
     || String(row.pixelverif_family ?? "").trim()
   );
+}
+
+/** Produk manual milik sendiri (bukan supplier MBO) yang memakai stok angka terbatas. */
+function isOwnManualVariant(row: Row): boolean {
+  return isOwnStockVariant(row) && String(row.fulfillment_mode ?? "manual").trim().toLowerCase() === "manual";
 }
 
 function buyerTotal(row: Row): number {
@@ -273,19 +304,34 @@ export async function detectRestockCards(
     }
     const total = buyerTotal(row);
     const minQty = Math.max(1, num(row.min_qty, 1));
+    const ownStock = isOwnStockVariant(row);
     const eligible = Number(row.visible) === 1 && total !== -1 && total >= minQty
       && (isInstant(row) || isOwnManualVariant(row));
+    const lastCardAtMs = parseUtcMs(row.s_last_card_at);
+    const inSupplierCooldown = !ownStock
+      && Number.isFinite(lastCardAtMs)
+      && nowMs - lastCardAtMs < RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
 
     const next: StateRow = { level, invMaxId, pendingAdded: prev.pendingAdded, pendingSince: prev.pendingSince };
-    if (!enabled) {
+    if (!enabled || inSupplierCooldown) {
+      if (enabled && inSupplierCooldown && next.pendingSince) out.dropped++;
       next.pendingAdded = 0;
       next.pendingSince = null;
     } else if (delta > 0 && eligible) {
-      if (next.pendingSince) next.pendingAdded += delta;
-      else {
-        next.pendingSince = nowIso;
-        next.pendingAdded = delta;
-        out.opened++;
+      if (next.pendingSince) {
+        next.pendingAdded += delta;
+      } else {
+        const wasOutOfStock = !hasState || prev.level < minQty;
+        const wasLowStock = hasState && prev.level >= minQty && prev.level <= RESTOCK_CARD_LOW_STOCK_THRESHOLD;
+        const qualifies =
+          ownStock
+          || wasOutOfStock
+          || (wasLowStock && delta >= RESTOCK_CARD_LOW_STOCK_MIN_DELTA);
+        if (qualifies) {
+          next.pendingSince = nowIso;
+          next.pendingAdded = delta;
+          out.opened++;
+        }
       }
     }
     if (enabled && next.pendingSince && nowMs - Date.parse(next.pendingSince) >= RESTOCK_CARD_MERGE_WINDOW_MS) {

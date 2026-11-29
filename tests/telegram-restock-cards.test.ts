@@ -16,7 +16,10 @@ import {
 import { tgDisplayPrice } from "@/lib/telegram/render-prefs";
 import type { FxSnapshot } from "@/lib/payments/fx";
 import {
+  RESTOCK_CARD_LOW_STOCK_MIN_DELTA,
+  RESTOCK_CARD_LOW_STOCK_THRESHOLD,
   RESTOCK_CARD_MERGE_WINDOW_MS,
+  RESTOCK_CARD_SUPPLIER_COOLDOWN_MS,
   TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
   detectRestockCards,
 } from "@/lib/telegram/restock-card-detector";
@@ -298,10 +301,108 @@ describe("detectRestockCards", () => {
     setStock(50, 3); // reservasi lokal
     setStock(50, 4); // dilepas
     expect(await run(at(MIN))).toMatchObject({ opened: 0 });
-    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=9 WHERE wr_variant_id='WV'`).run();
-    setStock(50, 9);
+    // Lonjakan kecil (+5 dari stok menipis 4) tidak memicu kartu supplier; lonjakan signifikan (+10) memicu.
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=14 WHERE wr_variant_id='WV'`).run();
+    setStock(50, 14);
     expect(await run(at(2 * MIN))).toMatchObject({ opened: 1 });
-    expect(state(50)).toMatchObject({ level: 9, pending_added: 5 });
+    expect(state(50)).toMatchObject({ level: 14, pending_added: 10 });
+  });
+
+  it("filters supplier noise (+1/+3 on ample or low stock), allowing 0->ready and low-stock large restock (+10)", async () => {
+    expect(RESTOCK_CARD_LOW_STOCK_THRESHOLD).toBe(5);
+    expect(RESTOCK_CARD_LOW_STOCK_MIN_DELTA).toBe(10);
+    fx.sql.prepare(`INSERT INTO wr_products(wr_product_id,wr_product_name) VALUES('WP1','WR1')`).run();
+    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES
+      ('W_AMPLE','WP1','ample',1,70,'restock'),
+      ('W_LOW_NOISE','WP1','low',1,3,'restock'),
+      ('W_LOW_BIG','WP1','lowbig',1,3,'restock'),
+      ('W_OOS','WP1','oos',1,0,'restock')`).run();
+    product(51, "Alight Motion");
+    variant(510, 51, 70, "manual", { wr: "W_AMPLE" });
+    product(52, "ChatGPT Business");
+    variant(520, 52, 3, "manual", { wr: "W_LOW_NOISE" });
+    product(53, "Zoom Pro");
+    variant(530, 53, 3, "manual", { wr: "W_LOW_BIG" });
+    product(54, "CapCut Pro");
+    variant(540, 54, 0, "manual", { wr: "W_OOS" });
+
+    await run(T0);
+    setFlag("true");
+
+    // (1) Stok melimpah (70) naik +1 maupun +50 → diabaikan (tidak spam).
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=71 WHERE wr_variant_id='W_AMPLE'`).run();
+    setStock(510, 71);
+    // (2) Stok menipis (3) tapi cuma naik +2 → diabaikan (noise batalan).
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=5 WHERE wr_variant_id='W_LOW_NOISE'`).run();
+    setStock(520, 5);
+    // (3) Stok menipis (3) naik besar +10 → buka jendela.
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=13 WHERE wr_variant_id='W_LOW_BIG'`).run();
+    setStock(530, 13);
+    // (4) Habis (0) jadi ready (+1) → buka jendela.
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_OOS'`).run();
+    setStock(540, 1);
+
+    expect(await run(at(MIN))).toMatchObject({ opened: 2 });
+    expect(state(510)).toMatchObject({ level: 71, pending_since: null });
+    expect(state(520)).toMatchObject({ level: 5, pending_since: null });
+    expect(state(530)).toMatchObject({ level: 13, pending_added: 10 });
+    expect(state(540)).toMatchObject({ level: 1, pending_added: 1 });
+
+    // Stok melimpah (71) naik besar +50 pun tetap diabaikan karena stok sebelumnya > 5.
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=121 WHERE wr_variant_id='W_AMPLE'`).run();
+    setStock(510, 121);
+    expect(await run(at(2 * MIN))).toMatchObject({ opened: 0 });
+    expect(state(510)).toMatchObject({ level: 121, pending_since: null });
+
+    const out = await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    expect(out).toMatchObject({ cards: 2 });
+    const sentVariantIds = [...new Set(snapshots().map((s) => s.restock?.variantId))].sort((a, b) => (a ?? 0) - (b ?? 0));
+    expect(sentVariantIds).toEqual([530, 540]);
+  });
+
+  it("enforces 6-hour per-variant cooldown on supplier restocks (0->1->0->1 flapping) while keeping own manual stock exempt", async () => {
+    expect(RESTOCK_CARD_SUPPLIER_COOLDOWN_MS).toBe(6 * 3_600_000);
+    fx.sql.prepare(`INSERT INTO wr_products(wr_product_id,wr_product_name) VALUES('WP2','WR2')`).run();
+    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES('W_FLAP','WP2','flap',1,0,'restock')`).run();
+    product(55, "ExpressVPN");
+    variant(550, 55, 0, "manual", { wr: "W_FLAP" });
+    product(56, "Manual Invite Sendiri");
+    variant(560, 56, 10, "manual", { label: "1 Bulan" }); // produk manual milik sendiri dengan stok masih 10
+
+    await run(T0);
+    setFlag("true");
+
+    // Supplier 0->1 dan manual 10->12 (kecil & stok masih ada): keduanya kirim kartu pertama.
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 1);
+    setStock(560, 12);
+    expect(await run(at(MIN))).toMatchObject({ opened: 2 });
+    const firstSentAt = MIN + RESTOCK_CARD_MERGE_WINDOW_MS;
+    expect(await run(at(firstSentAt))).toMatchObject({ cards: 2 });
+
+    // 1 jam kemudian: supplier habis lagi (0) lalu balik 1 → DITAHAN oleh cooldown 6 jam.
+    // Produk manual milik sendiri ditambah +2 lagi (12->14) → TETAP kirim kartu (tidak kena cooldown supplier).
+    const oneHourLater = firstSentAt + 60 * MIN;
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 0);
+    await run(at(oneHourLater));
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 1);
+    setStock(560, 14);
+    expect(await run(at(oneHourLater + MIN))).toMatchObject({ opened: 1 });
+    expect(state(550)).toMatchObject({ level: 1, pending_since: null });
+    expect(state(560)).toMatchObject({ level: 14, pending_added: 2 });
+    expect(await run(at(oneHourLater + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1 });
+
+    // Setelah >= 6 jam dari kartu pertama: supplier habis (0) lalu restok lagi (0->5) → boleh kirim lagi.
+    const afterCooldown = firstSentAt + RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 0);
+    await run(at(afterCooldown));
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=5 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 5);
+    expect(await run(at(afterCooldown + MIN))).toMatchObject({ opened: 1 });
+    expect(await run(at(afterCooldown + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1 });
   });
 
   it("hides group losers and merge_variants slot losers, shows merged variants under the winner", async () => {
