@@ -265,14 +265,33 @@ export const STOREBAT_COPY: Record<string, CuratedFamilyCopy> = {
   },
   "replit": {
     "category_id": 6,
-    "description": "Kode kupon resmi Replit Core 12 bulan untuk coding, deployment instan, dan AI agent di cloud IDE.\n- Aktivasi langsung di akun Replit milikmu\n- Berlaku untuk paket Replit Core Annual Billing\n- Garansi penuh setelah aktivasi kupon",
-    "description_en": "Official 12-month Replit Core coupon for cloud coding, instant deployment, and AI agent workflows.\n- Activated directly on your own Replit account\n- Valid for Replit Core Annual Billing\n- Full warranty after coupon activation",
+    "description": "Akses Replit Core untuk coding di cloud IDE, deployment instan, dan alur kerja AI agent.\n- Dikirim otomatis setelah pembayaran terkonfirmasi\n- Durasi, format pengiriman, dan garansi mengikuti varian yang dipilih",
+    "description_en": "Replit Core access for cloud IDE coding, instant deployment, and AI agent workflows.\n- Delivered automatically after payment confirmation\n- Duration, delivery format, and warranty depend on the selected variant",
     "variants": {
       "SB-5": {
         "admin_terms": "Detail paket:\n- Kode kupon resmi Replit Core 12 bulan (Annual Billing) untuk akun sendiri.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nAturan pakai:\n- Kode wajib di-redeem dalam 7 hari setelah pembelian; kode yang lewat 7 hari dapat kedaluwarsa tanpa penggantian.\n\nGaransi:\n- Garansi penuh selama masa aktif setelah kupon berhasil diaktifkan.",
         "admin_terms_en": "Package details:\n- Official coupon code for Replit Core 12 months (Annual Billing) on your own account.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nUsage rules:\n- Code must be redeemed within 7 days of purchase; expired unused codes are ineligible for support or replacement.\n\nWarranty:\n- Full warranty after coupon activation.",
         "admin_activation": "1. Buat akun di replit.com.\n2. Masuk ke menu Upgrade lewat alur onboarding atau tombol Upgrade to Replit Core di kiri bawah beranda.\n3. Pilih paket Replit Core dengan Annual Billing.\n4. Di halaman checkout, klik Add promotion code lalu masukkan kode kupon dari pesanan.",
         "admin_activation_en": "1. Create an account at replit.com.\n2. Upgrade using the onboarding flow or the 'Upgrade to Replit Core' button at the bottom-left of the Home page.\n3. Select the Replit Core plan with Annual Billing.\n4. On checkout, click Add promotion code and enter the coupon code from your order."
+      },
+      "SB-150": {
+        "admin_terms": "Detail paket:\n- Akun Replit Core resmi masa aktif 1 bulan dengan kuota kredit $20.\n- Format: Email | Password.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nAturan pakai:\n- Satu pesanan untuk satu pembeli; gunakan akun sesuai kebijakan pemakaian normal Replit.\n- Segera login dan cek status paket serta kuota kredit setelah pesanan diterima.\n\nGaransi:\n- Tanpa garansi paket. Hubungi dukungan AXVARA jika tidak bisa masuk saat akun diterima.",
+        "admin_terms_en": "Package details:\n- Official Replit Core account active for 1 month with a $20 credit plan.\n- Format: Email | Password.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nUsage rules:\n- One order per buyer; use the account within normal Replit usage policies.\n- Sign in and check the plan status and credit allowance immediately after delivery.\n\nWarranty:\n- No plan warranty. Contact AXVARA support if you cannot sign in upon delivery.",
+        "admin_activation": "1. Buka replit.com/login.\n2. Login memakai email dan password yang dikirim di Lacak Pesanan AXVARA.\n3. Periksa status paket Replit Core dan kuota kredit $20 pada dashboard akun, lalu mulai coding.",
+        "admin_activation_en": "1. Open replit.com/login.\n2. Sign in with the email and password delivered in AXVARA Track Order.\n3. Verify your Replit Core plan and $20 credit allowance on the dashboard, then start building."
+      }
+    }
+  },
+  "microsoft-copilot": {
+    "category_id": 1,
+    "description": "Akun Microsoft Copilot Premium siap pakai selama 1 bulan untuk akses fitur AI Microsoft di web dan aplikasi Copilot.\n- Akun jadi, langsung login beserta akses email\n- Masa aktif 1 bulan\n- Dikirim otomatis setelah pembayaran\n- Garansi penuh selama masa aktif",
+    "description_en": "Ready-to-use Microsoft Copilot Premium account for 1 month with access to Microsoft AI features on the web and Copilot apps.\n- Ready-made account with email access included\n- 1-month active period\n- Delivered automatically after payment\n- Full warranty for the active period",
+    "variants": {
+      "SB-149": {
+        "admin_terms": "Detail paket:\n- Akun Microsoft Copilot Premium siap pakai masa aktif 1 bulan.\n- Termasuk akses email bawaan untuk kebutuhan login dan verifikasi.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nAturan pakai:\n- Satu pesanan untuk satu pembeli; jangan mengubah pengaturan tagihan atau melakukan pelanggaran kebijakan layanan.\n\nGaransi:\n- Garansi penuh selama masa aktif (30 hari) sesuai ketentuan pemakaian.",
+        "admin_terms_en": "Package details:\n- Ready-to-use Microsoft Copilot Premium account active for 1 month.\n- Includes email access for login and verification.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nUsage rules:\n- One order per buyer; do not alter billing settings or violate service policies.\n\nWarranty:\n- Full warranty for the active period (30 days) while usage rules are followed.",
+        "admin_activation": "1. Buka copilot.microsoft.com atau aplikasi Microsoft Copilot.\n2. Login memakai email dan password dari pesanan di Lacak Pesanan AXVARA.\n3. Bila diminta kode verifikasi, gunakan data akses email yang disertakan pada pesanan untuk membaca kode OTP.\n4. Setelah berhasil masuk, Microsoft Copilot Premium langsung siap digunakan.",
+        "admin_activation_en": "1. Open copilot.microsoft.com or the Microsoft Copilot app.\n2. Sign in with the email and password from AXVARA Track Order.\n3. If asked for a verification code, use the email access details included in your order to retrieve the OTP.\n4. Once signed in, Microsoft Copilot Premium is ready to use."
       }
     }
   },
@@ -512,6 +531,12 @@ export const STOREBAT_COPY: Record<string, CuratedFamilyCopy> = {
         "admin_terms_en": "Package details:\n- Ready-made CapCut Pro account for 1 month.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nUsage rules:\n- Log in on 2 devices at most; exceeding 2 devices locks the account without replacement.\n\nWarranty:\n- 25-day Pro package warranty while usage rules are followed.",
         "admin_activation": "1. Buka aplikasi atau web CapCut.\n2. Login dengan email dan password dari pesanan.\n3. Gunakan maksimal di 2 perangkat.",
         "admin_activation_en": "1. Open the CapCut app or website.\n2. Log in with the email and password from your order.\n3. Use on 2 devices at most."
+      },
+      "SB-148": {
+        "admin_terms": "Detail paket:\n- Akun CapCut Pro Individual masa aktif 12 bulan (ekspor 4K tanpa watermark, efek, template, dan fitur Pro).\n- Kredit AI: 0 kredit (fitur Pro aktif tanpa kuota kredit AI).\n- Format: Email | Password | Akses Email.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nAturan pakai:\n- Kamu dapat mengganti email dan password akun setelah pembelian.\n- Maksimal login di 2 perangkat; memakai lebih dari 2 perangkat atau penyalahgunaan menyebabkan akun terkunci tanpa penggantian.\n\nGaransi:\n- Garansi paket Pro 350 hari selama aturan pakai dipatuhi.",
+        "admin_terms_en": "Package details:\n- CapCut Pro Individual account active for 12 months (watermark-free 4K export, premium effects, templates, and Pro tools).\n- AI credits: 0 credits (Pro features unlocked without AI credit allowance).\n- Format: Email | Password | Email Access.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nUsage rules:\n- You may change the account email and password after purchase.\n- Log in on 2 devices at most; exceeding 2 devices or misuse locks the account without replacement.\n\nWarranty:\n- 350-day Pro package warranty while usage rules are followed.",
+        "admin_activation": "1. Buka aplikasi atau web CapCut lalu login memakai email dan password dari pesanan.\n2. Gunakan data akses email pada pesanan bila diminta kode verifikasi, dan kamu dapat mengganti email serta password ke milikmu sendiri.\n3. Gunakan akun maksimal di 2 perangkat.",
+        "admin_activation_en": "1. Open the CapCut app or website and log in with the email and password from your order.\n2. Use the email access included in your order if verification is requested, and change the email and password to your own if desired.\n3. Use the account on 2 devices at most."
       }
     }
   },
@@ -669,6 +694,12 @@ export const STOREBAT_COPY: Record<string, CuratedFamilyCopy> = {
       "SB-19": {
         "admin_terms": "Detail paket:\n- Akun Coursera Org+ Premium masa aktif 12 bulan (akses semua kursus & sertifikat).\n- Format: Email | Password | Kunci 2FA.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nGaransi:\n- Garansi 7 hari sejak pesanan dikirim.",
         "admin_terms_en": "Package details:\n- Coursera Org+ Premium account for 12 months (all courses & certificates).\n- Format: Mail | Password | 2FA key.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nWarranty:\n- 7-day warranty from delivery.",
+        "admin_activation": "1. Buka coursera.org lalu login memakai email dan password dari pesanan.\n2. Saat diminta kode 2FA, buka 2fa.axvara.tech, masukkan kunci 2FA dari pesanan, lalu salin kode 6 digit.\n3. Masukkan kode 2FA tersebut dan mulai ikuti kursus.",
+        "admin_activation_en": "1. Open coursera.org and log in with the email and password from your order.\n2. When asked for a 2FA code, open 2fa.axvara.tech, paste the 2FA key from your order, and copy the 6-digit code.\n3. Enter the code and start learning."
+      },
+      "SB-122": {
+        "admin_terms": "Detail paket:\n- Akun siap pakai Coursera Org+ Premium masa aktif 12 bulan (akses semua kursus & sertifikat, global).\n- Format: Email | Password | Kunci 2FA.\n\nProses & pengiriman:\n- Dikirim otomatis setelah pembayaran terkonfirmasi; data pesanan tampil di halaman Lacak Pesanan dan email.\n\nGaransi:\n- Garansi 3 hari sejak pesanan dikirim.",
+        "admin_terms_en": "Package details:\n- Ready-made Coursera Org+ Premium account for 12 months (global access to all courses & certificates).\n- Format: Mail | Password | 2FA key.\n\nProcess & delivery:\n- Delivered automatically once payment is confirmed; your order details appear on the Track Order page and in your email.\n\nWarranty:\n- 3-day warranty from delivery.",
         "admin_activation": "1. Buka coursera.org lalu login memakai email dan password dari pesanan.\n2. Saat diminta kode 2FA, buka 2fa.axvara.tech, masukkan kunci 2FA dari pesanan, lalu salin kode 6 digit.\n3. Masukkan kode 2FA tersebut dan mulai ikuti kursus.",
         "admin_activation_en": "1. Open coursera.org and log in with the email and password from your order.\n2. When asked for a 2FA code, open 2fa.axvara.tech, paste the 2FA key from your order, and copy the 6-digit code.\n3. Enter the code and start learning."
       }

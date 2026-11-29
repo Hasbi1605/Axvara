@@ -1,5 +1,15 @@
 # Aturan agent — StoreBat / VenteBot (18–19 November 2026)
 
+## Kurasi & aktivasi 4 produk baru StoreBat (`SB-122`, `SB-148`, `SB-149`, `SB-150`) — 29 November 2026 (lokal, rilis via CI)
+
+- Atas instruksi owner, 4 produk baru StoreBat dipetakan di `src/lib/storebat/families.ts` + salinan terkurasi ID/EN di `src/lib/storebat/copy.ts` dan diaktifkan lewat migrasi data idempoten `drizzle/migrations/0173_storebat_new_products_20261129.sql` (`+drizzle/bootstrap-baseline.json`):
+  - **`SB-122`** (`#51975` → `#397` `coursera-sb`, family `coursera`): dipindah & diaktifkan (`Premium 12 Bulan`, `duration=12 month`, `warranty=limited 3 day`, format `Email | Password | 2FA` via `2fa.axvara.tech`) menggantikan `SB-19` yang hilang dari feed upstream (`disappeared=1`, dinonaktifkan `is_active=0`); fallback `#51975` diarsipkan.
+  - **`SB-149`** (`#51976` `product-149-sb` → `microsoft-copilot-sb`, family baru `microsoft-copilot`, kategori 1, aset R2 Copilot `/r2/products/a1701a94b1f47ce83ffd1c1527fb9c89.webp`): direkey & diaktifkan (`Premium 1 Bulan (Full Garansi)`, `duration=1 month`, `warranty=full 30 day`), lalu digabungkan ke **Grup Produk `merge_variants` baru `Microsoft Copilot Premium`** bersama `#51959` (`microsoft-copilot-tunvn`, kartu tetap `prefer_product_id=51959`, `prefer_margin=0`, `duration=1 month` dilengkapi pada `TUNVN-122`) dengan slot `"Premium 1 Bulan"` (`TUNVN-122` vs `SB-149`).
+  - **`SB-150`** (`#51977` → `#438` `replit-sb`, family `replit`): dipindah & diaktifkan bersama induk `#438` (`Core 1 Bulan`, `duration=1 month`, `warranty=none`, akun resmi + kredit `$20`, `images` dilengkapi dan deskripsi induk diselaraskan multi-varian); `SB-5` (`Core 12 Bulan`) tetap nonaktif; fallback `#51977` diarsipkan.
+  - **`SB-148`** (`#51973` → `#392` `capcut-sb`, family `capcut`, Grup `#5` CapCut Pro): dipindah & diaktifkan (`Pro 12 Bulan Individual`, `sort_order=1`, `duration=12 month`, `warranty=limited 350 day`, 0 kredit AI, maks 2 perangkat); fallback `#51973` diarsipkan.
+- Garansi Coursera memakai 3 hari dari judul supplier, bukan 5 hari dari deskripsi upstream yang bertentangan. Deskripsi kartu Copilot tidak menyebut garansi TUNVN 15 hari sebagai garansi bersama; S&K spesifik tetap per varian.
+- Produk yang ditahan OFF atas keputusan owner: `SB-147` (Skillshare 1M), `SB-146` (YouTube Premium Lite 3M), `SB-131` (NordVPN 30D on-request), `AV-service_gemini_plus_12m` (Gemini Plus 12M khusus VPN/kartu India), dan `AV-service_chatgpt_codex_2500` (stok 0).
+
 ## Topup saldo StoreBat (USDT BEP20) di Panel Admin — 25 November 2026 (lokal → CI)
 
 - Atas persetujuan owner, StoreBat ditambahkan ke **Admin → Supplier → Saldo & Topup** (`/admin?section=topup`) berdampingan dengan Sekalipay dan TUNVN. AXVARA hanya membuat invoice deposit idempoten & melacak status; owner mentransfer USDT BEP20 sendiri (tidak ada Binance Pay di API v1.2.0 StoreBat, tidak ada payout otomatis, tidak ada topup nyata untuk QA).

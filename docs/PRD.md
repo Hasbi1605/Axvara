@@ -460,6 +460,13 @@ Owner menetapkan sync/dispatch produksi ON tetapi produk tetap OFF saat rollout.
 Hanya PM yang boleh membeli satu test product StoreBat $0.01 pascadeploy;
 Mirai diuji dengan fixture saja. Lihat [arsitektur supplier](ARCHITECTURE.md#1659-storebat-dan-mirai--19-november-2026-implementasi-lokal).
 
+### Kurasi StoreBat — 29 November 2026 (lokal, rilis via CI)
+
+- Coursera Premium 12 bulan (`SB-122`) menggantikan `SB-19` yang hilang dari katalog supplier; garansi yang ditampilkan 3 hari sesuai judul penawaran yang lebih konservatif.
+- Microsoft Copilot Premium 1 bulan memakai satu kartu: StoreBat (`SB-149`) menjadi cadangan saat TUNVN habis. Garansi mengikuti varian yang tersedia, bukan deskripsi kartu.
+- CapCut Pro menambah varian Individual 12 bulan (`SB-148`, tanpa kredit AI), dan Replit Core menambah akun 1 bulan dengan kredit $20 (`SB-150`). Replit tahunan tetap nonaktif.
+- Skillshare, YouTube Premium Lite, NordVPN on-request, dan kedua kandidat AIVault (Gemini Plus India 12 bulan dan Codex 2.500 kredit) tidak diaktifkan.
+
 ## Grup produk lintas supplier — keputusan owner16 November2026
 
 Menggantikan pasangan WR/SK/Opsi B di snapshot lama. Admin dapat mengelompokkan

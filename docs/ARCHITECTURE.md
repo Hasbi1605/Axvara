@@ -7491,3 +7491,9 @@ yang dikirim AXVARA.
   - prefer grup 37 = #117;
   - `prefer_margin` 0 untuk 41 grup merge;
   - Office365 Lifetime WR #22 dikeluarkan dari grup 38 dan dinonaktifkan.
+
+### 16.70 Kurasi StoreBat — 29 November 2026 (lokal, rilis via CI)
+
+- Migrasi data `0173_storebat_new_products_20261129.sql` mempertahankan ID varian, modal dan harga. `SB-122` menggantikan `SB-19` di Coursera `#397`; `SB-148` pindah ke CapCut `#392` (Grup `#5`); `SB-150` pindah dan mengaktifkan Replit `#438` tanpa mengaktifkan `SB-5`. Tiga induk fallback yang kosong (`#51973`, `#51975`, `#51977`) diarsipkan, agregat dihitung ulang, dan `catalog_revision_market` disegarkan.
+- Copilot `#51976` dipetakan ulang ke `microsoft-copilot-sb`; `SB-149` dan `TUNVN-122` berbagi slot `Premium 1 Bulan`. Grup `merge_variants` memakai `prefer_product_id=51959` dan `prefer_margin=0`; kartu dan slug stabil, sedangkan slot mengikuti ketersediaan dan modal. Salinan kartu lama yang menyatakan garansi tunggal diperbarui tanpa menimpa deskripsi kustom.
+- Mapping dan copy ID/EN di `src/lib/storebat/{families,copy}.ts`; bootstrap ledger mencatat migrasi data ini tanpa perubahan skema. Tidak ada perubahan flag, checkout, atau dispatch. Detail paket dan daftar yang ditahan ada di [aturan StoreBat](agent-rules/storebat.md).
