@@ -7,6 +7,7 @@ import { formatWibDateTime } from "@/lib/utils";
 import { useToast } from "@/components/ui/Toast";
 import { AsyncConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { ChannelSenderStatus } from "@/lib/telegram/channel-sender-status";
+import GroupPromoManager from "./GroupPromoManager";
 import { describeLastDelivery, senderStatusBadge } from "./channel-sender-format";
 
 interface TelegramChannelState {
@@ -477,6 +478,7 @@ export default function BotAutomationManager() {
           </Button>
         </div>
       </Card>
+      <GroupPromoManager />
     <Card className="p-4 sm:p-6">
       <h3 className="font-semibold">Perlu tindakan</h3>
       <div className="mt-4 divide-y divide-admin-border">{health?.fulfillment_action?.orders?.length ? health.fulfillment_action.orders.map(order => <div key={order.code} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><a className="break-all text-sm font-medium underline underline-offset-4" href={`/admin?section=orders&q=${encodeURIComponent(order.code)}`}>{order.code}</a><p className="mt-1 break-words text-sm text-admin-muted">{order.product}</p><p className="mt-1 text-xs text-admin-muted">{formatWibDateTime(order.updated_at)} WIB</p></div><Badge variant={order.status === "failed" ? "destructive" : "warning"}>{order.status === "failed" ? "Gagal kirim" : order.status === "manual_required" ? "Perlu tindakan" : "Antrean tertahan"}</Badge></div>) : <p className="py-4 text-sm text-admin-muted">Tidak ada pengiriman yang macet</p>}</div>

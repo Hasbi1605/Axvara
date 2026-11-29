@@ -1,6 +1,7 @@
 // src/forward.mjs — logika murni forward `drop_author` (tanpa jaringan sendiri).
 // Client Telegram diinjeksi (`invoke`, `resolvePeer`) agar bisa diuji dengan fake.
-// Satu-satunya method Telegram yang dipakai: messages.ForwardMessages.
+// Allowlist method Telegram yang dipakai: messages.ForwardMessages, channels.GetMessages
+// (hanya op group_check, baca-saja), getDialogs (di server.mjs) dan Ping.
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -18,9 +19,15 @@ const STATUS = {
   invalid_request: 400,
   forbidden_chat: 403,
   telegram_rejected: 409,
+  rate_limited: 429,
+  group_paused: 429,
   outcome_unknown: 502,
   userbot_not_ready: 503,
 };
+
+const GROUP_PEER_FLOOD_PAUSE_MS = 24 * 60 * 60 * 1000;
+const GROUP_FLOOD_PAUSE_THRESHOLD_S = 300;
+const DEFAULT_GROUP_MIN_GAP_MS = 30_000;
 
 export class ForwardError extends Error {
   constructor(code, { retryAfter, rpc, detail } = {}) {
@@ -38,6 +45,16 @@ function validate({ fromChatId, messageId, toChatId, idempotencyKey } = {}) {
   if (typeof toChatId !== "string" || !CHAT_ID_RE.test(toChatId)) throw new ForwardError("invalid_request", { detail: "toChatId" });
   if (!Number.isSafeInteger(messageId) || messageId <= 0 || messageId > MAX_MESSAGE_ID) throw new ForwardError("invalid_request", { detail: "messageId" });
   if (typeof idempotencyKey !== "string" || !KEY_RE.test(idempotencyKey)) throw new ForwardError("invalid_request", { detail: "idempotencyKey" });
+}
+
+function validateGroupForward(input) {
+  validate(input);
+  if (typeof input.dropAuthor !== "boolean") throw new ForwardError("invalid_request", { detail: "dropAuthor" });
+}
+
+function validateGroupCheck({ chatId, messageId } = {}) {
+  if (typeof chatId !== "string" || !CHAT_ID_RE.test(chatId)) throw new ForwardError("invalid_request", { detail: "chatId" });
+  if (!Number.isSafeInteger(messageId) || messageId <= 0 || messageId > MAX_MESSAGE_ID) throw new ForwardError("invalid_request", { detail: "messageId" });
 }
 
 /** Long 64-bit signed acak sebagai BigInteger (format yang dipakai gramjs). */
@@ -120,6 +137,9 @@ export function createForwarder({
   ping = null,
   pingTimeoutMs = 3_000,
   invokeTimeoutMs = 15_000,
+  resolveGroup = null,
+  groupDeny = [],
+  groupMinGapMs = DEFAULT_GROUP_MIN_GAP_MS,
 }) {
   if (typeof invoke !== "function" || typeof resolvePeer !== "function") throw new Error("invoke_and_resolvePeer_required");
   if (!CHAT_ID_RE.test(String(allowFrom)) || !CHAT_ID_RE.test(String(allowTo))) throw new Error("allow_chat_invalid");
@@ -141,6 +161,103 @@ export function createForwarder({
     }
     fs.renameSync(tmp, stateFile);
     fs.chmodSync(stateFile, 0o600);
+  }
+
+  const denySet = new Set((groupDeny ?? []).map(String));
+  let lastGroupAttemptAt = null; // waktu percobaan group_forward terakhir yang benar-benar memanggil Telegram
+  let groupPausedUntil = 0;
+
+  async function preflightPing() {
+    // Pre-flight ping SEBELUM menulis pending/memanggil Telegram: bila soket MTProto
+    // sedang stale/half-open, kembalikan 503 (pasti tidak ada post di channel)
+    // agar worker bisa fallback bersih ke bot daripada terjebak outcome_unknown.
+    if (typeof ping === "function") {
+      try {
+        await withTimeout(Promise.resolve().then(() => ping()), pingTimeoutMs, "ping_timeout");
+      } catch {
+        throw new ForwardError("userbot_not_ready", { detail: "ping_failed" });
+      }
+    }
+  }
+
+  /** Jeda grup (PEER_FLOOD/FLOOD_WAIT panjang) lalu pacing global; lempar 429 bila belum boleh. */
+  function groupGate() {
+    const t = now();
+    if (groupPausedUntil > t) throw new ForwardError("group_paused", { retryAfter: Math.ceil((groupPausedUntil - t) / 1000) });
+    if (lastGroupAttemptAt !== null && t - lastGroupAttemptAt < groupMinGapMs) {
+      throw new ForwardError("rate_limited", { retryAfter: Math.ceil((groupMinGapMs - (t - lastGroupAttemptAt)) / 1000) });
+    }
+  }
+
+  function maybePauseGroup(rejected) {
+    if (rejected.rpc === "PEER_FLOOD") {
+      groupPausedUntil = now() + GROUP_PEER_FLOOD_PAUSE_MS;
+    } else if (rejected.rpc === "FLOOD_WAIT" && typeof rejected.retryAfter === "number" && rejected.retryAfter > GROUP_FLOOD_PAUSE_THRESHOLD_S) {
+      groupPausedUntil = now() + rejected.retryAfter * 1000;
+    }
+  }
+
+  /** Validasi tujuan grup: bukan staging/channel, tidak di deny list, megagroup yang diikuti akun. */
+  async function assertGroupTarget(chatId) {
+    if (chatId === allowFrom || chatId === allowTo || denySet.has(chatId)) throw new ForwardError("forbidden_chat");
+    if (typeof resolveGroup !== "function") throw new ForwardError("forbidden_chat");
+    if (!isReady()) throw new ForwardError("userbot_not_ready");
+    let ok;
+    try {
+      ok = await resolveGroup(chatId);
+    } catch {
+      throw new ForwardError("userbot_not_ready", { detail: "group_unresolved" });
+    }
+    if (!ok) throw new ForwardError("forbidden_chat");
+  }
+
+  /** Bagian bersama: tulis pending, panggil ForwardMessages, catat done. */
+  async function runForward({ dropAuthor, fromPeer, toPeer, messageId, idempotencyKey, fingerprint, gate, onAttempt, onRejected }) {
+    // Server tidak boleh memproses dua request kunci sama bersamaan: cek ulang
+    // setelah await (resolvePeer/ping) sebelum menulis pending.
+    if (state.has(idempotencyKey)) throw new ForwardError("outcome_unknown", { detail: "concurrent_attempt" });
+    if (gate) gate(); // sinkron dengan penulisan pending/invoke: tidak ada await di antaranya
+
+    state.set(idempotencyKey, { status: "pending", at: now(), fp: fingerprint });
+    try {
+      persist(); // pending WAJIB tersimpan sebelum Telegram dipanggil
+    } catch {
+      state.delete(idempotencyKey);
+      throw new ForwardError("userbot_not_ready", { detail: "state_unwritable" }); // belum ada yang terkirim
+    }
+
+    const randomId = randomLong();
+    let result;
+    if (onAttempt) onAttempt();
+    try {
+      result = await withTimeout(
+        invoke(new Api.messages.ForwardMessages({
+          dropAuthor,
+          fromPeer,
+          toPeer,
+          id: [messageId],
+          randomId: [randomId],
+        })),
+        invokeTimeoutMs,
+        "invoke_timeout",
+      );
+    } catch (err) {
+      const rejected = classifyRpcError(err);
+      if (rejected) {
+        state.delete(idempotencyKey);
+        try { persist(); } catch { /* pending basi tersisa di disk = konservatif (outcome_unknown) */ }
+        if (onRejected) onRejected(rejected);
+        throw new ForwardError("telegram_rejected", { rpc: rejected.rpc, retryAfter: rejected.retryAfter });
+      }
+      throw new ForwardError("outcome_unknown"); // pending tetap tersimpan
+    }
+
+    // Request sukses diterima Telegram: pesan SUDAH dibuat. Bila id tak bisa
+    // dibaca, tetap catat done (messageId null) agar tidak pernah forward ulang.
+    const newId = extractMessageId(result, randomId);
+    state.set(idempotencyKey, { status: "done", at: now(), fp: fingerprint, messageId: newId });
+    try { persist(); } catch { /* memori tetap done; disk masih pending = konservatif */ }
+    return { messageId: newId, replay: false };
   }
 
   async function forward(input) {
@@ -165,59 +282,76 @@ export function createForwarder({
     } catch {
       throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
     }
-    // Pre-flight ping SEBELUM menulis pending/memanggil Telegram: bila soket MTProto
-    // sedang stale/half-open, kembalikan 503 (pasti tidak ada post di channel)
-    // agar worker bisa fallback bersih ke bot daripada terjebak outcome_unknown.
-    if (typeof ping === "function") {
-      try {
-        await withTimeout(Promise.resolve().then(() => ping()), pingTimeoutMs, "ping_timeout");
-      } catch {
-        throw new ForwardError("userbot_not_ready", { detail: "ping_failed" });
-      }
-    }
-    // Server tidak boleh memproses dua request kunci sama bersamaan: cek ulang
-    // setelah await (resolvePeer/ping) sebelum menulis pending.
-    if (state.has(idempotencyKey)) throw new ForwardError("outcome_unknown", { detail: "concurrent_attempt" });
+    await preflightPing();
+    return runForward({ dropAuthor: true, fromPeer, toPeer, messageId, idempotencyKey, fingerprint });
+  }
 
-    state.set(idempotencyKey, { status: "pending", at: now(), fp: fingerprint });
+  async function groupForward(input) {
+    validateGroupForward(input);
+    const { fromChatId, messageId, toChatId, idempotencyKey, dropAuthor } = input;
+    if (fromChatId !== allowFrom && fromChatId !== allowTo) throw new ForwardError("forbidden_chat");
+    if (fromChatId === allowFrom && dropAuthor !== true) throw new ForwardError("invalid_request", { detail: "dropAuthor_required_from_staging" });
+    if (toChatId === allowFrom || toChatId === allowTo || denySet.has(toChatId)) throw new ForwardError("forbidden_chat");
+
+    const fingerprint = `group_forward:${fromChatId}:${messageId}:${toChatId}:${dropAuthor}`;
+    const prior = state.get(idempotencyKey);
+    if (prior) {
+      if (prior.fp !== fingerprint) throw new ForwardError("invalid_request", { detail: "idempotencyKey_reused" });
+      if (prior.status === "done") return { messageId: prior.messageId ?? null, replay: true };
+      throw new ForwardError("outcome_unknown", { detail: "previous_attempt_pending" });
+    }
+
+    await assertGroupTarget(toChatId); // juga memeriksa isReady
+    groupGate(); // cepat, sebelum ping; dicek ulang sinkron sebelum pending
+    let fromPeer;
+    let toPeer;
     try {
-      persist(); // pending WAJIB tersimpan sebelum Telegram dipanggil
+      fromPeer = await resolvePeer(fromChatId);
+      toPeer = await resolvePeer(toChatId);
     } catch {
-      state.delete(idempotencyKey);
-      throw new ForwardError("userbot_not_ready", { detail: "state_unwritable" }); // belum ada yang terkirim
+      throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
     }
+    await preflightPing();
+    return runForward({
+      dropAuthor,
+      fromPeer,
+      toPeer,
+      messageId,
+      idempotencyKey,
+      fingerprint,
+      gate: groupGate,
+      onAttempt: () => { lastGroupAttemptAt = now(); },
+      onRejected: maybePauseGroup,
+    });
+  }
 
-    const randomId = randomLong();
+  async function groupCheck(input) {
+    validateGroupCheck(input);
+    const { chatId, messageId } = input;
+    await assertGroupTarget(chatId);
+    let peer;
+    try {
+      peer = await resolvePeer(chatId);
+    } catch {
+      throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
+    }
+    await preflightPing();
     let result;
     try {
       result = await withTimeout(
-        invoke(new Api.messages.ForwardMessages({
-          dropAuthor: true,
-          fromPeer,
-          toPeer,
-          id: [messageId],
-          randomId: [randomId],
-        })),
+        invoke(new Api.channels.GetMessages({ channel: peer, id: [new Api.InputMessageID({ id: messageId })] })),
         invokeTimeoutMs,
         "invoke_timeout",
       );
     } catch (err) {
       const rejected = classifyRpcError(err);
-      if (rejected) {
-        state.delete(idempotencyKey);
-        try { persist(); } catch { /* pending basi tersisa di disk = konservatif (outcome_unknown) */ }
-        throw new ForwardError("telegram_rejected", { rpc: rejected.rpc, retryAfter: rejected.retryAfter });
-      }
-      throw new ForwardError("outcome_unknown"); // pending tetap tersimpan
+      if (rejected) throw new ForwardError("telegram_rejected", { rpc: rejected.rpc, retryAfter: rejected.retryAfter });
+      throw new ForwardError("userbot_not_ready", { detail: "check_failed" }); // baca-saja: aman dicoba ulang
     }
-
-    // Request sukses diterima Telegram: pesan SUDAH dibuat. Bila id tak bisa
-    // dibaca, tetap catat done (messageId null) agar tidak pernah forward ulang.
-    const newId = extractMessageId(result, randomId);
-    state.set(idempotencyKey, { status: "done", at: now(), fp: fingerprint, messageId: newId });
-    try { persist(); } catch { /* memori tetap done; disk masih pending = konservatif */ }
-    return { messageId: newId, replay: false };
+    if (!Array.isArray(result?.messages)) throw new ForwardError("userbot_not_ready", { detail: "check_bad_result" });
+    const first = result.messages[0];
+    return { exists: Boolean(first) && first.className !== "MessageEmpty" };
   }
 
-  return { forward };
+  return { forward, groupForward, groupCheck };
 }

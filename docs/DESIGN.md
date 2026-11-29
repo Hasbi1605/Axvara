@@ -1,5 +1,10 @@
 # DESIGN.md — AXVARA Design System
 
+## Kartu admin Share Promo ke Grup Telegram — 29 November 2026 (lokal)
+
+- `src/components/admin/GroupPromoManager.tsx` dipasang di `BotAutomationManager` (`/admin?section=bot`) di bawah kartu channel, memakai primitif admin existing (`Card`, `Badge`, `Button`, `Checkbox`, `NativeSelect`, switch) tanpa token/warna baru.
+- Susunan: header status (badge Aktif / Nonaktif / Dijeda sampai … WIB), saklar + 4 checkbox slot + jeda antar grup + jeda darurat; ringkasan hari ini per slot (Terkirim, Antre, Gagal, Dihapus grup, Dilewati, Tidak pasti); daftar grup berupa kartu per grup (grid mulai `sm`, satu kolom di 375 px tanpa overflow) dengan tautan t.me, select mode, saklar aktif, badge alasan nonaktif/"Mode dialihkan otomatis"/"Dihapus N kali", catatan inline; filter Semua/Aktif/Nonaktif/Bermasalah + pencarian; form tambah grup; 50 pengiriman terbaru. Semua kontrol berlabel, nonaktif selama mutasi, dengan skeleton/empty/error + "Coba lagi".
+
 ## Permukaan Smart Force-Join Bot Telegram & Kontrol Channel Admin — 26 November 2026 (lokal)
 
 - **Kartu gerbang Smart Force-Join Bot (`src/lib/telegram/force-sub.ts`):** pesan HTML singkat bilingual ID/EN (`📢 Gabung Channel Dulu` / `📢 Join Channel First`, tanpa preview link, tanpa badge berlebihan) dengan tepat 2 tombol vertikal: baris 1 **`📢 Gabung @axvaratech`** (`style: "primary"`, URL `https://t.me/axvaratech`) dan baris 2 **`✅ Saya Sudah Gabung`** (`style: "success"`, `callback_data: "fsub:check"`). Penekanan sebelum bergabung menampilkan popup alert native Telegram (`show_alert: true`) tanpa menambah bubble baru.

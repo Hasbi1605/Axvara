@@ -1,8 +1,10 @@
 // src/server.mjs — userbot sempit AXVARA: HANYA melayani POST /forward di loopback.
-// Tidak membaca chat, tidak mendaftarkan event handler, tidak memakai method
-// Telegram lain selain (a) getDialogs sekali saat start untuk cache access hash,
-// (b) Ping berkala/pre-flight untuk menjaga koneksi MTProto tidak stale, dan
-// (c) messages.ForwardMessages lewat forward.mjs.
+// Tidak membaca chat, tidak mendaftarkan event handler. Allowlist method Telegram:
+// (a) getDialogs saat start/reconnect (+ refresh maks 1x/10 menit bila grup tujuan
+//     belum ada di cache) untuk cache access hash dan verifikasi megagroup,
+// (b) Ping berkala/pre-flight untuk menjaga koneksi MTProto tidak stale,
+// (c) messages.ForwardMessages lewat forward.mjs, dan
+// (d) channels.GetMessages untuk SATU id (hanya op group_check, baca-saja).
 import http from "node:http";
 import fs from "node:fs";
 import telegram from "telegram";
@@ -86,8 +88,16 @@ export function createServer({ forwarder, isReady }) {
         return send(res, 400, { ok: false, error: "invalid_request" });
       }
       try {
-        const out = await forwarder.forward(input);
-        log("forward", { status: 200, replay: out.replay });
+        if (input.op === "group_check") {
+          const out = await forwarder.groupCheck(input);
+          log("group_check", { status: 200 });
+          return send(res, 200, { ok: true, exists: out.exists });
+        }
+        let out;
+        if (input.op === "group_forward") out = await forwarder.groupForward(input);
+        else if (input.op === undefined) out = await forwarder.forward(input);
+        else return send(res, 400, { ok: false, error: "invalid_request" });
+        log(input.op === undefined ? "forward" : "group_forward", { status: 200, replay: out.replay });
         return send(res, 200, { ok: true, messageId: out.messageId, replay: out.replay });
       } catch (err) {
         if (err instanceof ForwardError) {
@@ -115,6 +125,10 @@ async function main() {
   const allowFrom = need("TG_ALLOW_FROM_CHAT");
   const allowTo = need("TG_ALLOW_TO_CHAT");
   const stateFile = need("TG_STATE_FILE");
+  const groupDeny = String(process.env.TG_GROUP_DENY ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+  const groupMinGapMs = Number.isFinite(Number(process.env.TG_GROUP_MIN_GAP_MS)) && process.env.TG_GROUP_MIN_GAP_MS
+    ? Math.max(0, Number(process.env.TG_GROUP_MIN_GAP_MS))
+    : 30_000;
   const port = Number(process.env.TG_USERBOT_PORT || 8791);
   if (!Number.isInteger(apiId) || apiId <= 0) {
     log("invalid_env", { name: "TG_API_ID" });
@@ -136,6 +150,9 @@ async function main() {
   let shuttingDown = false;
   const peers = new Map();
   let dialogs = [];
+  let dialogsAt = 0;
+  let dialogsRefresh = null;
+  const DIALOG_REFRESH_MIN_MS = 10 * 60 * 1000;
   const keepaliveMs = Math.max(15_000, Number(process.env.TG_KEEPALIVE_MS) || 120_000);
   const pingTimeoutMs = Math.max(1_000, Number(process.env.TG_PING_TIMEOUT_MS) || 3_000);
 
@@ -149,6 +166,27 @@ async function main() {
     return peer;
   };
 
+  const isMemberMegagroup = (chatId) => {
+    const d = dialogs.find((x) => String(x.id) === chatId);
+    const e = d?.entity;
+    return { found: Boolean(d), ok: Boolean(e) && e.className === "Channel" && e.megagroup === true && e.left !== true };
+  };
+
+  // Grup tujuan harus megagroup yang diikuti akun, dari cache dialog. Bila belum
+  // ada di cache, refresh getDialogs paling sering 1x / 10 menit (single-flight).
+  const resolveGroup = async (chatId) => {
+    let r = isMemberMegagroup(chatId);
+    if (r.found) return r.ok;
+    if (Date.now() - dialogsAt < DIALOG_REFRESH_MIN_MS) return false;
+    if (!dialogsRefresh) {
+      dialogsAt = Date.now(); // tandai sebelum fetch agar kegagalan tidak memicu badai refresh
+      dialogsRefresh = client.getDialogs({ limit: 500 }).then((d) => { dialogs = d; }).finally(() => { dialogsRefresh = null; });
+    }
+    await dialogsRefresh;
+    r = isMemberMegagroup(chatId);
+    return r.found && r.ok;
+  };
+
   async function connectAndPrime() {
     await client.connect();
     if (!(await client.checkAuthorization())) {
@@ -156,6 +194,7 @@ async function main() {
       log("not_authorized");
       return;
     }
+    dialogsAt = Date.now();
     dialogs = await client.getDialogs({ limit: 500 }); // mengisi cache access hash; staging bisa jauh di bawah (akun owner ramai)
     await resolvePeer(allowFrom);
     await resolvePeer(allowTo);
@@ -202,6 +241,9 @@ async function main() {
     isReady,
     ping: () => pingSession(pingTimeoutMs),
     pingTimeoutMs,
+    resolveGroup,
+    groupDeny,
+    groupMinGapMs,
   });
 
   const server = createServer({ forwarder, isReady });

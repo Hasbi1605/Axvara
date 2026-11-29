@@ -93,6 +93,19 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
           queueGraceMs: queueActive ? BROADCAST_BACKSTOP_GRACE_MS : 0,
         })
       : null;
+  // Share promo channel ke grup Telegram via userbot: maks 1 kirim + 1 cek per tick,
+  // budget 40 statement sendiri, di AKHIR job agar tidak memakan jatah promo/siaran.
+  // No-op tanpa mode userbot; error apa pun tidak menggagalkan job.
+  let group_promo: Record<string, unknown> | undefined;
+  if (process.env.TELEGRAM_CHANNEL_USERBOT_ENABLED === "true") {
+    try {
+      const { runGroupPromoTick } = await import("@/lib/telegram/group-promo/tick");
+      const groupDb = createBudgetedDatabase(40, 2, unwrapD1(db.getD1())).access;
+      group_promo = { ...(await runGroupPromoTick(groupDb, new Date(), { deadline: ctx.deadline })) };
+    } catch (error) {
+      group_promo = { error: error instanceof Error ? error.message.slice(0, 80) : "group_promo_failed" };
+    }
+  }
   return {
     broadcasts,
     promo_due: promo.due,
@@ -103,5 +116,6 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
     ...(games_pedia ? { games_pedia } : {}),
     ...(userbot_watch ? { userbot_watch } : {}),
     ...(restock_cards ? { restock_cards } : {}),
+    ...(group_promo ? { group_promo } : {}),
   };
 }

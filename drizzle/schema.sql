@@ -2701,3 +2701,64 @@ CREATE TABLE IF NOT EXISTS restock_card_state (
   last_card_at TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Migration 0174: Telegram group promo (grup tujuan, sumber per slot, antrean kirim).
+CREATE TABLE IF NOT EXISTS telegram_promo_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id TEXT NOT NULL UNIQUE CHECK (chat_id GLOB '-100[0-9]*'),
+  username TEXT,
+  title TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('forward','text','en','en_text')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  last_sent_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  deleted_count INTEGER NOT NULL DEFAULT 0,
+  disabled_reason TEXT,
+  auto_switched_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS telegram_promo_group_sources (
+  business_date TEXT NOT NULL,
+  slot TEXT NOT NULL CHECK (slot IN ('morning','games','pedia','evening')),
+  campaign_id TEXT,
+  channel_chat_id TEXT,
+  channel_message_id TEXT,
+  channel_html TEXT NOT NULL,
+  banner_url TEXT,
+  staging_text_id TEXT,
+  staging_en_id TEXT,
+  staging_en_text_id TEXT,
+  en_status TEXT NOT NULL DEFAULT 'pending' CHECK (en_status IN ('pending','ready','unavailable')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (business_date, slot)
+);
+
+CREATE TABLE IF NOT EXISTS telegram_promo_group_deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  business_date TEXT NOT NULL,
+  slot TEXT NOT NULL CHECK (slot IN ('morning','games','pedia','evening')),
+  group_id INTEGER NOT NULL REFERENCES telegram_promo_groups(id) ON DELETE CASCADE,
+  variant TEXT NOT NULL CHECK (variant IN ('forward','text','en','en_text')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sending','sent','failed','skipped','unknown','deleted')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  message_id TEXT,
+  error TEXT,
+  sent_at TEXT,
+  checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (business_date, slot, group_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tpgd_status_next ON telegram_promo_group_deliveries(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_tpgd_status_sent ON telegram_promo_group_deliveries(status, sent_at);
+CREATE INDEX IF NOT EXISTS idx_tpgd_group ON telegram_promo_group_deliveries(group_id);
+
+INSERT OR IGNORE INTO store_settings (key, value) VALUES
+  ('telegram_group_promo_config', '{"enabled":true,"slots":{"morning":true,"games":true,"pedia":true,"evening":true},"minGapSec":60}');

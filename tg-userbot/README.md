@@ -4,13 +4,16 @@ Service kecil di VPS (sebelah `wr-proxy`) untuk satu tugas: meneruskan pesan pro
 yang berisi custom/animated emoji dari supergroup **staging** privat ke **channel**
 publik dengan `drop_author` (Hide Sender Name). Bot biasa tidak bisa memposting
 custom emoji di channel; akun Premium yang meneruskan dengan `drop_author` bisa.
+Op tambahan (`group_forward`, `group_check`) membagikan promo ke grup publik yang
+diikuti akun dan memeriksa apakah pesan hasil forward masih ada.
 
 Tidak ada secret di folder ini. Session, API hash dan state hanya ada di VPS/Mac owner.
 
 ## Batas keamanan
 
-- Hanya method Telegram minimal: `messages.ForwardMessages` (`dropAuthor: true`), `Ping` berkala (`TG_KEEPALIVE_MS` default 2 menit) + pre-flight ping (`TG_PING_TIMEOUT_MS` default 3 detik) sebelum menulis `pending`/meneruskan agar soket MTProto yang idle berjam-jam tidak menjadi half-open (gagal ping → `503 userbot_not_ready` + auto-reconnect proaktif sehingga worker aman fallback ke bot tanpa `outcome_unknown`), dan `getDialogs` sekali saat start/reconnect untuk cache access hash. Tidak membaca chat dan tidak ada event handler. `invoke(ForwardMessages)` dibatasi 15 detik (`invokeTimeoutMs < TGU_TIMEOUT_MS 20 dtk < Worker 25 dtk`).
-- Hanya dari `TG_ALLOW_FROM_CHAT` ke `TG_ALLOW_TO_CHAT` (string persis); selain itu `403 forbidden_chat`.
+- Allowlist method Telegram: `messages.ForwardMessages` (channel: `dropAuthor: true`; `group_forward`: sesuai kontrak di bawah), `channels.GetMessages` (HANYA `group_check`, baca satu id, tanpa state), `getDialogs` dan `Ping`. Selain itu tidak ada. `Ping` berkala (`TG_KEEPALIVE_MS` default 2 menit) + pre-flight ping (`TG_PING_TIMEOUT_MS` default 3 detik) sebelum menulis `pending`/meneruskan agar soket MTProto yang idle berjam-jam tidak menjadi half-open (gagal ping → `503 userbot_not_ready` + auto-reconnect proaktif sehingga worker aman fallback ke bot tanpa `outcome_unknown`), dan `getDialogs` saat start/reconnect untuk cache access hash (grup tujuan yang belum ada di cache memicu refresh paling sering 1x / 10 menit). Tidak membaca chat dan tidak ada event handler. `invoke(ForwardMessages)` dibatasi 15 detik (`invokeTimeoutMs < TGU_TIMEOUT_MS 20 dtk < Worker 25 dtk`).
+- Op channel (tanpa `op`): hanya dari `TG_ALLOW_FROM_CHAT` ke `TG_ALLOW_TO_CHAT` (string persis); selain itu `403 forbidden_chat`.
+- Op grup: sumber hanya `TG_ALLOW_FROM_CHAT` (staging, wajib `dropAuthor:true`) atau `TG_ALLOW_TO_CHAT` (channel, `dropAuthor` bebas). Tujuan harus `-100…`, bukan staging/channel, tidak ada di `TG_GROUP_DENY`, dan berupa supergroup (megagroup) yang diikuti akun menurut cache dialog; selain itu `403 forbidden_chat`. Pacing global `TG_GROUP_MIN_GAP_MS` (default 30000) antar percobaan `group_forward` yang benar-benar memanggil Telegram (`429 rate_limited` + `retryAfter` detik, tanpa `pending`). `PEER_FLOOD` menjeda semua `group_forward` 24 jam; `FLOOD_WAIT` > 300 detik menjeda selama nilainya (`429 group_paused` + `retryAfter`). Jeda disimpan di memori (hilang saat restart) dan tidak pernah memengaruhi op channel maupun `group_check`. Chat id/body tidak dicatat di log.
 - HTTP hanya `127.0.0.1` (cek alamat socket + header `Host`), body maks 4 KB.
   Akses dari luar lewat `POST /tgu/forward` di `wr-proxy` (butuh `x-proxy-token`).
 - Idempotensi durable (`TG_STATE_FILE`, mode 0600, entri dipangkas setelah 7 hari).
@@ -19,6 +22,11 @@ Tidak ada secret di folder ini. Session, API hash dan state hanya ada di VPS/Mac
   meneruskan dua kali. Cek manual channel, lalu pakai `idempotencyKey` baru bila perlu.
 
 ## Kontrak
+
+Semua op lewat satu endpoint `POST /forward` (proxy VPS hanya meneruskan `/forward`);
+op dibedakan field `op`. Tanpa `op` = forward channel (perilaku lama, tidak berubah).
+
+### Forward channel (tanpa `op`)
 
 `POST /forward` `{ fromChatId, messageId, toChatId, idempotencyKey }`
 (`-100...` string, int positif, kunci `[A-Za-z0-9:_-]{8,128}`):
@@ -31,6 +39,37 @@ Tidak ada secret di folder ini. Session, API hash dan state hanya ada di VPS/Mac
 | 409 | `telegram_rejected` + `rpc` (nama error Telegram) + `retryAfter` (detik, bila FLOOD_WAIT) |
 | 502 | `outcome_unknown` |
 | 503 | `userbot_not_ready` |
+
+### `op:"group_forward"`
+
+`{ op, fromChatId, messageId, toChatId, idempotencyKey, dropAuthor }` (`dropAuthor` boolean wajib).
+Semantik idempotensi/state sama dengan forward channel (fingerprint memuat `op` + `dropAuthor`:
+kunci yang sama dengan parameter berbeda → `400`).
+
+| Status | Body |
+|---|---|
+| 200 | `{ ok:true, messageId, replay }` |
+| 400 | `invalid_request` (termasuk `fromChatId` staging dengan `dropAuthor:false`) |
+| 403 | `forbidden_chat` (sumber di luar allowlist; tujuan = staging/channel, di `TG_GROUP_DENY`, bukan megagroup yang diikuti, atau tak dikenal) |
+| 409 | `telegram_rejected` + `rpc` + `retryAfter?` |
+| 429 | `rate_limited` atau `group_paused` + `retryAfter` (detik) |
+| 502 | `outcome_unknown` |
+| 503 | `userbot_not_ready` (termasuk pre-flight ping gagal) |
+
+### `op:"group_check"`
+
+`{ op, chatId, messageId }` -> validasi grup sama seperti di atas (tanpa pacing/jeda) lalu
+`channels.GetMessages` untuk satu id. Baca-saja, tanpa state.
+
+| Status | Body |
+|---|---|
+| 200 | `{ ok:true, exists }` (`exists:false` bila hasil `MessageEmpty`) |
+| 400 / 403 | `invalid_request` / `forbidden_chat` |
+| 409 | `telegram_rejected` + `rpc` |
+| 503 | `userbot_not_ready` (termasuk kegagalan jaringan; aman dicoba ulang) |
+
+Env opsional: `TG_GROUP_DENY` (daftar chat id dipisah koma yang tidak boleh jadi tujuan) dan
+`TG_GROUP_MIN_GAP_MS` (default `30000`).
 
 `GET /health` -> `{ ok, ready }`.
 
