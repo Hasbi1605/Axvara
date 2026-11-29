@@ -28,7 +28,10 @@
 // supplier): jendela kartu baru hanya dibuka bila:
 //   (1) sebelumnya habis (< min_qty, biasanya 0) lalu kembali tersedia, ATAU
 //   (2) sebelumnya stok menipis (<= 5) lalu bertambah signifikan (>= +10),
-// dengan cooldown 6 jam per varian (`last_card_at`).
+// dengan cooldown 2 lapis per varian (`last_card_at`):
+//   - restok besar (>= +10): cooldown 2 jam (agar produk laris seperti Muse AI
+//     yang ludes cepat lalu diisi ulang besar lagi tetap cepat dikabari),
+//   - restok kecil dari habis (0 -> 1..9): cooldown 6 jam (anti-flapping 0↔1).
 // Varian milik sendiri yang dikelola manual di Admin (`source='manual'` tanpa
 // tautan/family supplier — mode `manual`, `shared`, maupun `unique`) tetap
 // mengabari setiap penambahan stok nyata (tetap digabung dalam jendela 3 mnt).
@@ -62,11 +65,13 @@ type Row = Record<string, unknown>;
 export const TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY = "telegram_restock_cards_enabled";
 /** Kenaikan berulang pada varian yang sama dalam jendela ini = satu kartu. */
 export const RESTOCK_CARD_MERGE_WINDOW_MS = 3 * 60_000;
-/** Jeda minimum antar kartu untuk varian supplier yang sama (anti-spam bolak-balik 0↔1). */
+/** Jeda minimum antar kartu supplier untuk restok kecil dari habis (0→1..9, anti-flapping 0↔1). */
 export const RESTOCK_CARD_SUPPLIER_COOLDOWN_MS = 6 * 3_600_000;
+/** Jeda minimum antar kartu supplier untuk restok besar (>= +10, mis. produk laris ludes lalu isi ulang banyak). */
+export const RESTOCK_CARD_SUPPLIER_LARGE_COOLDOWN_MS = 2 * 3_600_000;
 /** Batas stok sebelumnya agar varian supplier dianggap menipis (bukan melimpah). */
 export const RESTOCK_CARD_LOW_STOCK_THRESHOLD = 5;
-/** Kenaikan minimum dari kondisi stok menipis agar varian supplier mengirim kartu. */
+/** Kenaikan minimum kategori restok besar supplier (stok menipis -> restok besar & cooldown 2 jam). */
 export const RESTOCK_CARD_LOW_STOCK_MIN_DELTA = 10;
 /** Kartu yang belum terkirim setelah ini dilewati (stok bisa sudah habis). */
 export const RESTOCK_CARD_TTL_MS = 3 * 3_600_000;
@@ -308,13 +313,18 @@ export async function detectRestockCards(
     const eligible = Number(row.visible) === 1 && total !== -1 && total >= minQty
       && (isInstant(row) || isOwnManualVariant(row));
     const lastCardAtMs = parseUtcMs(row.s_last_card_at);
-    const inSupplierCooldown = !ownStock
-      && Number.isFinite(lastCardAtMs)
-      && nowMs - lastCardAtMs < RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
+    const elapsedSinceCardMs = Number.isFinite(lastCardAtMs) ? nowMs - lastCardAtMs : Infinity;
+    const supplierCooldownFor = (addedAmount: number) =>
+      addedAmount >= RESTOCK_CARD_LOW_STOCK_MIN_DELTA
+        ? RESTOCK_CARD_SUPPLIER_LARGE_COOLDOWN_MS
+        : RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
 
     const next: StateRow = { level, invMaxId, pendingAdded: prev.pendingAdded, pendingSince: prev.pendingSince };
-    if (!enabled || inSupplierCooldown) {
-      if (enabled && inSupplierCooldown && next.pendingSince) out.dropped++;
+    if (!enabled) {
+      next.pendingAdded = 0;
+      next.pendingSince = null;
+    } else if (next.pendingSince && !ownStock && elapsedSinceCardMs < supplierCooldownFor(next.pendingAdded)) {
+      out.dropped++;
       next.pendingAdded = 0;
       next.pendingSince = null;
     } else if (delta > 0 && eligible) {
@@ -323,10 +333,11 @@ export async function detectRestockCards(
       } else {
         const wasOutOfStock = !hasState || prev.level < minQty;
         const wasLowStock = hasState && prev.level >= minQty && prev.level <= RESTOCK_CARD_LOW_STOCK_THRESHOLD;
+        const isLargeRestock = delta >= RESTOCK_CARD_LOW_STOCK_MIN_DELTA;
+        const cooldownOk = ownStock || elapsedSinceCardMs >= supplierCooldownFor(delta);
         const qualifies =
           ownStock
-          || wasOutOfStock
-          || (wasLowStock && delta >= RESTOCK_CARD_LOW_STOCK_MIN_DELTA);
+          || (cooldownOk && (wasOutOfStock || (wasLowStock && isLargeRestock)));
         if (qualifies) {
           next.pendingSince = nowIso;
           next.pendingAdded = delta;

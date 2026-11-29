@@ -20,6 +20,7 @@ import {
   RESTOCK_CARD_LOW_STOCK_THRESHOLD,
   RESTOCK_CARD_MERGE_WINDOW_MS,
   RESTOCK_CARD_SUPPLIER_COOLDOWN_MS,
+  RESTOCK_CARD_SUPPLIER_LARGE_COOLDOWN_MS,
   TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
   detectRestockCards,
 } from "@/lib/telegram/restock-card-detector";
@@ -360,49 +361,78 @@ describe("detectRestockCards", () => {
     expect(sentVariantIds).toEqual([530, 540]);
   });
 
-  it("enforces 6-hour per-variant cooldown on supplier restocks (0->1->0->1 flapping) while keeping own manual stock exempt", async () => {
+  it("enforces 2-tier supplier cooldown (2h for large >=+10, 6h for small 0->1..9) while keeping own manual stock exempt", async () => {
     expect(RESTOCK_CARD_SUPPLIER_COOLDOWN_MS).toBe(6 * 3_600_000);
+    expect(RESTOCK_CARD_SUPPLIER_LARGE_COOLDOWN_MS).toBe(2 * 3_600_000);
     fx.sql.prepare(`INSERT INTO wr_products(wr_product_id,wr_product_name) VALUES('WP2','WR2')`).run();
-    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES('W_FLAP','WP2','flap',1,0,'restock')`).run();
+    fx.sql.prepare(`INSERT INTO wr_variants(wr_variant_id,wr_product_id,wr_variant_name,wr_price,wr_stock,wr_delivery_class) VALUES
+      ('W_FLAP','WP2','flap',1,0,'restock'),
+      ('W_MUSE','WP2','muse',1,0,'restock')`).run();
     product(55, "ExpressVPN");
     variant(550, 55, 0, "manual", { wr: "W_FLAP" });
+    product(57, "Muse AI");
+    variant(570, 57, 0, "manual", { wr: "W_MUSE" });
     product(56, "Manual Invite Sendiri");
     variant(560, 56, 10, "manual", { label: "1 Bulan" }); // produk manual milik sendiri dengan stok masih 10
 
     await run(T0);
     setFlag("true");
 
-    // Supplier 0->1 dan manual 10->12 (kecil & stok masih ada): keduanya kirim kartu pertama.
+    // Kartu pertama: ExpressVPN 0->1, Muse AI 0->500, manual 10->12 → ketiganya kirim.
     fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_FLAP'`).run();
     setStock(550, 1);
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=500 WHERE wr_variant_id='W_MUSE'`).run();
+    setStock(570, 500);
     setStock(560, 12);
-    expect(await run(at(MIN))).toMatchObject({ opened: 2 });
+    expect(await run(at(MIN))).toMatchObject({ opened: 3 });
     const firstSentAt = MIN + RESTOCK_CARD_MERGE_WINDOW_MS;
-    expect(await run(at(firstSentAt))).toMatchObject({ cards: 2 });
+    expect(await run(at(firstSentAt))).toMatchObject({ cards: 3 });
 
-    // 1 jam kemudian: supplier habis lagi (0) lalu balik 1 → DITAHAN oleh cooldown 6 jam.
-    // Produk manual milik sendiri ditambah +2 lagi (12->14) → TETAP kirim kartu (tidak kena cooldown supplier).
+    // 1 jam kemudian (< 2 jam): Muse AI ludes (0) lalu isi +500 & ExpressVPN 0->1 → KEDUANYA ditahan.
+    // Produk manual milik sendiri ditambah +2 (12->14) → TETAP kirim kartu (tanpa cooldown).
     const oneHourLater = firstSentAt + 60 * MIN;
-    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id='W_FLAP'`).run();
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id IN ('W_FLAP','W_MUSE')`).run();
     setStock(550, 0);
+    setStock(570, 0);
     await run(at(oneHourLater));
     fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_FLAP'`).run();
     setStock(550, 1);
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=500 WHERE wr_variant_id='W_MUSE'`).run();
+    setStock(570, 500);
     setStock(560, 14);
     expect(await run(at(oneHourLater + MIN))).toMatchObject({ opened: 1 });
     expect(state(550)).toMatchObject({ level: 1, pending_since: null });
+    expect(state(570)).toMatchObject({ level: 500, pending_since: null });
     expect(state(560)).toMatchObject({ level: 14, pending_added: 2 });
     expect(await run(at(oneHourLater + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1 });
 
-    // Setelah >= 6 jam dari kartu pertama: supplier habis (0) lalu restok lagi (0->5) → boleh kirim lagi.
-    const afterCooldown = firstSentAt + RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
+    // 2 jam sejak kartu pertama (masih < 6 jam):
+    // - Muse AI ludes (0) lalu restok besar +500 → LOLOS (cooldown restok besar 2 jam sudah lewat)!
+    // - ExpressVPN ludes (0) lalu restok kecil +1 → MASIH DITAHAN (cooldown restok kecil 6 jam).
+    const twoHoursLater = firstSentAt + RESTOCK_CARD_SUPPLIER_LARGE_COOLDOWN_MS;
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id IN ('W_FLAP','W_MUSE')`).run();
+    setStock(550, 0);
+    setStock(570, 0);
+    await run(at(twoHoursLater));
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=1 WHERE wr_variant_id='W_FLAP'`).run();
+    setStock(550, 1);
+    fx.sql.prepare(`UPDATE wr_variants SET wr_stock=500 WHERE wr_variant_id='W_MUSE'`).run();
+    setStock(570, 500);
+    expect(await run(at(twoHoursLater + MIN))).toMatchObject({ opened: 1 });
+    expect(state(550)).toMatchObject({ level: 1, pending_since: null });
+    expect(state(570)).toMatchObject({ level: 500, pending_added: 500 });
+    // Pastikan jendela Muse AI yang baru dibuka tidak gugur saat tutup 3 menit kemudian (masih < 6 jam!).
+    expect(await run(at(twoHoursLater + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1, dropped: 0 });
+
+    // Setelah >= 6 jam dari kartu pertama: ExpressVPN habis (0) lalu restok kecil (0->5) → boleh kirim lagi.
+    const afterSmallCooldown = firstSentAt + RESTOCK_CARD_SUPPLIER_COOLDOWN_MS;
     fx.sql.prepare(`UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id='W_FLAP'`).run();
     setStock(550, 0);
-    await run(at(afterCooldown));
+    await run(at(afterSmallCooldown));
     fx.sql.prepare(`UPDATE wr_variants SET wr_stock=5 WHERE wr_variant_id='W_FLAP'`).run();
     setStock(550, 5);
-    expect(await run(at(afterCooldown + MIN))).toMatchObject({ opened: 1 });
-    expect(await run(at(afterCooldown + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1 });
+    expect(await run(at(afterSmallCooldown + MIN))).toMatchObject({ opened: 1 });
+    expect(await run(at(afterSmallCooldown + MIN + RESTOCK_CARD_MERGE_WINDOW_MS))).toMatchObject({ cards: 1 });
   });
 
   it("hides group losers and merge_variants slot losers, shows merged variants under the winner", async () => {
