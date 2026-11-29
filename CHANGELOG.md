@@ -1,5 +1,9 @@
 # CHANGELOG — AXVARA
 
+- 2026-11-29 — Kartu restok DM kini menampilkan harga sesuai bahasa pembeli (mengikuti aturan `render-prefs.ts`: EN → USD lewat `loadCurrentFxSnapshot` + `idrToUsdCents`/`formatUsdCents` dengan fallback jujur ke Rupiah bila kurs tidak tersedia/basi, mengabaikan kolom legacy `display_currency`; ID → Rupiah; kurs dibaca sekali per tick hanya saat ada kartu siap kirim; snapshot `restock` menyimpan `currency?: 'IDR'|'USD'`) — src/lib/telegram/restock-card{,-detector}.ts, src/lib/broadcasts/model.ts, tests/telegram-restock-cards{,.workerd}.test.ts, docs/{ARCHITECTURE,PRD}.md — (verifikasi: 47 test fokus + full suite 682/682 file 9324 pass + 1 todo, tsc bersih)
+
+- 2026-11-29 — Produksi: slot Proton VPN Plus "Plus 1 Bulan" (#13) [AIVault #893986, StoreBat #34619] di grup #44 (varian 14–28 Days #13153 tetap terpisah); pemenang cron AIVault #893986 Rp29.800 — D1 product_group_slots — (verifikasi: D1 slot #13 winner=893986 pending=0; /api/catalog proton-vpn-plus-14-28-days-607a572e-av menampilkan 2 varian tanpa duplikat 1 bulan)
+
 - 2026-11-29 — Urutan varian untuk pembeli (keputusan owner): bisa dibeli dulu lalu habis; dalam tiap blok durasi pendek → panjang (rentang pakai batas bawah, lifetime terakhir), durasi sama → harga termurah, varian tanpa durasi (kredit/token/lisensi) setelahnya urut harga; berlaku PDP, beli cepat, /api/catalog, bot (lewat getProductDetail); admin tidak berubah. Pemindaian produksi: 6 dari 78 produk tadinya acak (CapCut, Picsart, Wink, HMA, Muse AI, Claude API) — src/lib/catalog-variant-order.ts, src/lib/catalog.ts, tests/catalog-variant-order.test.ts — (verifikasi: 14 test + full suite 9320 pass + 1 todo, tsc bersih)
 
 - 2026-11-29 — Produksi: slot Claude API "Kredit $500 · 30 Hari" [TUNVN #7636, StoreBat #34555] di grup #47 (isi sama, konfirmasi owner); pemenang TUNVN Rp100.700 (modal termurah) — D1 product_group_slots — (verifikasi: /api/catalog claude-api-tunvn menampilkan $100 dan satu $500)

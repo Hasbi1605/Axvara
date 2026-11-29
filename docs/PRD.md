@@ -1532,7 +1532,7 @@ validasi, consent nominal, penguncian retry pembayaran dan proof tetap existing.
 
 ## Kartu restok DM & halaman /link baru — 29 November 2026 (lokal, belum dirilis)
 
-- **Kartu restok:** pengguna bot menerima kartu DM per varian setiap stok benar-benar bertambah. Isinya logo, harga, jumlah ditambah, total tersedia, dan tombol Beli. Lonjakan dalam 10 menit digabung. Malam hari dikirim senyap. Tanpa batas harian. Varian stok tak terbatas/Made By Order tidak dihitung. Aktif hanya setelah owner menyalakan saklar "Kartu restok (DM)".
+- **Kartu restok:** pengguna bot menerima kartu DM per varian setiap stok benar-benar bertambah. Isinya logo, harga sesuai bahasa pembeli (Rupiah untuk ID, USD untuk EN lewat kurs aktif dengan fallback Rupiah bila kurs tidak tersedia), jumlah ditambah, total tersedia, dan tombol Beli. Lonjakan dalam 10 menit digabung. Malam hari dikirim senyap. Tanpa batas harian. Varian stok tak terbatas/Made By Order tidak dihitung. Aktif hanya setelah owner menyalakan saklar "Kartu restok (DM)".
 - **Opt-out pembeli:** pembeli tidak lagi punya perintah /stop.
 - **/link:** tanpa tagline/badge; baris ikon Instagram, TikTok, YouTube, Threads; judul mencakup Market, Games, Pedia.
 - **/wa:** nomor yang di-suspend dihapus.

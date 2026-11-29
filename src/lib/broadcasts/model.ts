@@ -28,13 +28,15 @@ export type BroadcastPromoPayload = {
 /**
  * Kartu restok DM (N6, 29 Nov 2026): satu pesan HTML + tombol per varian.
  * `disable_notification` dihitung sender saat kirim (22.00–07.00 WIB senyap).
- * Satu kampanye per locale; lewat `expiresAt` baris dilewati (stok bisa basi).
+ * Satu kampanye per locale (ID→IDR, EN→USD bila kurs segar tersedia, selain itu
+ * fallback IDR); lewat `expiresAt` baris dilewati (stok bisa basi).
  */
 export type BroadcastRestockPayload = {
   kind: 'telegram_restock';
   variantId: number;
   productId: number;
   locale: 'id' | 'en';
+  currency?: 'IDR' | 'USD';
   messageHtml: string;
   replyMarkup: InlineKeyboardMarkup;
   expiresAt: string;

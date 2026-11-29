@@ -33,10 +33,13 @@ import { buyerDeliveryKind, formatVariantLabel } from "@/lib/catalog";
 import { effectiveVariantStock } from "@/lib/catalog-availability";
 import { hasAutomaticSupplierDelivery } from "@/lib/buyer-fields";
 import { groupCardNameSql, notLoserProductSql, notLoserSlotVariantSql } from "@/lib/product-groups";
+import type { FxSnapshot } from "@/lib/payments/fx";
+import { loadCurrentFxSnapshot } from "@/lib/payments/market-snapshot";
 import {
   restockCampaignId,
   restockCardHtml,
   restockCardKeyboard,
+  restockCardPrice,
   type RestockCardLocale,
 } from "@/lib/telegram/restock-card";
 
@@ -305,13 +308,16 @@ export async function detectRestockCards(
 
   if (!enabled || !due.length) return out;
   due.sort((a, b) => a.pendingSince.localeCompare(b.pendingSince) || a.variantId - b.variantId);
+  // Baca kurs USD/IDR segar SEKALI per tick hanya bila ada kartu siap kirim
+  // (sumber tunggal yang sama dengan tombol/harga bot: D1 snapshot → env → null).
+  const fx = db.canSpend(17) ? await loadCurrentFxSnapshot(d1, nowMs).catch(() => null) : null;
   const expiresAt = new Date(nowMs + RESTOCK_CARD_TTL_MS).toISOString();
   for (const card of due) {
     if (out.cards >= RESTOCK_CARDS_PER_TICK || !db.canSpend(16)) {
       out.deferred++;
       continue;
     }
-    const enqueued = await enqueueRestockCard(db, card, { nowIso, expiresAt, queueMode: guard?.queue_mode ?? null });
+    const enqueued = await enqueueRestockCard(db, card, { nowIso, expiresAt, queueMode: guard?.queue_mode ?? null, fx });
     out.cards++;
     out.campaigns += enqueued.campaigns;
     out.deliveries += enqueued.deliveries;
@@ -321,16 +327,18 @@ export async function detectRestockCards(
 }
 
 /**
- * Satu kartu = satu kampanye per locale. Penerima = pengguna bot yang layak
- * promo (TELEGRAM_ELIGIBLE). Pelanggan 🔔 restok lama untuk produk ini disisipkan
- * DULUAN (id delivery lebih kecil → diproses lebih dulu) dan langganannya
- * ditandai `sent` agar kartu ini menggantikan pesan restok lama (tanpa dobel).
- * Seluruh pernyataan + penutupan jendela (CAS pending_since) dalam satu batch.
+ * Satu kartu = satu kampanye per locale (mata uang mengikuti locale seperti
+ * `render-prefs.ts`: ID→IDR, EN→USD bila FX segar tersedia, fallback IDR).
+ * Penerima = pengguna bot yang layak promo (TELEGRAM_ELIGIBLE). Pelanggan 🔔
+ * restok lama untuk produk ini disisipkan DULUAN (id delivery lebih kecil →
+ * diproses lebih dulu) dan langganannya ditandai `sent` agar kartu ini
+ * menggantikan pesan restok lama (tanpa dobel). Seluruh pernyataan + penutupan
+ * jendela (CAS pending_since) dalam satu batch.
  */
 async function enqueueRestockCard(
   db: DatabaseAccess,
   card: Candidate,
-  ctx: { nowIso: string; expiresAt: string; queueMode: unknown },
+  ctx: { nowIso: string; expiresAt: string; queueMode: unknown; fx: FxSnapshot | null },
 ): Promise<{ campaigns: number; deliveries: number; queuedMessages: number }> {
   const d1 = db.getD1()!;
   const statements: D1Statement[] = [
@@ -343,6 +351,8 @@ async function enqueueRestockCard(
   for (const locale of LOCALES) {
     const id = await restockCampaignId(card.variantId, card.pendingSince, locale);
     const productName = locale === "en" ? card.productNameEn ?? card.productName : card.productName;
+    const fx = locale === "en" ? ctx.fx : null;
+    const { currency } = restockCardPrice(card.price, locale, fx);
     const messageHtml = restockCardHtml({
       productName,
       variantLabel: locale === "en" ? card.labelEn : card.labelId,
@@ -350,6 +360,7 @@ async function enqueueRestockCard(
       added: card.added,
       total: card.total,
       locale,
+      fx,
     });
     const title = `Kartu restok #${card.variantId} (${locale.toUpperCase()})`;
     const snapshot: BroadcastSnapshot = {
@@ -363,6 +374,7 @@ async function enqueueRestockCard(
         variantId: card.variantId,
         productId: card.displayProductId,
         locale,
+        currency,
         messageHtml,
         replyMarkup: restockCardKeyboard(card.variantId, locale),
         expiresAt: ctx.expiresAt,

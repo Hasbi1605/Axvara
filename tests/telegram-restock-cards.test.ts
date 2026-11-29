@@ -11,7 +11,10 @@ import {
   restockCampaignId,
   restockCardHtml,
   restockCardKeyboard,
+  restockCardPrice,
 } from "@/lib/telegram/restock-card";
+import { tgDisplayPrice } from "@/lib/telegram/render-prefs";
+import type { FxSnapshot } from "@/lib/payments/fx";
 import {
   RESTOCK_CARD_MERGE_WINDOW_MS,
   TELEGRAM_RESTOCK_CARDS_SETTINGS_KEY,
@@ -54,6 +57,28 @@ describe("restockCardHtml / keyboard", () => {
       "➕ Added: +1,200 stock",
       "📊 Total available: 1,500",
     ].join("\n"));
+  });
+
+  it("renders the English card in USD when a fresh FX snapshot is given, matching tgDisplayPrice", () => {
+    const fx: FxSnapshot = {
+      rateText: "18363.07",
+      rateNum: "1836307",
+      rateDen: "100",
+      effectiveAt: T0.toISOString(),
+      source: "nowpayments-estimate",
+    };
+    const expectedUsd = tgDisplayPrice(24800, { locale: "en", displayCurrency: "USD", fx });
+    expect(expectedUsd).toBe("$1.35");
+    const enHtml = restockCardHtml({ productName: "ExpressVPN", variantLabel: "1 Month", price: 24800, added: 1, total: 1, locale: "en", fx });
+    expect(enHtml).toContain("💰 Price: $1.35");
+    expect(restockCardPrice(29800, "en", fx)).toEqual({ text: "$1.62", currency: "USD" });
+    // ID selalu Rupiah walau FX diberikan.
+    const idHtml = restockCardHtml({ productName: "ExpressVPN", variantLabel: "1 Bulan", price: 24800, added: 1, total: 1, locale: "id", fx });
+    expect(idHtml).toContain("💰 Harga: Rp24.800");
+    expect(restockCardPrice(24800, "id", fx)).toEqual({ text: "Rp24.800", currency: "IDR" });
+    // FX rusak fallback jujur ke Rupiah tanpa throw.
+    const brokenFx: FxSnapshot = { ...fx, rateNum: "0" };
+    expect(restockCardPrice(24800, "en", brokenFx)).toEqual({ text: "Rp24.800", currency: "IDR" });
   });
 
   it("escapes HTML in product/variant names and drops a duplicate variant label", () => {
@@ -105,9 +130,14 @@ describe("detectRestockCards", () => {
     fx.sql.prepare(`INSERT INTO product_variants(id,product_id,sku,label,price,stock,fulfillment_mode,is_active,wr_variant_id) VALUES(?,?,?,?,20500,?,?,1,?)`)
       .run(id, productId, `SKU-${id}`, extra.label ?? "1 Bulan", stock, mode, extra.wr ?? null);
   const setStock = (id: number, stock: number) => fx.sql.prepare(`UPDATE product_variants SET stock=? WHERE id=?`).run(stock, id);
-  const user = (id: string, opts: { locale?: string | null; optOut?: number; blocked?: number } = {}) =>
-    fx.sql.prepare(`INSERT INTO telegram_users(user_id,chat_id,locale,broadcast_opt_out,is_blocked) VALUES(?,?,?,?,?)`)
-      .run(id, id, opts.locale ?? null, opts.optOut ?? 0, opts.blocked ?? 0);
+  const user = (id: string, opts: { locale?: string | null; currency?: string | null; optOut?: number; blocked?: number } = {}) =>
+    fx.sql.prepare(`INSERT INTO telegram_users(user_id,chat_id,locale,display_currency,broadcast_opt_out,is_blocked) VALUES(?,?,?,?,?,?)`)
+      .run(id, id, opts.locale ?? null, opts.currency ?? null, opts.optOut ?? 0, opts.blocked ?? 0);
+  const seedFx = (rateText: string, effectiveAt: string) =>
+    fx.sql.prepare(
+      `INSERT INTO crypto_market_snapshot(id,fx_rate_text,fx_source,fx_effective_at) VALUES(1,?,'nowpayments-estimate',?)
+       ON CONFLICT(id) DO UPDATE SET fx_rate_text=excluded.fx_rate_text, fx_source=excluded.fx_source, fx_effective_at=excluded.fx_effective_at`,
+    ).run(rateText, effectiveAt);
   const campaigns = () => fx.sql.prepare(`SELECT id, snapshot_json, status, created_by FROM broadcast_campaigns ORDER BY id`).all() as { id: string; snapshot_json: string; status: string; created_by: string }[];
   const state = (id: number) => fx.sql.prepare(`SELECT * FROM restock_card_state WHERE variant_id=?`).get(id) as Record<string, unknown> | undefined;
   const snapshots = () => campaigns().map((c) => JSON.parse(c.snapshot_json) as BroadcastSnapshot);
@@ -300,6 +330,64 @@ describe("detectRestockCards", () => {
     expect(ids).toEqual(["300", "100", "150"]);
     const alerts = fx.sql.prepare(`SELECT user_id,status FROM telegram_restock_alerts ORDER BY user_id`).all();
     expect(alerts).toEqual([{ user_id: "300", status: "sent" }, { user_id: "400", status: "pending" }]);
+  });
+
+  it("formats EN restock cards in USD and ID cards in IDR from D1 FX snapshot, ignoring stale display_currency", async () => {
+    fx.sql.prepare(`UPDATE product_variants SET price=24800 WHERE id=10`).run();
+    user("101", { locale: "id", currency: "USD" }); // legacy display_currency diabaikan (ikut locale id → IDR)
+    user("200", { locale: "en", currency: "USD" });
+    user("201", { locale: "en", currency: "IDR" }); // pindah bahasa ID→EN: tetap ikut locale en → USD
+    seedFx("18363.07", T0.toISOString());
+    await run(T0);
+    setFlag("true");
+    setStock(10, 5);
+    await run(at(MIN));
+    const out = await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    expect(out).toMatchObject({ cards: 1, campaigns: 2, deliveries: 4 });
+    const snaps = snapshots();
+    const idSnap = snaps.find((s) => s.restock?.locale === "id")!;
+    const enSnap = snaps.find((s) => s.restock?.locale === "en")!;
+    expect(idSnap.restock).toMatchObject({ locale: "id", currency: "IDR" });
+    expect(idSnap.restock!.messageHtml).toContain("💰 Harga: Rp24.800");
+    expect(enSnap.restock).toMatchObject({ locale: "en", currency: "USD" });
+    expect(enSnap.restock!.messageHtml).toContain("💰 Price: $1.35");
+    expect(enSnap.restock!.messageHtml).not.toContain("Rp");
+    const rows = fx.sql.prepare(`SELECT c.snapshot_json, d.recipient_id FROM broadcast_deliveries d JOIN broadcast_campaigns c ON c.id=d.campaign_id`).all() as { snapshot_json: string; recipient_id: string }[];
+    expect(rows.map((r) => [JSON.parse(r.snapshot_json).restock.currency, r.recipient_id]).sort()).toEqual([
+      ["IDR", "100"],
+      ["IDR", "101"],
+      ["USD", "200"],
+      ["USD", "201"],
+    ]);
+  });
+
+  it("falls back to IDR on EN restock cards when the D1 FX snapshot is stale (>24h)", async () => {
+    fx.sql.prepare(`UPDATE product_variants SET price=24800 WHERE id=10`).run();
+    user("200", { locale: "en", currency: "USD" });
+    seedFx("18363.07", new Date(T0.getTime() - 25 * 3_600_000).toISOString());
+    await run(T0);
+    setFlag("true");
+    setStock(10, 5);
+    await run(at(MIN));
+    await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const enSnap = snapshots().find((s) => s.restock?.locale === "en")!;
+    expect(enSnap.restock).toMatchObject({ locale: "en", currency: "IDR" });
+    expect(enSnap.restock!.messageHtml).toContain("💰 Price: Rp24.800");
+  });
+
+  it("uses emergency USD_IDR_RATE env when D1 FX snapshot is absent", async () => {
+    fx.sql.prepare(`UPDATE product_variants SET price=16000 WHERE id=10`).run();
+    user("200", { locale: "en" });
+    vi.stubEnv("USD_IDR_RATE", "16000");
+    vi.stubEnv("USD_FX_EFFECTIVE_AT", T0.toISOString());
+    await run(T0);
+    setFlag("true");
+    setStock(10, 5);
+    await run(at(MIN));
+    await run(at(MIN + RESTOCK_CARD_MERGE_WINDOW_MS));
+    const enSnap = snapshots().find((s) => s.restock?.locale === "en")!;
+    expect(enSnap.restock).toMatchObject({ locale: "en", currency: "USD" });
+    expect(enSnap.restock!.messageHtml).toContain("💰 Price: $1.00");
   });
 
   it("sends nothing while the Telegram bot is disabled", async () => {

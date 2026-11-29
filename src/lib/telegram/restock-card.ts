@@ -5,6 +5,9 @@
 // (`src/lib/broadcasts/sender.ts`).
 
 import type { InlineKeyboardMarkup } from "@/lib/telegram/types";
+import type { DisplayCurrency } from "@/lib/i18n/locale";
+import { idrToUsdCents, type FxSnapshot } from "@/lib/payments/fx";
+import { formatUsdCents } from "@/lib/i18n/format";
 import { appLogoHtml } from "@/lib/telegram/app-logo-emoji";
 import { escapeHtml, formatRupiah } from "@/lib/telegram/messages/format";
 
@@ -17,7 +20,29 @@ export type RestockCardInput = {
   added: number;
   total: number;
   locale: RestockCardLocale;
+  /** Snapshot kurs USD/IDR segar dari `loadCurrentFxSnapshot`; dipakai saat `locale === "en"`. */
+  fx?: FxSnapshot | null;
 };
+
+/**
+ * Format harga kartu restok mengikuti aturan bahasa→mata uang bot
+ * (`render-prefs.ts`: ID selalu IDR; EN memakai USD bila kurs segar tersedia,
+ * fallback jujur ke IDR bila kurs hilang/basi/gagal konversi).
+ */
+export function restockCardPrice(
+  price: number,
+  locale: RestockCardLocale,
+  fx?: FxSnapshot | null,
+): { text: string; currency: DisplayCurrency } {
+  const raw = Number(price);
+  const amount = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+  if (locale === "en" && fx) {
+    try {
+      return { text: formatUsdCents(idrToUsdCents(amount, fx), "en"), currency: "USD" };
+    } catch { /* fallback ke IDR jujur */ }
+  }
+  return { text: formatRupiah(amount), currency: "IDR" };
+}
 
 const NAME_MAX = 120;
 
@@ -44,7 +69,7 @@ export function restockCardHtml(input: RestockCardInput): string {
   const title = escapeHtml(restockCardTitle(input.productName, input.variantLabel));
   const added = formatCount(input.added, input.locale);
   const total = formatCount(input.total, input.locale);
-  const price = formatRupiah(Math.max(0, Math.round(Number(input.price) || 0)));
+  const price = restockCardPrice(input.price, input.locale, input.fx).text;
   return en
     ? [
         "🔔 <b>NEW STOCK ADDED!</b>",
