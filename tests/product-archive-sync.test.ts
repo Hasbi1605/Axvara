@@ -66,4 +66,5 @@ it('Jaspay attaches to an archived legacy identity instead of publishing a repla
   f.sql.exec("INSERT INTO products(name,slug,price,source,wr_product_id,is_active,archived_at) VALUES('Legacy Zoom','zoom-legacy',1000,'warung_rebahan','38eda557-044d-11f1-bf18-bc241112a182',0,'2026-11-15')");
   const result=await syncJaspayCatalog(db(),async()=>[{product:'zoom',name:'Zoom',description:'d',available:true,max_quantity:100,packages:[{id:1,name:'One',price:1000,available:true}]}]);
   expect(result.errors).toEqual([]);expect(f.sql.prepare('SELECT COUNT(*) n FROM products').get()?.n).toBe(1);expect(f.sql.prepare('SELECT COUNT(*) n FROM product_variants').get()?.n).toBe(0);
+  expect(f.sql.prepare("SELECT COUNT(*) n FROM wr_variants WHERE wr_variant_id LIKE 'jaspay:%'").get()?.n).toBe(0);
 });

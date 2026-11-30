@@ -13,6 +13,7 @@ let getOrderBody: Record<string, unknown>;
 let balanceVnd: number;
 let unlimited: boolean;
 let remainingToday: number;
+let liveGroup: string;
 let timeoutPost: boolean;
 let postHeaders: Record<string, string>;
 
@@ -47,6 +48,7 @@ const orderGets = () =>
   vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === "GET" && new URL(String(url)).pathname.includes("/orders/"));
 
 beforeEach(() => {
+  liveGroup = "full";
   f = createD1Fixture();
   vi.stubEnv("MIRAI_ENABLED", "true");
   vi.stubEnv("MIRAI_SYNC_ENABLED", "true");
@@ -110,7 +112,7 @@ beforeEach(() => {
           data: [
             {
               code: pkgCode,
-              group: "full",
+              group: liveGroup,
               name: "Full GPT + Claude 100M tokens · 3D",
               quota_tokens: 100000000,
               duration_seconds: 259200,
@@ -406,6 +408,25 @@ it.each(["unpaid", "disabled", "wrong_sku", "legacy", "source", "inactive", "arc
     expect(buys()).toHaveLength(0);
   },
 );
+
+it("does not buy a different model group under an unchanged package code", async () => {
+  insertTestOrder(f.sql, orderCode, { status: "lunas", channel: "web", items: [item()] });
+  liveGroup = "claude";
+  await tick();
+  expect(buys()).toHaveLength(0);
+  expect(link()).toMatchObject({status:"needs_admin",last_error:"source_changed",request_sent_at:null,attempt_count:0});
+});
+
+it("does not replay after a lookup miss if the package now belongs to a different group", async () => {
+  insertTestOrder(f.sql, orderCode, { status: "lunas", channel: "web", items: [item()] });
+  timeoutPost = true;
+  await tick();
+  liveGroup = "claude";
+  due(); await tick();
+  expect(orderGets()).toHaveLength(1);
+  expect(buys()).toHaveLength(1);
+  expect(link()).toMatchObject({status:"needs_admin",last_error:"source_changed",attempt_count:1});
+});
 
 it("checks Mirai balance in USDT (never VND) against MIRAI_BALANCE_ALERT_USDT=5", async () => {
   expect(MIRAI_BALANCE_ALERT_USDT).toBe(5);

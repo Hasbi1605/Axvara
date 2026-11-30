@@ -29,9 +29,11 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
        v.mirai_markup_percent AS v_markup_percent,
        v.mirai_cost_usdt AS v_cost_usdt,
        v.mirai_fx_idr_per_usdt AS v_fx,
-       v.id AS v_id, v.price AS v_price, v.stock AS v_stock, v.min_qty AS v_min_qty, v.max_qty AS v_max_qty
+       v.id AS v_id, v.product_id AS v_parent, p.mirai_family AS v_family,
+       v.price AS v_price, v.stock AS v_stock, v.min_qty AS v_min_qty, v.max_qty AS v_max_qty
      FROM mirai_packages m
      LEFT JOIN product_variants v ON v.mirai_package_code = m.package_code AND v.sku = 'MR-' || m.package_code
+     LEFT JOIN products p ON p.id=v.product_id
      ORDER BY m.quota_tokens ASC, m.duration_seconds ASC, m.package_code ASC`,
   );
 
@@ -64,15 +66,15 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
     const effectiveMarkup = vMarkup ?? mMarkup;
     const price = m.admin_price == null ? miraiSellPriceIdr(costUsdt, fx, effectiveMarkup) : Number(m.admin_price);
     const mirrorActive = Number(m.is_active ?? 1);
-    const stock = mirrorActive === 1 ? (Number(m.unlimited) === 1 ? -1 : Math.max(0, Number(m.remaining_today ?? 0))) : 0;
+    const groupMatches = m.v_id == null || m.v_family === family.key;
     // Supplier [min,max] must gate checkout: never allow a quantity the supplier
     // rejects post-payment, while preserving a stricter admin cap already stored.
-    const supplierMin = Math.min(100, Math.max(1, Math.trunc(Number(m.min_quantity ?? 1) || 1)));
-    const supplierMax = Math.max(supplierMin, Math.min(100, Math.trunc(Number(m.max_quantity ?? 100) || 100)));
-    const currentMin = m.v_id == null ? null : Number(m.v_min_qty);
-    const currentMax = m.v_id == null ? null : Number(m.v_max_qty);
-    const minQty = currentMin == null || !Number.isSafeInteger(currentMin) || currentMin < 1 ? supplierMin : Math.max(currentMin, supplierMin);
-    const maxQty = currentMax == null || !Number.isSafeInteger(currentMax) || currentMax < 1 ? supplierMax : Math.max(minQty, Math.min(currentMax, supplierMax));
+    const currentMin = Number(m.v_min_qty ?? 1), currentMax = Number(m.v_max_qty ?? 100);
+    const lower = Math.max(currentMin, Number(m.min_quantity ?? 1));
+    const upper = Math.min(currentMax, Number(m.max_quantity ?? 100), 100);
+    const orderable = lower <= upper && groupMatches;
+    const minQty = orderable ? lower : currentMin, maxQty = orderable ? upper : currentMax;
+    const stock = mirrorActive === 1 && orderable ? (Number(m.unlimited) === 1 ? -1 : Math.max(0, Number(m.remaining_today ?? 0))) : 0;
     const sortOrder = miraiVariantSortOrder(m.quota_tokens, m.duration_seconds);
     const durationDays =
       m.duration_seconds >= 86400 && m.duration_seconds % 86400 === 0 ? m.duration_seconds / 86400 : null;
@@ -97,6 +99,13 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
 
     return {
       ...family,
+      key: m.v_id == null ? family.key : m.v_family,
+      parent_id: m.v_parent ?? null,
+      group_key: m.group_key,
+      supplier_min: m.min_quantity,
+      supplier_max: m.max_quantity,
+      prev_min: m.v_min_qty ?? null,
+      prev_max: m.v_max_qty ?? null,
       category: familyCopy?.category_id ?? family.category,
       package_code: m.package_code,
       description: familyCopy?.description ?? miraiDefaultDescription(family.name),
@@ -127,6 +136,7 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
     buildSupplierProductInsertSql({
       familyColumn: "mirai_family",
       hasDescriptionEn: true,
+      whereFilter: "WHERE j.value->>'parent_id' IS NULL",
       imageExpr:
         "COALESCE((SELECT p.image_url FROM json_each(json_extract(j.value,'$.images')) i JOIN products p ON p.slug=i.value WHERE NULLIF(p.image_url,'') IS NOT NULL ORDER BY CAST(i.key AS INTEGER) LIMIT 1),json_extract(j.value,'$.imageUrl'))",
       conflictMode: "insert_or_ignore",
@@ -139,6 +149,7 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
     `UPDATE mirai_packages SET axvara_product_id=(
        SELECT p.id FROM products p JOIN json_each(?) j ON p.mirai_family=json_extract(j.value,'$.key')
        WHERE json_extract(j.value,'$.package_code')=mirai_packages.package_code
+         AND (j.value->>'parent_id' IS NULL OR p.id=j.value->>'parent_id')
          AND p.source='manual' AND p.fulfillment_mode='manual'
          AND p.wr_product_id IS NULL AND p.sk_product_id IS NULL
          AND p.wr_auto_managed=0 AND p.sk_auto_managed=0
@@ -185,8 +196,11 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
            AND m.axvara_product_id=product_variants.product_id
            AND product_variants.mirai_admin_price_idr IS json_extract(j.value,'$.admin_price')
            AND product_variants.mirai_markup_percent IS json_extract(j.value,'$.v_markup')
+           AND product_variants.min_qty IS json_extract(j.value,'$.prev_min') AND product_variants.max_qty IS json_extract(j.value,'$.prev_max')
            AND m.markup_percent IS json_extract(j.value,'$.m_markup')
            AND m.cost_usdt IS json_extract(j.value,'$.cost_usdt')
+           AND m.group_key IS json_extract(j.value,'$.group_key')
+           AND m.min_quantity IS json_extract(j.value,'$.supplier_min') AND m.max_quantity IS json_extract(j.value,'$.supplier_max')
            AND m.synced_at IS json_extract(j.value,'$.synced_at')
            AND m.is_active IS json_extract(j.value,'$.mirror_active')
        )`,

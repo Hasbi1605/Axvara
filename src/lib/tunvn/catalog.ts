@@ -19,6 +19,7 @@ import {
   isTunvnExcludedProduct, tunvnFallbackFamily, tunvnFamilyForSupplierId, type TunvnFamily,
 } from "./families";
 import { mapSkCategory } from "@/lib/sekalipay/sync";
+import { supplierSlug } from "@/lib/supplier/slug";
 
 export { TUNVN_CHATGPT_IMAGE_URL, TUNVN_MUSE_SLUG, tunvnDefaultDescription };
 
@@ -83,6 +84,12 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
       JSON.stringify(knownSlugs),
     ) as ProductRow[];
     const productBySlug = new Map(products.map(p => [String(p.slug), p]));
+    const productByFamily = new Map<string, ProductRow>();
+    for (const p of products) {
+      if (!p.tunvn_family) continue;
+      if (productByFamily.has(p.tunvn_family)) return await fail("ambiguous_family_owner");
+      productByFamily.set(p.tunvn_family, p);
+    }
     const muse = products.find(p => Number(p.is_muse_parent) === 1);
 
     const accountVariants = await db.queryAll(
@@ -96,7 +103,7 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
 
     const existingSlugs = new Set(productBySlug.keys());
     const plans = families.map(({ family, rows }) => {
-      const existing = family.key === "muse" ? muse : productBySlug.get(family.slug);
+      const existing = family.key === "muse" ? muse : productByFamily.get(family.key);
       // Muse belongs to the owner: never manufacture a replacement parent.
       if (family.key === "muse" && !existing) return null;
       const productId = existing ? Number(existing.id) : null;
@@ -138,6 +145,7 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
     }
 
     const variantBySource = new Map(accountVariants.map(v => [Number(v.tunvn_source_product_id), v]));
+    const mirroredIds = new Set(mirrors.map(m => Number(m.supplier_product_id)));
     const inserts: Row[] = [];
     const updates: Row[] = [];
     for (const plan of plans) {
@@ -149,15 +157,14 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
           : member.usable ? member.sell : existing ? Number(existing.price) : 0;
         const stock = member.usable ? Math.max(0, Number(member.mirror.stock ?? 0)) : 0;
         if (!existing) {
-          inserts.push({ product_id: plan.productId, slug: plan.slug, sku: `TUNVN-${id}`, label: member.row.label, price, stock, sort: member.row.sort, sid: id });
+          inserts.push({ product_id: plan.productId, family: plan.family.markFamily === false ? null : plan.family.key, sku: `TUNVN-${id}`, label: member.row.label, price, stock, sort: member.row.sort, sid: id });
         } else {
           updates.push({ vid: Number(existing.id), price, stock, admin_price: existing.tunvn_admin_price_idr ?? null, markup: member.markup, cas: 1 });
         }
       }
       // Varian akun yang mirror-nya hilang tetap ada (histori) tetapi stok 0.
-      const memberIds = new Set(plan.members.map(m => Number(m.mirror.supplier_product_id)));
       for (const variant of accountVariants) {
-        if (Number(variant.product_id) !== Number(plan.productId) || memberIds.has(Number(variant.tunvn_source_product_id))) continue;
+        if (Number(variant.product_id) !== Number(plan.productId) || mirroredIds.has(Number(variant.tunvn_source_product_id))) continue;
         updates.push({ vid: Number(variant.id), price: Number(variant.price), stock: 0, admin_price: variant.tunvn_admin_price_idr ?? null, markup: 0, cas: 0 });
       }
     }
@@ -175,12 +182,12 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
       const id = Number(member.mirror.supplier_product_id);
       // Modal tidak valid: pertahankan harga jual tersimpan, jangan tulis 0.
       const previous = variantBySource.get(id);
-      return { sid: id, slug: plan.slug, sell: member.usable ? member.sell : previous ? Number(previous.price) : 0 };
+      return { sid: id, sell: member.usable ? member.sell : previous ? Number(previous.price) : 0 };
     }))));
 
-    const retiredProds = await db.execRun("UPDATE products SET is_active=0 WHERE archived_at IS NULL AND is_active<>0 AND slug IN ('chatgpt-business-1-bulan-tunvn','chatgpt-gpay-1-bulan-tunvn')");
+    // Migration 0114 retired the legacy ChatGPT parents once; those URLs can now be reused.
     const retiredVars = await db.execRun(`UPDATE product_variants SET is_active=0 WHERE is_active<>0 AND EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=product_variants.product_id AND archive_parent.archived_at IS NULL) AND sku IN (${RETIRED_BUNDLE_SKUS.map(() => "?").join(",")})`, ...RETIRED_BUNDLE_SKUS);
-    if (Number(retiredProds.changes ?? 0) > 0 || Number(retiredVars.changes ?? 0) > 0) catalogChanged = true;
+    if (Number(retiredVars.changes ?? 0) > 0) catalogChanged = true;
 
     // Buff Muse: perilaku lama dipertahankan (probe tanpa charge, harga manual
     // admin, saklar admin tidak diubah sync). Pada cron (force=false), probe
@@ -278,11 +285,10 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
     await recordSyncSuccess(db, "tunvn_catalog", now);
     // Keep the existing manual publish failure response; cron reports partial health.
     if (buffError && opts.force) return { ok: false, error: buffError };
-    const productActiveBySlug = new Map(plans.map(plan => [plan.slug, plan.existing ? Number(plan.existing.is_active ?? 0) === 1 : false]));
     const activated = plans.reduce((count, plan) => count + plan.members.filter(member => {
       const id = Number(member.mirror.supplier_product_id);
       const variant = variantBySource.get(id);
-      return Boolean(variant) && Number(variant!.is_active) === 1 && productActiveBySlug.get(plan.slug) === true;
+      return variant?.is_active === 1 && plan.existing?.is_active === 1 && variant.product_id === plan.productId;
     }).length, 0);
     return { ok: true, families: plans.length, variants: inserts.length + updates.filter(row => Number(row.cas) === 1).length, buff_variants: buff, idr_per_usdt: idrPerUsdt, activated, ...(buffError ? { buff_error: buffError } : {}) };
   } catch (error) {
@@ -316,7 +322,10 @@ function productIdOf(product: ProductRow | undefined): number {
 
 function uniqueSlug(base: string, taken: Set<string>): string {
   let slug = base;
-  for (let attempt = 2; attempt < 8 && taken.has(slug); attempt++) slug = `${base.slice(0, 74)}-${attempt}`;
+  for (let attempt = 2; taken.has(slug); attempt++) {
+    const suffix = `-${attempt}-tunvn`;
+    slug = supplierSlug(base.replace(/-tunvn$/, ""), suffix);
+  }
   taken.add(slug);
   return slug;
 }
@@ -338,15 +347,15 @@ SELECT json_extract(j.value,'$.category'),json_extract(j.value,'$.name'),json_ex
   COALESCE((SELECT MIN(999989, MAX(sort_order)) + 10 FROM products),10),
   'manual','manual',1,json_extract(j.value,'$.family'),datetime('now'),datetime('now')
 FROM json_each(?) AS j
-WHERE NOT EXISTS(SELECT 1 FROM products p WHERE p.slug=json_extract(j.value,'$.slug') OR p.tunvn_family=json_extract(j.value,'$.family'))`;
+WHERE NOT EXISTS(SELECT 1 FROM products p WHERE p.tunvn_family=json_extract(j.value,'$.family'))`;
 
 const INSERT_VARIANTS_SQL = `INSERT INTO product_variants
   (product_id,sku,label,price,stock,fulfillment_mode,is_active,sort_order,tunvn_source_product_id,created_at,updated_at)
 SELECT p.id,json_extract(j.value,'$.sku'),json_extract(j.value,'$.label'),json_extract(j.value,'$.price'),
   json_extract(j.value,'$.stock'),'manual',0,json_extract(j.value,'$.sort'),json_extract(j.value,'$.sid'),
   datetime('now'),datetime('now')
-FROM json_each(?) AS j JOIN products p ON (p.id=json_extract(j.value,'$.product_id')
-  OR (json_extract(j.value,'$.product_id') IS NULL AND p.slug=json_extract(j.value,'$.slug')))
+FROM json_each(?) AS j JOIN products p ON (j.value->>'product_id' IS NULL OR p.id=j.value->>'product_id')
+  AND (p.tunvn_family=j.value->>'family' OR (j.value->>'family' IS NULL AND p.id=j.value->>'product_id'))
 WHERE p.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.tunvn_source_product_id=json_extract(j.value,'$.sid'))
 ON CONFLICT(sku) DO UPDATE SET tunvn_source_product_id=excluded.tunvn_source_product_id
   WHERE product_variants.tunvn_source_product_id IS NULL AND product_variants.product_id=excluded.product_id`;

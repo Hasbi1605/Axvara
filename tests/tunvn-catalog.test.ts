@@ -106,6 +106,24 @@ describe("0123 tunvn full catalog migration", () => {
 });
 
 describe("publishTunvnCatalog", () => {
+  it("keeps renamed CapCut as the parent of a newly listed variant, not the old URL's new owner", async () => {
+    supplier([upstreamProduct(44)]);
+    await publishTunvnCatalog(db(), RATE);
+    fx.sql.exec(`UPDATE products SET slug='my-capcut',is_active=1 WHERE tunvn_family='capcut';
+      INSERT INTO products(name,slug,price,is_active) VALUES('Other','capcut-pro-tunvn',10,1),('Reused','chatgpt-gpay-1-bulan-tunvn',20,1)`);
+    supplier([upstreamProduct(44), upstreamProduct(87)]);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT p.slug,v.is_active FROM product_variants v JOIN products p ON p.id=v.product_id JOIN tunvn_products t ON t.axvara_product_id=p.id AND t.supplier_product_id=v.tunvn_source_product_id WHERE v.sku='TUNVN-87'").get()).toEqual({slug:'my-capcut',is_active:0});
+    expect(fx.sql.prepare("SELECT price,is_active FROM products WHERE name='Reused'").get()).toEqual({price:20,is_active:1});
+  });
+
+  it("separates first-time families with identical supplier names from one another and from manual slugs", async () => {
+    fx.sql.exec("INSERT INTO products(name,slug,price) VALUES('Manual','same-tunvn',100)");
+    supplier(Array.from({length:9},(_,i)=>upstreamProduct(900+i,{name:'Same'})));
+    for(let run=0;run<2;run++) expect(await publishTunvnCatalog(db(),RATE)).toMatchObject({ok:true});
+    const rows=fx.sql.prepare(`SELECT v.tunvn_source_product_id sid,p.tunvn_family family,p.is_active active FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.tunvn_source_product_id>=900 ORDER BY sid`).all();
+    expect(rows).toEqual(Array.from({length:9},(_,i)=>({sid:900+i,family:`p${900+i}`,active:0})));
+  });
   it("keeps renamed Muse ownership for existing and new accounts, Buff and admin metadata", async () => {
     supplier([upstreamProduct(111), upstreamProduct(97)]);
     await publishTunvnCatalog(db(), RATE);

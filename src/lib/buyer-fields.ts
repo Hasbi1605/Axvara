@@ -343,7 +343,7 @@ export function tunvnEligibility(row: Record<string, unknown>, qty: number): Tun
   const sku = String(row.sku ?? "");
   const match = /^TUNVN-(\d+)$/.exec(sku);
   const sourceId = match ? Number(match[1]) : 0;
-  const account = sourceId >= 1 && sourceId !== 60 && Number(row.tunvn_source_product_id) === sourceId;
+  const account = Number.isSafeInteger(sourceId) && sourceId >= 1 && sourceId !== 60 && sku === `TUNVN-${sourceId}` && Number(row.tunvn_source_product_id) === sourceId;
   const buff = isTunvnBuffVariant(row);
   if (!account && !buff) return undefined;
   const cost = Math.round(Number(account ? row.tunvn_source_cost_usdt : row.tunvn_cost_usdt) * qty * 10000) / 10000;
@@ -352,6 +352,14 @@ export function tunvnEligibility(row: Record<string, unknown>, qty: number): Tun
 }
 
 export type AivaultEligibility = { version: 1; service_id: string; source_variant_id: number; quantity: number; cost_usd?: number };
+export function expectsAivaultDelivery(row: Record<string, unknown>): boolean {
+  return row.aivault_service_id != null || Boolean(row.aivault_family && String(row.sku ?? '').startsWith('AV-'));
+}
+
+export function expectsPixelverifDelivery(row: Record<string, unknown>): boolean {
+  return row.pixelverif_flow_type != null || row.pixelverif_validity != null || row.sku === 'PV-NORMAL-3' || row.sku === 'PV-FULL-3';
+}
+
 /** Only supplier-owned, separate AV variants may opt NEW orders into automatic delivery. */
 export function aivaultEligibility(row: Record<string, unknown>, qty: number): AivaultEligibility | undefined {
   const service = row.aivault_service_id;

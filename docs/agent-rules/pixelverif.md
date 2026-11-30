@@ -1,5 +1,9 @@
 # Aturan agent — Pixel Verification (Google AI Pro 3 bulan)
 
+## Checkout saat identitas varian tidak lengkap — 30 November 2026 (rilis via CI)
+
+- SKU Pixel yang dicadangkan atau varian dengan penanda flow/validity tidak boleh jatuh ke order manual. Factory web/Telegram memeriksa family induk, flow, SKU, validity dan modal; family juga diikat pada guard reservasi. Tidak ada perubahan cara penyegelan input, aktivasi SKU, atau order lama.
+
 ## Feed v33 semua paket nonaktif (`allowed_validities: []`) — 27 November 2026 (keputusan owner, lokal → publikasi via CI)
 
 - Pada 26 Nov 2026 14:54 WIB, `GET /api/pricing` v33 menonaktifkan seluruh paket (`allowed_validities: []`, `pricing: { normal: {}, full: {} }`, `disabled_plans: ["full:3","full:6","link_validation","normal:3","normal:6"]`). `parsePixelverifPricing()` di `src/lib/pixelverif/client.ts` kini menerima `allowed_validities: []` **hanya** bila `allowed_validities` benar-benar array kosong (tanpa elemen cacat) **dan** `disabled_plans` valid serta non-kosong; payload kosong/cacat tanpa sinyal penonaktifan tetap ditolak (`invalid_pricing_shape`), dan `syncPixelverifCatalog()` tetap mewajibkan seluruh paket lokal (`normal:3`, `full:3`) tercantum di `disabled_plans` sebelum menganggap feed sah, memproyeksikan stok 0, dan menandai seluruh `pixelverif_observed_plans` sebagai `disabled`.

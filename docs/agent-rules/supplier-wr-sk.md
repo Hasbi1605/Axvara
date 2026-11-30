@@ -1,5 +1,11 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Identitas induk Jaspay dan slug panjang WR/SK — 30 November 2026 (rilis via CI)
+
+- HMA VPN: pemeriksaan D1 baca-saja menemukan paket `jaspay:hma:` di produk WR `#19`, tetapi registry `jaspay:hma` menunjuk `#51980` yang tidak memiliki varian; kedua produk nonaktif. Menonaktifkan induk legacy yang sudah memiliki paket bukan izin membuat induk baru.
+- Pada sync biasa, ikatan paket dari namespace Jaspay dan pemetaan ID legacy menentukan induk. Registry hanya boleh dikoreksi dari shadow WR milik ID Jaspay yang sama dan masih kosong; bila paket tersebar di dua induk, laporkan konflik, jangan pindahkan varian/order. Jangan menghapus atau mengaktifkan shadow. Induk legacy nonaktif yang **belum** punya ikatan tetap mengikuti aturan bootstrap/gambar semula.
+- Pembuatan slug WR/SK baru menyisakan ruang untuk `-wr`, `-sk` dan nomor alternatif dalam batas 80 karakter. Slug produk yang sudah ada tetap milik admin.
+
 ## Timeout baca katalog Sekalipay Games — 29 Nov 2026 (keputusan owner, lokal → publikasi via CI)
 
 - `SK_CATALOG_READ_TIMEOUT_MS = 28_000` di `src/lib/sekalipay/client.ts` berlaku khusus endpoint baca bulk pada `SK_EXTENDED_READ_ENDPOINTS` (`GET v1/item`, dipakai `fetchGamesSkCatalog()` untuk ~1.644 varian Games, di bawah batas proxy VPS `SK_TIMEOUT_MS = 30_000` dan cron `STEP_TIMEOUT_MS = 45_000`). Endpoint tulis order (`POST v1/trx`) dan cek status/saldo tetap ketat pada `SK_API_TIMEOUT_MS = 12_000`, sementara `/sk/catalog-slice` tetap `min(35 dtk, sisa budget sweep)`.

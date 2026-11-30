@@ -37,6 +37,19 @@ function seedSkOrder(fx: ReturnType<typeof createD1Fixture>, code: string) {
 }
 
 describe("sekalipay sync helpers", () => {
+  it("retains the SK suffix and collision number even for an 80-character product name", async () => {
+    const fx=createD1Fixture(), name='s'.repeat(80);
+    try {
+      vi.stubEnv('SEKALIPAY_ENABLED','true');
+      fx.sql.prepare("INSERT INTO products(name,slug,price) VALUES('Manual',?,10)").run(`${name.slice(0,77)}-sk`);
+      const result=await syncSkProducts(createDatabaseAccess(fx.db),undefined,{applyOnly:{removedVariantIds:[],rows:[{
+        categoryName:'Aplikasi Premium',productId:9,productName:name,productImage:null,
+        variant:{id:101,sku:'N-1',name:'1 Bulan',price:10000,stock:5,order_process:'auto',h2h_provider:null,provider_meta:null,required_fields:null,validation:null,updated_at:null},
+      }]}});
+      expect(result.errors).toEqual([]);
+      expect(fx.sql.prepare("SELECT slug FROM products WHERE sk_product_id='9'").get()).toEqual({slug:`${name.slice(0,75)}-sk-2`});
+    } finally { fx.close(); }
+  });
   it("hanya varian auto yang dibuatkan katalog (fase 1)", () => {
     expect(isSkAutoVariant({ order_process: "auto" as const })).toBe(true);
     expect(isSkAutoVariant({ order_process: "manual" as const })).toBe(false);

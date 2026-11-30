@@ -267,6 +267,15 @@ describe("Warung Rebahan product sync", () => {
     }
   });
 
+  it("keeps the WR collision suffix for an 80-character base slug", async () => {
+    const fx=createD1Fixture(), name='w'.repeat(80);
+    try {
+      fx.sql.prepare("INSERT INTO products(name,slug,price) VALUES('Manual',?,10)").run(name);
+      await syncProducts(createDatabaseAccess(fx.db),async()=>[fixtureProduct({name})]);
+      expect(fx.sql.prepare("SELECT slug FROM products WHERE wr_product_id='prod-capcut'").get()).toEqual({slug:`${name.slice(0,77)}-wr`});
+    } finally { fx.close(); }
+  });
+
   it("produk WR tanpa collision: slug dasar, nama bersih", async () => {
     const fx = createD1Fixture();
     try {

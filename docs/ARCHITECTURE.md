@@ -1,5 +1,13 @@
 # ARCHITECTURE.md — AXVARA
 
+## Audit identitas katalog supplier — 30 November 2026 (rilis via CI)
+
+- TUNVN: `publishTunvnCatalog` mengikat family non-Muse lewat `products.tunvn_family`, menolak key ambigu dan mengalokasikan slug terpisah untuk family baru. URL lama ChatGPT dipensiunkan sekali lewat migrasi `0114`, bukan saklar cron. Factory web/Telegram menolak SKU akun nonkanonis, mapping hilang dan modal kosong sebelum reservasi. Identitas khusus Muse tetap mengikuti §16.43.
+- WR/SK: alokasi slug mempertahankan suffix di dalam batas panjang. `upsertJaspayProduct` membedakan bootstrap dari paket yang sudah menempel ke induk legacy WR; registry yang salah hanya dikoreksi dari shadow dengan identitas WR tepat dan tanpa varian. Jika paket terpecah antara induk legacy dan induk lain, publikasi produk itu gagal tanpa menggabungkan data. Kasus produksi dan batas koreksi: `docs/agent-rules/supplier-wr-sk.md`.
+- Mirai: untuk varian existing, `projectMiraiCatalog` mengikat row mirror ke key **dan** ID induk aktual. Perubahan family paket atau rentang qty tanpa irisan menghasilkan stok nol; update menggunakan perbandingan snapshot batas dan input harga. Dispatcher memeriksa family lokal/live sebelum POST, tanpa menghalangi pemulihan receipt/GET yang sudah ada. Tidak ada migrasi, perubahan env atau backfill order.
+
+- AIVault/Pixel: di kedua factory order, SKU `AV-*` pada induk AIVault tanpa service, atau SKU/penanda Pixel dengan family/flow/biaya tidak lengkap, ditolak sebelum reservasi. Guard D1 mengikat `p.pixelverif_family` di batch stok, seperti family AIVault. Tidak ada pengambilan ID supplier dari slug atau perbaikan snapshot retrospektif.
+
 ## Share promo channel ke grup Telegram via userbot (`0174`) — 29 November 2026 (lokal, publikasi via CI `main`)
 
 - **Tujuan (keputusan owner 29 Nov 2026):** setelah 4 promo channel `@axvaratech` harian terkirim (slot `morning` 09.00, `games` 13.00, `pedia` 15.00, `evening` 17.00 WIB), akun userbot Premium **Axvara Support** membagikan promo yang sama ke grup jual-beli publik (seed 39 grup, 36 aktif). Tanpa env Pages baru; aktif hanya bila jalur userbot channel aktif (`TELEGRAM_CHANNEL_USERBOT_ENABLED='true'` + `getUserbotConfig()` lengkap) dan `store_settings.telegram_group_promo_config.enabled=true` (seed `true`, 4 slot aktif, `minGapSec=60`).

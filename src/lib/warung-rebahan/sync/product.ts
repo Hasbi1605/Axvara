@@ -10,6 +10,7 @@
 import type { DatabaseAccess } from "@/lib/db-access";
 import type { WrProduct } from "../client";
 import { generateProductSlug, mapWrCategory } from "./pricing";
+import { supplierSlug } from "@/lib/supplier/slug";
 import type { SqlWrite } from "./types";
 import { runWrites } from "./writes";
 
@@ -192,7 +193,7 @@ async function createAxvaraCatalogForWr(
   for (let attempt = 0; attempt < 5; attempt++) {
     const collision = await queryFirst(`SELECT id FROM products WHERE slug=?`, slug);
     if (!collision) break;
-    slug = `${baseSlug}-wr${attempt > 0 ? `-${attempt + 1}` : ""}`.slice(0, 80);
+    slug = supplierSlug(baseSlug, attempt > 0 ? `-wr-${attempt + 1}` : "-wr");
   }
   const slugTaken = await queryFirst(`SELECT id FROM products WHERE slug=?`, slug);
   if (slugTaken) throw new Error(`wr_slug_collision:${slug}`);

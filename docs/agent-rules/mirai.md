@@ -1,5 +1,11 @@
 # Aturan agent — MiraiAPI (18–19 November 2026)
 
+## Perubahan grup paket dan batas jumlah — 30 November 2026 (rilis via CI)
+
+- Untuk SKU `MR-<package_code>` yang sudah terikat, mirror tetap merujuk induk aktual. Bila grup supplier menghasilkan family berbeda, proyeksikan stok nol dan jangan membuat produk pengganti, mengubah saklar admin, atau memindah varian. Sync memulihkan stok mengikuti feed jika family cocok kembali.
+- Proyeksikan stok nol juga bila rentang jumlah supplier, batas admin, dan batas checkout 1–100 tidak beririsan. Pertahankan batas lokal saat tidak ada jumlah yang valid; jangan membulatkan minimum supplier turun agar tampak bisa dijual.
+- Sebelum POST pertama atau replay setelah GET 404, cek family live terhadap snapshot. Family berubah → `needs_admin/source_changed`, tanpa POST. GET yang menemukan pembelian lama tetap diproses sebelum cek ini. Tidak mengubah kunci idempotensi atau membuka Retry baru.
+
 ## Perbaikan audit H2 — 21 November 2026 (lokal)
 
 - Dispatch: pemulihan `GET /orders/{external_order_id}` untuk order yang `request_sent_at`-nya sudah terkirim kini berjalan **sebelum** gerbang varian aktif, sehingga order yang sudah dibeli tetap diterima walau varian dinonaktifkan/diarsipkan admin; POST baru tetap ditolak saat varian tidak aktif. Error transport GET setelah `attempt_count>=3` kini menghormati batas 24 jam dan naik ke `needs_admin` (`attempts_exhausted`), bukan `processing` selamanya.

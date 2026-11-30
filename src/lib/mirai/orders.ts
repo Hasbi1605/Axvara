@@ -16,6 +16,7 @@ import {
 } from "./client";
 import { buyMiraiPackage, miraiEligibility, type MiraiEligibility } from "./purchase";
 import { miraiCostUsdtFromVnd } from "./pricing";
+import { miraiFamilyKey } from "./families";
 
 export { miraiEligibility, type MiraiEligibility };
 
@@ -458,7 +459,7 @@ async function processLink(db: DatabaseAccess, id: number, deadlineMs = Infinity
       !variant ||
       variant.sku !== `MR-${link.package_code}` ||
       variant.mirai_package_code !== link.package_code ||
-      !variant.mirai_family ||
+      variant.mirai_family !== e.mirai_family ||
       variant.archived_at != null ||
       variant.fulfillment_mode !== "manual" ||
       variant.source !== "manual" ||
@@ -491,18 +492,25 @@ async function processLink(db: DatabaseAccess, id: number, deadlineMs = Infinity
       return { claimed: true, rateLimited: false };
     }
 
+    // A definitive lookup miss may lead to another POST. Check the live family
+    // there too, without blocking a successful GET recovery on catalog state.
+    const pkgsRes = await fetchMiraiPackages();
+    if (pkgsRes.kind !== "ok") {
+      if (pkgsRes.kind === "ambiguous" && pkgsRes.reason === "http_429") rateLimited = true;
+      if (link.request_sent_at) await deferRetry(db, link);
+      else await settle(db, link, "needs_admin", "package_unavailable");
+      return { claimed: true, rateLimited };
+    }
+    const pkg = pkgsRes.data.find((p) => p.code === link.package_code);
+    if (!pkg) {
+      await settle(db, link, "needs_admin", "package_unavailable");
+      return { claimed: true, rateLimited: false };
+    }
+    if (miraiFamilyKey(pkg.group, pkg.code) !== e.mirai_family) {
+      await settle(db, link, "needs_admin", "source_changed");
+      return { claimed: true, rateLimited: false };
+    }
     if (!link.request_sent_at) {
-      const pkgsRes = await fetchMiraiPackages();
-      if (pkgsRes.kind !== "ok") {
-        if (pkgsRes.kind === "ambiguous" && pkgsRes.reason === "http_429") rateLimited = true;
-        await settle(db, link, "needs_admin", "package_unavailable");
-        return { claimed: true, rateLimited };
-      }
-      const pkg = pkgsRes.data.find((p) => p.code === link.package_code);
-      if (!pkg) {
-        await settle(db, link, "needs_admin", "package_unavailable");
-        return { claimed: true, rateLimited: false };
-      }
       const qty = Number(link.quantity);
       if (qty < pkg.min_quantity || qty > pkg.max_quantity) {
         await settle(db, link, "needs_admin", "package_quantity_invalid");

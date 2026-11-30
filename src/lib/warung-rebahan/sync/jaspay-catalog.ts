@@ -35,19 +35,30 @@ async function jaspaySku(variantId: string): Promise<string> {
 }
 
 async function upsertJaspayProduct(key: string, product: WrProduct, db: DatabaseAccess): Promise<void> {
-  const legacyId = JASPAY_LEGACY_PRODUCTS[key];
+  const legacyId = Object.hasOwn(JASPAY_LEGACY_PRODUCTS, key) ? JASPAY_LEGACY_PRODUCTS[key] : undefined;
   if (legacyId) {
     const parent = await db.queryFirst(
-      "SELECT id FROM products WHERE source='warung_rebahan' AND wr_product_id=? AND (is_active=1 OR archived_at IS NOT NULL)", legacyId);
-    if (parent) {
-      // Only a new registry is attached. Never remap existing variants/orders, or
-      // overwrite the parent image, name, slug, EN copy or admin activation.
-      await db.execRun(`INSERT INTO wr_products(wr_product_id,wr_product_name,wr_description,axvara_product_id)
+      `WITH bound AS (SELECT DISTINCT product_id FROM product_variants WHERE wr_variant_id GLOB ?)
+       SELECT p.id, p.is_active, p.archived_at, r.axvara_product_id AS linked,
+         EXISTS(SELECT 1 FROM bound WHERE product_id=p.id) AS owns_packages,
+         EXISTS(SELECT 1 FROM bound WHERE product_id<>p.id) AS other_packages
+       FROM products p LEFT JOIN wr_products r ON r.wr_product_id=?
+       WHERE p.source='warung_rebahan' AND p.wr_product_id=?`, `${product.id}:*`, product.id, legacyId);
+    if (parent?.owns_packages && parent.other_packages) throw new Error("jaspay_split_package_parents");
+    if (parent && !parent.other_packages && (parent.owns_packages || parent.linked === parent.id ||
+      (parent.linked == null && (parent.is_active === 1 || parent.archived_at != null)))) {
+      // Existing packages keep their parent even when hidden. Only correct a stale
+      // registry pointing at an empty WR shadow; never move packages or orders.
+      const linked = await db.execRun(`INSERT INTO wr_products(wr_product_id,wr_product_name,wr_description,axvara_product_id)
         VALUES(?,?,?,?) ON CONFLICT(wr_product_id) DO UPDATE SET
         wr_product_name=excluded.wr_product_name,wr_description=excluded.wr_description,
-        axvara_product_id=COALESCE(wr_products.axvara_product_id,excluded.axvara_product_id),
-        is_excluded=0,exclude_reason=NULL`,
-        product.id, product.name, product.description, Number(parent.id));
+        axvara_product_id=excluded.axvara_product_id,is_excluded=0,exclude_reason=NULL
+        WHERE wr_products.axvara_product_id IS NULL OR wr_products.axvara_product_id=excluded.axvara_product_id OR
+          (?=1 AND wr_products.axvara_product_id IS ? AND EXISTS(SELECT 1 FROM products shadow
+             WHERE shadow.id=wr_products.axvara_product_id AND shadow.source='warung_rebahan' AND shadow.wr_product_id=wr_products.wr_product_id
+               AND NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=shadow.id)))`,
+        product.id, product.name, product.description, Number(parent.id), parent.owns_packages, parent.linked ?? null);
+      if (!linked.changes) throw new Error("jaspay_parent_conflict");
       return;
     }
   }
@@ -223,16 +234,17 @@ export async function syncJaspayCatalog(
               now,
               now,
             );
-            newVariantId = Number((created as { lastInsertRowid?: number }).lastInsertRowid ?? 0);
+            if (!created.changes) continue; // Archived parent: no catalog row, hence no registry to link.
+            newVariantId = Number(created.lastInsertRowid ?? 0);
           } catch {
             // Hanya pakai ulang baris yang identitasnya SAMA (insert sebelumnya
             // terputus). SKU milik varian lain = konflik identitas: tolak,
             // jangan remap wr_variant_id baris lama.
             const conflict = await db.queryFirst(
-              `SELECT id, wr_variant_id FROM product_variants WHERE sku=?`,
+               `SELECT id, wr_variant_id, product_id FROM product_variants WHERE sku=?`,
               sku,
             ).catch(() => null);
-            if (!conflict || String(conflict.wr_variant_id ?? "") !== variantId) {
+            if (!conflict || String(conflict.wr_variant_id ?? "") !== variantId || Number(conflict.product_id) !== axvaraProductId) {
               result.rejected++;
               result.errors.push(`jaspay_sku_identity_conflict:${sku}`);
               continue;

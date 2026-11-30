@@ -8,7 +8,8 @@ import { wrNewSaleSql } from "@/lib/warung-rebahan/new-sales";
 
 import { getD1, getSharedMem, getOrderMem } from "./client";
 import { StockReservationError } from "./errors";
-import { assertSameBuyerCode, buyerSnapshotMatches, aivaultEligibility, miraiEligibility, pixelverifEligibility, resolveBuyerFieldKey, storebatEligibility, tunvnEligibility, validateBuyerFields } from "@/lib/buyer-fields";
+import { expectsTunvnDelivery } from "@/lib/tunvn/identity";
+import { assertSameBuyerCode, buyerSnapshotMatches, expectsAivaultDelivery, expectsPixelverifDelivery, aivaultEligibility, miraiEligibility, pixelverifEligibility, resolveBuyerFieldKey, storebatEligibility, tunvnEligibility, validateBuyerFields } from "@/lib/buyer-fields";
 import type { D1Statement, AtomicOrderItem } from "./types";
 import { markUniqueUnitLines } from "@/lib/fulfillment/units";
 import { assertOrderAccessConfigured } from "@/lib/order-access";
@@ -39,7 +40,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
     if (owners.length !== productIds.length) throw new StockReservationError();
     const minutes = owners.some(row => isManualProductForBulk(bulkOwnerFromProductRow(row))) ? 15 : supplierMinutes;
     const ids = [...new Set(input.items.map(item => item.variant_id).filter((id): id is number => id != null))];
-    const modes = (ids.length ? (await d1.prepare(`SELECT pv.id,pv.sku,COALESCE(pv.buyer_field_key,pv.custom_buyer_field) AS buyer_field_key,pv.custom_buyer_fields_json,pv.max_qty,pv.tunvn_buff_quantity_b,pv.tunvn_cost_usdt,pv.tunvn_source_product_id,(SELECT price_usdt FROM tunvn_products WHERE supplier_product_id=CAST(substr(pv.sku,7) AS INTEGER)) AS tunvn_source_cost_usdt,pv.aivault_service_id,p.aivault_family,(SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) AS aivault_source_cost_usd,pv.storebat_product_id,p.storebat_family,pv.storebat_cost_usd,pv.storebat_fx_idr_per_usd,pv.mirai_package_code,p.mirai_family,pv.mirai_cost_usdt,pv.mirai_fx_idr_per_usdt,pv.pixelverif_flow_type,pv.pixelverif_validity,pv.pixelverif_cost_usd,pv.pixelverif_fx_idr_per_usd,pv.fulfillment_mode,pv.price,pv.bulk_pricing_enabled,pv.bulk_pricing_tiers,
+    const modes = (ids.length ? (await d1.prepare(`SELECT pv.id,pv.sku,COALESCE(pv.buyer_field_key,pv.custom_buyer_field) AS buyer_field_key,pv.custom_buyer_fields_json,pv.max_qty,pv.tunvn_buff_quantity_b,pv.tunvn_cost_usdt,pv.tunvn_source_product_id,(SELECT price_usdt FROM tunvn_products WHERE supplier_product_id=CAST(substr(pv.sku,7) AS INTEGER)) AS tunvn_source_cost_usdt,pv.aivault_service_id,p.aivault_family,(SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) AS aivault_source_cost_usd,pv.storebat_product_id,p.storebat_family,pv.storebat_cost_usd,pv.storebat_fx_idr_per_usd,pv.mirai_package_code,p.mirai_family,pv.mirai_cost_usdt,pv.mirai_fx_idr_per_usdt,p.pixelverif_family,pv.pixelverif_flow_type,pv.pixelverif_validity,pv.pixelverif_cost_usd,pv.pixelverif_fx_idr_per_usd,pv.fulfillment_mode,pv.price,pv.bulk_pricing_enabled,pv.bulk_pricing_tiers,
         p.source AS p_source, p.wr_product_id AS p_wr_product_id, p.wr_auto_managed AS p_wr_auto_managed,
         p.sk_product_id AS p_sk_product_id, p.sk_auto_managed AS p_sk_auto_managed
       FROM product_variants pv JOIN products p ON p.id=pv.product_id WHERE pv.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all()).results : []) as Record<string,unknown>[];
@@ -69,15 +70,15 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
         delete clean.mirai_eligibility;
         delete clean.pixelverif_eligibility;
         const pvEligibility = input.adminPaymentTest ? undefined : pixelverifEligibility(row, item.qty);
-        if (row.pixelverif_flow_type && !input.adminPaymentTest && !pvEligibility?.cost_usd) throw new Error("invalid_pixelverif_identity");
+        if (!input.adminPaymentTest && expectsPixelverifDelivery(row) && (!row.pixelverif_family || !pvEligibility?.cost_usd)) throw new Error("invalid_pixelverif_identity");
         const mrEligibility = input.adminPaymentTest ? undefined : miraiEligibility(row, item.qty);
         if ((row.mirai_package_code || row.mirai_family) && !input.adminPaymentTest && !mrEligibility?.cost_usdt) throw new Error("invalid_mirai_identity");
         const sbEligibility = input.adminPaymentTest ? undefined : storebatEligibility(row,item.qty);
         if ((row.storebat_product_id || row.storebat_family) && !input.adminPaymentTest && (!sbEligibility?.cost_usd || !sbEligibility.fx_idr_per_usd)) throw new Error("invalid_storebat_identity");
         const avEligibility = input.adminPaymentTest ? undefined : aivaultEligibility(row,item.qty);
-        if (row.aivault_service_id && !input.adminPaymentTest && !avEligibility?.cost_usd) throw new Error("invalid_aivault_identity");
+        if (expectsAivaultDelivery(row) && !input.adminPaymentTest && !avEligibility?.cost_usd) throw new Error("invalid_aivault_identity");
         const eligibility = input.adminPaymentTest ? undefined : tunvnEligibility(row, item.qty);
-        if (eligibility && !eligibility.cost_usdt) throw new Error("invalid_tunvn_cost");
+        if (!input.adminPaymentTest && expectsTunvnDelivery(row) && !eligibility?.cost_usdt) throw new Error("invalid_tunvn_identity");
         return { ...clean, ...(pvEligibility ? { pixelverif_eligibility: pvEligibility } : {}), ...(mrEligibility ? { mirai_eligibility: mrEligibility } : {}), ...(sbEligibility ? { storebat_eligibility:sbEligibility } : {}), ...(avEligibility ? { aivault_eligibility:avEligibility } : {}), ...(eligibility ? { tunvn_eligibility: eligibility } : {}) };
       });
     } catch { throw new StockReservationError(); }
@@ -121,7 +122,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
                    AND (pv.aivault_service_id IS ? AND p.aivault_family IS ? AND (SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) IS ?)
                    AND (pv.storebat_product_id IS ? AND p.storebat_family IS ? AND pv.storebat_cost_usd IS ? AND pv.storebat_fx_idr_per_usd IS ?)
                    AND (pv.mirai_package_code IS ? AND p.mirai_family IS ? AND pv.mirai_cost_usdt IS ? AND pv.mirai_fx_idr_per_usdt IS ?)
-                   AND (pv.pixelverif_flow_type IS ? AND pv.pixelverif_validity IS ? AND pv.pixelverif_cost_usd IS ? AND pv.pixelverif_fx_idr_per_usd IS ?)
+                   AND (p.pixelverif_family IS ? AND pv.pixelverif_flow_type IS ? AND pv.pixelverif_validity IS ? AND pv.pixelverif_cost_usd IS ? AND pv.pixelverif_fx_idr_per_usd IS ?)
                    AND (pv.tunvn_cost_usdt IS ? AND (SELECT price_usdt FROM tunvn_products WHERE supplier_product_id=CAST(substr(pv.sku,7) AS INTEGER)) IS ?))
                  ${bulkById.get(item.variant_id)?.pixelverif_flow_type ? "AND NOT EXISTS(SELECT 1 FROM store_settings WHERE key='pixelverif_catalog_lease' AND json_extract(value,'$.until')>unixepoch('now')*1000)" : ""}
                  ${bulkById.get(item.variant_id)?.aivault_service_id ? "AND NOT EXISTS(SELECT 1 FROM store_settings WHERE key='aivault_catalog_lease' AND json_extract(value,'$.until')>unixepoch('now')*1000)" : ""}
@@ -140,7 +141,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
              bulkById.get(item.variant_id)?.tunvn_source_product_id ?? null,
              bulkById.get(item.variant_id)?.aivault_service_id ?? null,bulkById.get(item.variant_id)?.aivault_family ?? null,bulkById.get(item.variant_id)?.aivault_source_cost_usd ?? null,bulkById.get(item.variant_id)?.storebat_product_id ?? null,bulkById.get(item.variant_id)?.storebat_family ?? null,bulkById.get(item.variant_id)?.storebat_cost_usd ?? null,bulkById.get(item.variant_id)?.storebat_fx_idr_per_usd ?? null,
              bulkById.get(item.variant_id)?.mirai_package_code ?? null,bulkById.get(item.variant_id)?.mirai_family ?? null,bulkById.get(item.variant_id)?.mirai_cost_usdt ?? null,bulkById.get(item.variant_id)?.mirai_fx_idr_per_usdt ?? null,
-             bulkById.get(item.variant_id)?.pixelverif_flow_type ?? null,bulkById.get(item.variant_id)?.pixelverif_validity ?? null,bulkById.get(item.variant_id)?.pixelverif_cost_usd ?? null,bulkById.get(item.variant_id)?.pixelverif_fx_idr_per_usd ?? null,
+             bulkById.get(item.variant_id)?.pixelverif_family ?? null,bulkById.get(item.variant_id)?.pixelverif_flow_type ?? null,bulkById.get(item.variant_id)?.pixelverif_validity ?? null,bulkById.get(item.variant_id)?.pixelverif_cost_usd ?? null,bulkById.get(item.variant_id)?.pixelverif_fx_idr_per_usd ?? null,
              bulkById.get(item.variant_id)?.tunvn_cost_usdt ?? null,bulkById.get(item.variant_id)?.tunvn_source_cost_usdt ?? null,
             qtyByVariant.get(item.variant_id) ?? item.qty),
         );

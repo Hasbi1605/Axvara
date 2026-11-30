@@ -140,8 +140,11 @@ describe("atomic snapshot and eligibility",() => {
     await createChannelOrderAtomic({ orderCode:"AXV-20261110-AABBCCDD",lines:[{ productId:1,variantId:1,qty:2,fulfillmentMode:"manual",stock:-1 }],items:[atomicItem(2)],variantSnapshot:"{}",subtotal:3000,primaryVariantId:1,customerName:"Fixture",salesChannel:"telegram",telegramChatId:"123",telegramUserId:"123",paymentMethod:"qris",paymentAccount:"-",fulfillmentStatus:"manual_required" });
     expect(JSON.parse(String(fx.sql.prepare("SELECT items FROM orders").get()!.items))[0]).toMatchObject({ buyer_fields:fields,tunvn_eligibility:{ version:1,kind:"buff",quantity:2,cost_usdt:0.1162 } });
   });
-  it.each(["web","telegram"])("%s refuses a mapped Muse account without a dispatchable cost before reserving stock",async channel=>{
-    fx.sql.exec("UPDATE product_variants SET sku='TUNVN-111',tunvn_source_product_id=111 WHERE id=2");
+  it.each(["web","telegram"].flatMap(channel=>[
+    {reason:'missing cost',sku:'TUNVN-111',sid:111}, {reason:'wrong SKU',sku:'UNRELATED',sid:86},
+    {reason:'padded SKU',sku:'TUNVN-0086',sid:86}, {reason:'missing mapping',sku:'TUNVN-111',sid:null},
+  ].map(test=>({channel,...test}))))("$channel refuses a supplier account with $reason before reserving stock",async ({channel,sku,sid})=>{
+    fx.sql.prepare("UPDATE product_variants SET sku=?,tunvn_source_product_id=? WHERE id=2").run(sku,sid);
     const item={product_id:1,variant_id:2,name:"Muse Gmail",price:16000,qty:1};
     const common={customerName:"Fixture",items:[item],subtotal:16000,paymentMethod:"qris",paymentAccount:"-"};
     const order=channel==="web" ? createOrderWithStock({...common,code:"MUSE-NO-COST",quoteId:"no-cost",customerWa:"628000000000",customerEmail:null,proofUrl:null})

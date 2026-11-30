@@ -121,6 +121,15 @@ export function miraiCategoryForName(groupKey: string, name: string): number {
   return mapSkCategory(name);
 }
 
+function groupSpec(group: string): MiraiGroupSpec | undefined {
+  const key = group.trim().toLowerCase();
+  return Object.hasOwn(MIRAI_GROUP_SPECS, key) ? MIRAI_GROUP_SPECS[key] : undefined;
+}
+
+export function miraiFamilyKey(group: string, packageCode: string): string {
+  return groupSpec(group)?.key ?? `package:${packageCode}`;
+}
+
 export function miraiFamily(input: {
   package_code: string;
   group: string;
@@ -130,7 +139,7 @@ export function miraiFamily(input: {
 }): MiraiFamily {
   const groupKey = String(input.group ?? "").trim().toLowerCase();
   const label = miraiVariantLabel(input.quota_tokens, input.duration_seconds);
-  const spec = MIRAI_GROUP_SPECS[groupKey];
+  const spec = groupSpec(groupKey);
   if (spec) {
     return {
       key: spec.key,

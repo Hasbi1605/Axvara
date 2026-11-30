@@ -44,6 +44,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the actual parent and stops selling when a known package changes model group",async()=>{
+  const db=createDatabaseAccess(f.db);
+  await publishMiraiCatalog(db,16000,{force:true});
+  f.sql.exec("UPDATE products SET slug='renamed',is_active=1 WHERE mirai_family='gpt'; UPDATE product_variants SET is_active=1 WHERE mirai_package_code='GPT_10M'");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({success:true,data:[pkg({group:'claude'})]}));
+  expect(await publishMiraiCatalog(db,16000,{force:true})).toMatchObject({ok:true});
+  const row=()=>f.sql.prepare(`SELECT p.slug,v.stock,v.is_active FROM mirai_packages m JOIN products p ON p.id=m.axvara_product_id JOIN product_variants v ON v.product_id=p.id AND v.mirai_package_code=m.package_code WHERE m.package_code='GPT_10M'`).get();
+  expect(row()).toEqual({slug:'renamed',stock:0,is_active:1});
+  expect(f.sql.prepare("SELECT COUNT(*) n FROM products WHERE mirai_family='claude'").get()).toEqual({n:0});
+  await publishMiraiCatalog(db,16000,{force:true});
+  expect(row()).toEqual({slug:'renamed',stock:-1,is_active:1});
+});
+
+it.each([{min:101,max:200,adminMin:1,adminMax:100},{min:1,max:5,adminMin:8,adminMax:20},{min:6,max:10,adminMin:1,adminMax:4}])("blocks orders when supplier [$min, $max] and local [$adminMin, $adminMax] have no intersection",async({min,max,adminMin,adminMax})=>{
+  const db=createDatabaseAccess(f.db);
+  await publishMiraiCatalog(db,16000,{force:true});
+  f.sql.prepare("UPDATE product_variants SET is_active=1,min_qty=?,max_qty=? WHERE sku='MR-GPT_10M'").run(adminMin,adminMax);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({success:true,data:[pkg({min_quantity:min,max_quantity:max})]}));
+  await publishMiraiCatalog(db,16000,{force:true});
+  expect(f.sql.prepare("SELECT stock,min_qty,max_qty,is_active FROM product_variants WHERE sku='MR-GPT_10M'").get()).toEqual({stock:0,min_qty:adminMin,max_qty:adminMax,is_active:1});
+});
+
 it("creates inactive products/variants, copies image once, and never overwrites admin copy/state", async () => {
   f.sql.exec(
     "INSERT INTO products(name,slug,price,image_url,is_active) VALUES('Ref GPT','chatgpt-plus-1-bulan',10000,'/r2/gpt.webp',0)",

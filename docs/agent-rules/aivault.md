@@ -1,5 +1,9 @@
 # AIVault Hub — keputusan owner 15 November 2026
 
+## Checkout saat tautan varian hilang — 30 November 2026 (rilis via CI)
+
+- Jika SKU `AV-*` pada induk AIVault kehilangan `aivault_service_id`, factory web dan Telegram menolak order baru sebelum reservasi. SKU tidak dipakai untuk menebak service atau membuat order manual. Snapshot historis tetap tidak diubah.
+
 ## Aktivasi Paket A & tambal copy live — 24 November 2026 (D1 produksi)
 
 - Atas instruksi owner, tiga layanan baru AIVault diaktifkan langsung di D1 produksi dengan foto R2 existing, deskripsi/S&K/cara aktivasi ID+EN (berdasarkan deskripsi resmi API `/api/v1/products`), durasi & garansi terstruktur, serta digabung ke Grup Produk (tanpa mengubah `aivault_family` fallback `service:*` agar sync cron tetap cocok):

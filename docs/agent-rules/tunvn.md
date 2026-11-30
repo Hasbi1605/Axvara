@@ -1,5 +1,11 @@
 # Aturan agent — Supplier TUNVN PREHUB (reseller Telegram)
 
+## Semua keluarga non-Muse setelah ganti slug — 30 November 2026 (rilis via CI)
+
+- Publisher mencari `products.tunvn_family`, bukan URL; jika key ganda, laporkan `ambiguous_family_owner`. Slug hanya untuk membuat URL baru dan mencari gambar. Varian baru dipasang menurut family serta ID induk jika sudah ada. Dua family dengan nama sama mendapat URL berbeda; slug lama ChatGPT yang dipakai ulang bukan alasan untuk menonaktifkan produk itu.
+- Order baru web/Telegram dengan ID sumber akun atau SKU TUNVN otomatis yang dicadangkan wajib memiliki identitas kanonis dan modal positif. Tolak sebelum stok direservasi bila salah satunya hilang. Varian manual biasa tidak berubah; tidak ada backfill order lama.
+- Snapshot D1 baca-saja 30 November: 24 varian akun non-Muse yang dipetakan mempunyai SKU, induk mirror dan family sesuai identitas sumber; enam varian dengan induk/varian aktif dan stok bukan nol semuanya punya modal. Ini pemeriksaan katalog, bukan rekonsiliasi transaksi pelanggan.
+
 ## Identitas Muse setelah perubahan slug — 30 November 2026 (rilis via CI)
 
 - Slug adalah URL etalase, bukan identitas supplier. Checkout/dispatch Buff memakai SKU unik `TUNVN-BUFF-1B`, tanpa ID sumber akun, unit 1B, preset `muse_invite_code`, dan batas 30. Order otomatis baru (akun dan Buff) wajib memiliki modal total positif saat reservasi. Akun tetap memakai SKU dan ID sumber yang cocok; bundle arsip dan varian manual tidak ikut.

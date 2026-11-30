@@ -27,6 +27,7 @@
 // zero-missing berlaku dalam scope premium (bukan all-kategori).
 
 import { createDatabaseAccess, QueryBudgetExceeded, type DatabaseAccess } from "@/lib/db-access";
+import { supplierSlug } from "@/lib/supplier/slug";
 import {
   fetchSkItems,
   fetchSkCatalogSlice,
@@ -570,12 +571,12 @@ async function createAxvaraCatalogForSk(
     String(skProductId),
   );
   if (dupe) return Number(dupe.id);
-  const baseSlug = `${generateSkProductSlug(productName)}-sk`;
-  let slug = baseSlug;
+  const baseSlug = generateSkProductSlug(productName);
+  let slug = supplierSlug(baseSlug, "-sk");
   for (let attempt = 0; attempt < 5; attempt++) {
     const collision = await queryFirst(`SELECT id FROM products WHERE slug=?`, slug);
     if (!collision) break;
-    slug = `${baseSlug}-${attempt + 2}`.slice(0, 80);
+    slug = supplierSlug(baseSlug, `-sk-${attempt + 2}`);
   }
   const slugTaken = await queryFirst(`SELECT id FROM products WHERE slug=?`, slug);
   if (slugTaken) throw new Error(`sk_slug_collision:${slug}`);

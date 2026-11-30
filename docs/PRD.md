@@ -1,5 +1,12 @@
 # PRD — AXVARA
 
+## Identitas produk supplier setelah perubahan katalog — 30 November 2026 (rilis via CI)
+
+- Mengganti atau menggunakan ulang URL produk tidak mengubah induk varian TUNVN. Order baru dari varian TUNVN otomatis dengan SKU, mapping atau modal tidak valid ditolak sebelum pembayaran; pesanan historis tidak diproses ulang.
+- Checkout juga menolak SKU AIVault atau Pixel yang kehilangan pemetaan supplier. Pembeli tidak diminta membayar untuk paket otomatis yang sudah diketahui tidak dapat dikirim.
+- Menonaktifkan induk WR yang sudah memiliki paket Jaspay tidak memindahkan paket atau membuka produk pengganti. Produk WR/Sekalipay baru dengan nama panjang tetap bisa memperoleh URL berbeda saat slug dasar sudah dipakai.
+- Mirai tidak menjual paket pada family lama bila supplier mengubah grup paket. Paket juga tidak dapat dijual jika tidak ada jumlah yang memenuhi batas toko dan supplier sekaligus. Status aktif yang dipilih admin tidak berubah.
+
 ## Channel Resmi Telegram (`@axvaratech`), Smart Force-Join & Siaran Channel — 26 November 2026 (lokal, publikasi via CI `main`)
 
 - **Channel publik resmi:** **`Axvara Official` (`@axvaratech`)** tercatat sebagai single source of truth di `SITE.channelTelegram` (`TG_CHANNEL_HREF`), dengan konfigurasi dinamis di `store_settings.telegram_channel_config` (tanpa env/secret Pages baru).

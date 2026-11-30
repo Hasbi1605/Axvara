@@ -61,6 +61,31 @@ it("publishes all 17 available packages, keeps explicit legacy product identity 
   } finally { fx.close(); }
 });
 
+it("pins HMA to its existing package when the legacy parent is disabled and repairs an empty registry shadow", async () => {
+  const fx=await setupWrFixture(); enable();
+  try {
+    seedWrCatalog(fx);
+    fx.sql.prepare("UPDATE products SET wr_product_id=? WHERE id=1").run(JASPAY_LEGACY_PRODUCTS.hma);
+    const db=createDatabaseAccess(fx.db),feed=async()=>catalog.filter(p=>p.product==='hma');
+    expect((await syncJaspayCatalog(db,feed)).errors).toEqual([]);
+    const pkg=fx.sql.prepare("SELECT id,product_id FROM product_variants WHERE wr_variant_id='jaspay:hma:'").get();
+    expect(pkg?.product_id).toBe(1);
+    fx.sql.exec("UPDATE products SET is_active=0,slug='renamed-hma' WHERE id=1");
+    expect((await syncJaspayCatalog(db,feed)).errors).toEqual([]);
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM products WHERE wr_product_id='jaspay:hma'").get()).toEqual({n:0});
+    fx.sql.exec(`INSERT INTO products(id,name,slug,price,is_active,source,wr_product_id) VALUES(51980,'Empty','shadow',100,0,'warung_rebahan','jaspay:hma');
+      UPDATE wr_products SET axvara_product_id=51980 WHERE wr_product_id='jaspay:hma'`);
+    expect((await syncJaspayCatalog(db,feed)).errors).toEqual([]);
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM wr_products WHERE wr_product_id='jaspay:hma'").get()).toEqual({axvara_product_id:1});
+    expect(fx.sql.prepare("SELECT id,product_id FROM product_variants WHERE wr_variant_id='jaspay:hma:'").get()).toEqual(pkg);
+    expect(fx.sql.prepare("SELECT id,is_active FROM products WHERE id IN (1,51980) ORDER BY id").all()).toEqual([{id:1,is_active:0},{id:51980,is_active:0}]);
+    fx.sql.exec(`INSERT INTO product_variants(product_id,sku,label,price,wr_variant_id) VALUES(51980,'WR-split-fixture','Other',1,'jaspay:hma:other');
+      UPDATE wr_products SET axvara_product_id=51980 WHERE wr_product_id='jaspay:hma'`);
+    expect((await syncJaspayCatalog(db,feed)).errors.join()).toContain('jaspay_split_package_parents');
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM wr_products WHERE wr_product_id='jaspay:hma'").get()).toEqual({axvara_product_id:51980});
+  } finally { fx.close(); }
+});
+
 it("rotates the whole catalog under the unchanged 40-statement cron budget", async () => {
   const fx = await setupWrFixture(); enable();
   try {
