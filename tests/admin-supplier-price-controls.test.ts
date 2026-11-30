@@ -152,7 +152,6 @@ describe("TUNVN product control treats 0 as formula", () => {
 });
 
 describe("admin catalog flags for the UI", () => {
-  beforeEach(() => { fx.sql.exec("UPDATE products SET slug='muse-ai-1-miliar-token' WHERE id=1"); });
 
   it("tags excluded and archived TUNVN mirrors", async () => {
     fx.sql.exec("INSERT INTO tunvn_products(supplier_product_id,name,price_usdt,description) VALUES(60,'API TEST',1,'Supplier copy line')");
@@ -185,11 +184,13 @@ describe("admin catalog flags for the UI", () => {
   });
 
   it("exposes archived on the Buff Muse product", async () => {
+    fx.sql.exec(`INSERT INTO products(id,name,slug,price) VALUES(112,'Muse AI','muse-ai',2000);
+      INSERT INTO product_variants(product_id,sku,label,price,tunvn_buff_quantity_b) VALUES(112,'TUNVN-BUFF-1B','Buff',2000,1)`);
     const { GET } = await import("@/app/api/admin/tunvn/buff/route");
     const list = async () => (await GET(new NextRequest("http://localhost/api/admin/tunvn/buff"))).json();
 
-    expect((await list()).muse_product).toMatchObject({ archived: 0 });
-    fx.sql.exec("UPDATE products SET is_active=0, archived_at=datetime('now') WHERE id=1");
-    expect((await list()).muse_product).toMatchObject({ archived: 1 });
+    expect((await list()).muse_product).toMatchObject({ id: 112, archived: 0 });
+    fx.sql.exec("UPDATE products SET is_active=0, archived_at=datetime('now') WHERE id=112");
+    expect((await list()).muse_product).toMatchObject({ id: 112, archived: 1 });
   });
 });

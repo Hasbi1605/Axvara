@@ -115,8 +115,8 @@ INSERT INTO fulfillment_inventory(product_id,variant_id,status,secret_ciphertext
     expect(await db.prepare("SELECT COUNT(*) n FROM orders").first()).toMatchObject({ n: 0 });
     expect(await db.prepare("SELECT COUNT(*) n FROM operation_guards").first()).toMatchObject({ n: 0 });
     expect(await db.prepare("SELECT COUNT(*) n FROM fulfillment_inventory WHERE status='available'").first()).toMatchObject({ n: 3 });
-    await db.prepare("UPDATE products SET slug='muse-ai-1-miliar-token' WHERE id=1").run();
-    await db.prepare("INSERT INTO product_variants(id,product_id,sku,label,price,buyer_field_key,max_qty,tunvn_buff_quantity_b) VALUES(4,1,'TUNVN-BUFF-1B','Buff per1B',1500,'muse_invite_code',30,1)").run();
+    await db.prepare("UPDATE products SET slug='muse-ai' WHERE id=1").run();
+    await db.prepare("INSERT INTO product_variants(id,product_id,sku,label,price,buyer_field_key,max_qty,tunvn_buff_quantity_b,tunvn_cost_usdt) VALUES(4,1,'TUNVN-BUFF-1B','Buff per1B',1500,'muse_invite_code',30,1,0.0581)").run();
     const buffLines=[{ productId:1,variantId:4,qty:30,fulfillmentMode:"manual",stock:-1 }];
     const buffItems=[{ product_id:1,variant_id:4,price:1500,qty:30,buyer_field_key:"muse_invite_code",max_qty:30,buyer_fields:{ muse_invite_code:"Ab12cD" } }];
     await db.prepare("CREATE TABLE store_settings(key TEXT PRIMARY KEY,value TEXT)").run();
@@ -127,7 +127,7 @@ INSERT INTO fulfillment_inventory(product_id,variant_id,status,secret_ciphertext
     const buff=await call("TG-BUFF",buffLines,buffItems,45000);
     expect(buff.ok,buff.error).toBe(true);
     const saved=await db.prepare("SELECT items FROM orders WHERE code='TG-BUFF'").first<{ items:string }>();
-    expect(JSON.parse(saved!.items)[0]).toMatchObject({ buyer_fields:{ muse_invite_code:"Ab12cD" },tunvn_eligibility:{ version:1,kind:"buff",source_variant_id:4,source_unit_b:1,quantity:30 } });
+    expect(JSON.parse(saved!.items)[0]).toMatchObject({ buyer_fields:{ muse_invite_code:"Ab12cD" },tunvn_eligibility:{ version:1,kind:"buff",source_variant_id:4,source_unit_b:1,quantity:30,cost_usdt:1.743 } });
     await reset();
     const changed=await call("TG-BUFF-RACE",buffLines,buffItems,45000,{},"input");
     expect(changed.ok).toBe(false);

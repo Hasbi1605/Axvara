@@ -32,6 +32,13 @@ export const TUNVN_CHATGPT_IMAGE_URL = "/r2/products/f87f491ee2f9034845db18eb08c
 
 export const TUNVN_MUSE_SLUG = "muse-ai-1-miliar-token";
 
+// The Buff SKU is authoritative; bootstrap owner #112 only with Muse evidence.
+export const TUNVN_MUSE_PARENT_ID_SQL = `COALESCE(
+  (SELECT product_id FROM product_variants WHERE sku='TUNVN-BUFF-1B'),
+  (SELECT p.id FROM products p WHERE p.id=112 AND (p.slug='muse-ai-1-miliar-token'
+    OR EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.sku='DEFAULT-MUSE-AI-1-MILIAR-TOKEN')))
+)`;
+
 export const TUNVN_FAMILIES: readonly TunvnFamily[] = [
   {
     key: "chatgpt",

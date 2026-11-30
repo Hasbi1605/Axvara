@@ -1,5 +1,11 @@
 # Aturan agent — Supplier TUNVN PREHUB (reseller Telegram)
 
+## Identitas Muse setelah perubahan slug — 30 November 2026 (rilis via CI)
+
+- Slug adalah URL etalase, bukan identitas supplier. Checkout/dispatch Buff memakai SKU unik `TUNVN-BUFF-1B`, tanpa ID sumber akun, unit 1B, preset `muse_invite_code`, dan batas 30. Order otomatis baru (akun dan Buff) wajib memiliki modal total positif saat reservasi. Akun tetap memakai SKU dan ID sumber yang cocok; bundle arsip dan varian manual tidak ikut.
+- Pemeriksaan produksi baca-saja: parent aktif `#112` memakai `muse-ai`; mirror akun `97/98/111/112/114/120` sempat menunjuk `#51978` (produk kosong nonaktif pada slug lama) walau varian ada di `#112`. Sinkronisasi biasa setelah rilis memperbarui relasi mirror dari varian aktual. Jangan aktifkan atau hapus produk kosong sebagai bagian dari koreksi ini. Tidak mengubah override harga/aktivasi admin.
+- **Order Buff 11B pada insiden ini telah dibeli manual oleh owner.** Tidak boleh membuat snapshot/link retrospektif, menjalankan retry, atau membeli ulang. Perubahan ini tidak menyentuh order historis. Detail teknis: ARCHITECTURE §16.43.
+
 ## Sinkronisasi varian Muse AI `#97` (2B) & `#120` (1B) — 29 November 2026 (Lapis 1, publikasi via CI)
 
 - Atas instruksi owner (Lapis 1; *name-drift guard* ditunda), pemetaan varian Muse AI (`#112`, `muse-ai-1-miliar-token`) diselaraskan 1-ke-1 dengan katalog aktual TUNVN lewat `src/lib/tunvn/families.ts` dan migrasi data idempoten `drizzle/migrations/0171_tunvn_muse_2b_1b_sync.sql` (`+drizzle/bootstrap-baseline.json`):

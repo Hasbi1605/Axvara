@@ -59,6 +59,35 @@ beforeEach(()=>{
 afterEach(()=>{fixture.close();vi.unstubAllGlobals();vi.unstubAllEnvs();vi.clearAllMocks();});
 
 describe("durable purchasing",()=>{
+  it("renamed Muse dispatches only the new stamped Buff; an already manually purchased unstamped line is never enrolled",async()=>{
+    fixture.sql.exec("UPDATE products SET slug='muse-ai' WHERE id=2");
+    const manual=buff(11); delete manual.tunvn_eligibility;
+    const old=seed([manual],"MUSE-MANUAL");
+    const db=createDatabaseAccess(fixture.db);
+    expect(await createTunvnOrderLinks(String(old.code),db)).toBe(0);
+    expect(await tick()).toBe(0);expect(transport).not.toHaveBeenCalled();
+    purchase={batch_id:"BUFF_FIXTURE"};purchaseStatus=202;
+    status={...status,is_done:true,orders:[{...(status.orders as Row[])[0],quantity_b:11,status:"done"}]};
+    const fresh=seed([buff(11)],"MUSE-NEW");
+    await tick();due();await tick();
+    expect(fixture.sql.prepare("SELECT order_code,status,attempt_count FROM tunvn_order_links").all()).toEqual([{order_code:fresh.code,status:"completed",attempt_count:1}]);
+    expect(buys()).toBe(1);
+  });
+  it("routes a new Muse Gmail order through the account API, never Buff, after a parent rename",async()=>{
+    fixture.sql.exec(`UPDATE products SET slug='muse-ai' WHERE id=2;
+      INSERT INTO product_variants(id,product_id,sku,label,price,stock,tunvn_source_product_id) VALUES(3,2,'TUNVN-111','Muse Gmail',10000,4,111);
+      INSERT INTO tunvn_products(supplier_product_id,name,price_usdt) VALUES(111,'Muse Gmail',0.1)`);
+    const original=transport.getMockImplementation()!;
+    transport.mockImplementation((url,init)=>String(url).endsWith('/api/products')
+      ? Promise.resolve(response({success:true,products:[{id:111,name:'Muse Gmail',price_vnd:2500,price_usdt:0.1,stock:4}]})) : original(url,init));
+    const {createOrderWithStock}=await import("@/lib/db/orders-create");
+    await createOrderWithStock({code:"MUSE-GMAIL",quoteId:"muse-gmail",customerName:"Fixture",customerWa:"628000000000",customerEmail:"buyer@example.test",items:[{product_id:2,variant_id:3,name:"Muse Gmail",price:10000,qty:1}],subtotal:10000,paymentMethod:"qris",paymentAccount:"QRIS",proofUrl:null});
+    fixture.sql.exec("UPDATE orders SET status='lunas',payment_status='paid' WHERE code='MUSE-GMAIL'");
+    await tick();await tick();
+    expect(buys()).toBe(1);expect(link()).toMatchObject({order_code:"MUSE-GMAIL",kind:"account",source_product_id:111,status:"completed",cost_usdt:0.1});
+    const req=transport.mock.calls.find(([url])=>String(url).endsWith('/api/buy'))!;
+    expect(JSON.parse(String(req[1]?.body))).toEqual({product_id:111,quantity:1,currency:"usdt"});
+  });
   it.each(["whatsapp","version","cost","quantity","variant","source","excluded","units","unit_b","buff_code","buff_nul","buff_limit","buff_source","malformed","scalar","object"])("invalid older orphan (%s) cannot starve a valid web orphan",async invalid=>{
     const item=invalid.startsWith("buff_") ? buff() : account();
     const e=item.tunvn_eligibility as Row;

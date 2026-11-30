@@ -131,7 +131,7 @@ describe("/api/cron/lite", () => {
 
       // 2) tunvn_catalog partial health still drains dirty group 50
       fx.sql.exec("UPDATE wr_variants SET wr_stock=0 WHERE wr_variant_id='wrv-1'; UPDATE product_variants SET stock=0 WHERE id=1; UPDATE sk_products SET sk_stock=5 WHERE sk_variant_id='skv-1'; UPDATE product_variants SET stock=5 WHERE id=2");
-      fx.sql.exec("INSERT INTO products(name,slug,price) VALUES('Muse','muse-ai-1-miliar-token',16000)");
+      fx.sql.exec("INSERT INTO products(id,name,slug,price) VALUES(112,'Muse','muse-ai-1-miliar-token',16000)");
       vi.stubEnv("TUNVN_ENABLED", "true");
       vi.stubEnv("TUNVN_SYNC_ENABLED", "true");
       vi.stubEnv("TUNVN_API_KEY", "fixture");

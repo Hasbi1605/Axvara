@@ -15,7 +15,7 @@ import { checkTunvnBuff, isTunvnSyncEnabled } from "./client";
 import { syncTunvnCatalog, TUNVN_CATALOG_MIN_INTERVAL_MS } from "./sync";
 import { TUNVN_BUFF_VARIANT_B, tunvnBuffSellPriceIdr, tunvnSellPriceIdr } from "./pricing";
 import {
-  tunvnDefaultDescription, TUNVN_CHATGPT_IMAGE_URL, TUNVN_MUSE_SLUG,
+  tunvnDefaultDescription, TUNVN_CHATGPT_IMAGE_URL, TUNVN_MUSE_SLUG, TUNVN_MUSE_PARENT_ID_SQL,
   isTunvnExcludedProduct, tunvnFallbackFamily, tunvnFamilyForSupplierId, type TunvnFamily,
 } from "./families";
 import { mapSkCategory } from "@/lib/sekalipay/sync";
@@ -40,7 +40,7 @@ type MirrorRow = Row & {
 };
 
 type ProductRow = Row & {
-  id: number; slug: string; tunvn_family: string | null; image_url: string | null; is_active: number;
+  id: number; slug: string; tunvn_family: string | null; image_url: string | null; is_active: number; is_muse_parent: number;
 };
 
 type VariantRow = Row & {
@@ -77,11 +77,13 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
 
     const knownSlugs = [...new Set(families.flatMap(f => [f.family.slug, ...f.family.imageFromSlugs]))];
     const products = await db.queryAll(
-      `SELECT id, slug, tunvn_family, image_url, is_active FROM products
-        WHERE tunvn_family IS NOT NULL OR slug LIKE '%tunvn' OR slug IN (SELECT value FROM json_each(?))`,
+      `SELECT id, slug, tunvn_family, image_url, is_active, id=(${TUNVN_MUSE_PARENT_ID_SQL}) AS is_muse_parent FROM products
+        WHERE tunvn_family IS NOT NULL OR slug LIKE '%tunvn' OR slug IN (SELECT value FROM json_each(?))
+           OR id=(${TUNVN_MUSE_PARENT_ID_SQL})`,
       JSON.stringify(knownSlugs),
     ) as ProductRow[];
     const productBySlug = new Map(products.map(p => [String(p.slug), p]));
+    const muse = products.find(p => Number(p.is_muse_parent) === 1);
 
     const accountVariants = await db.queryAll(
       `SELECT id, sku, product_id, tunvn_source_product_id, tunvn_admin_price_idr, price, is_active
@@ -94,9 +96,11 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
 
     const existingSlugs = new Set(productBySlug.keys());
     const plans = families.map(({ family, rows }) => {
-      const existing = productBySlug.get(family.slug);
+      const existing = family.key === "muse" ? muse : productBySlug.get(family.slug);
+      // Muse belongs to the owner: never manufacture a replacement parent.
+      if (family.key === "muse" && !existing) return null;
       const productId = existing ? Number(existing.id) : null;
-      const slug = existing ? family.slug : uniqueSlug(family.slug, existingSlugs);
+      const slug = existing ? String(existing.slug) : uniqueSlug(family.slug, existingSlugs);
       const mappedCategory = mapSkCategory(family.name);
       const categoryId = categoryIds.has(mappedCategory) ? mappedCategory : fallbackCategory;
       if (!categoryId) return null;
@@ -145,7 +149,7 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
           : member.usable ? member.sell : existing ? Number(existing.price) : 0;
         const stock = member.usable ? Math.max(0, Number(member.mirror.stock ?? 0)) : 0;
         if (!existing) {
-          inserts.push({ slug: plan.slug, sku: `TUNVN-${id}`, label: member.row.label, price, stock, sort: member.row.sort, sid: id });
+          inserts.push({ product_id: plan.productId, slug: plan.slug, sku: `TUNVN-${id}`, label: member.row.label, price, stock, sort: member.row.sort, sid: id });
         } else {
           updates.push({ vid: Number(existing.id), price, stock, admin_price: existing.tunvn_admin_price_idr ?? null, markup: member.markup, cas: 1 });
         }
@@ -182,8 +186,7 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
     // admin, saklar admin tidak diubah sync). Pada cron (force=false), probe
     // /api/buff/check dibatasi minimal 3 menit; harga tetap dihitung ulang dari
     // tunvn_cost_usdt tersimpan + FX segar.
-    const museId = productIdOf(productBySlug.get(TUNVN_MUSE_SLUG))
-      || Number((await db.queryFirst("SELECT id FROM products WHERE slug=?", TUNVN_MUSE_SLUG))?.id ?? 0);
+    const museId = productIdOf(muse);
     let buff = 0;
     let buffError: string | null = null;
     let buffChecked = false;
@@ -342,10 +345,11 @@ const INSERT_VARIANTS_SQL = `INSERT INTO product_variants
 SELECT p.id,json_extract(j.value,'$.sku'),json_extract(j.value,'$.label'),json_extract(j.value,'$.price'),
   json_extract(j.value,'$.stock'),'manual',0,json_extract(j.value,'$.sort'),json_extract(j.value,'$.sid'),
   datetime('now'),datetime('now')
-FROM json_each(?) AS j JOIN products p ON p.slug=json_extract(j.value,'$.slug')
+FROM json_each(?) AS j JOIN products p ON (p.id=json_extract(j.value,'$.product_id')
+  OR (json_extract(j.value,'$.product_id') IS NULL AND p.slug=json_extract(j.value,'$.slug')))
 WHERE p.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.tunvn_source_product_id=json_extract(j.value,'$.sid'))
 ON CONFLICT(sku) DO UPDATE SET tunvn_source_product_id=excluded.tunvn_source_product_id
-  WHERE product_variants.tunvn_source_product_id IS NULL`;
+  WHERE product_variants.tunvn_source_product_id IS NULL AND product_variants.product_id=excluded.product_id`;
 
 const UPDATE_VARIANTS_SQL = `UPDATE product_variants AS pv
 SET price=json_extract(j.value,'$.price'), stock=json_extract(j.value,'$.stock'),
@@ -359,7 +363,7 @@ WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=pv.pr
   AND (pv.price IS NOT json_extract(j.value,'$.price') OR pv.stock IS NOT json_extract(j.value,'$.stock'))`;
 
 const UPDATE_MIRRORS_SQL = `UPDATE tunvn_products AS t
-SET axvara_product_id=(SELECT p.id FROM products p WHERE p.slug=json_extract(j.value,'$.slug')),
+SET axvara_product_id=(SELECT pv.product_id FROM product_variants pv WHERE pv.tunvn_source_product_id=t.supplier_product_id),
   sell_price_idr=json_extract(j.value,'$.sell'),
   fx_idr_per_usdt=?,
   visible=CASE WHEN EXISTS(SELECT 1 FROM product_variants pv JOIN products p ON p.id=pv.product_id

@@ -30,7 +30,8 @@ beforeEach(() => {
   fx=createD1Fixture(); clearRateLimitBucketsForTest(); auth.admin=true;
   fx.sql.exec(`INSERT INTO products(id,name,slug,price,stock,is_active,telegram_enabled) VALUES(1,'Muse AI','muse-ai-1-miliar-token',1500,-1,1,1),(2,'ChatGPT Private','chatgpt-tunvn',112400,30,0,1);
     INSERT INTO product_variants(id,product_id,sku,label,price,stock,is_active,tunvn_buff_quantity_b,buyer_field_key,max_qty,tunvn_source_product_id) VALUES(1,1,'TUNVN-BUFF-1B','Buff per 1B',1500,-1,1,1,'muse_invite_code',30,NULL),(2,1,'MUSE-ACCOUNT','Account',16000,20,1,NULL,NULL,NULL,NULL),(3,2,'TUNVN-86','Business 1 Bulan',112400,22,0,NULL,NULL,NULL,86),(4,2,'TUNVN-83','GPay 1 Bulan',121200,6,0,NULL,NULL,NULL,83);
-    INSERT INTO tunvn_products(supplier_product_id,name,price_usdt,fx_idr_per_usdt,axvara_product_id) VALUES(86,'Business',4.6,18086,2),(83,'GPay',4.96,18086,2);`);
+    INSERT INTO tunvn_products(supplier_product_id,name,price_usdt,fx_idr_per_usdt,axvara_product_id) VALUES(86,'Business',4.6,18086,2),(83,'GPay',4.96,18086,2);
+    UPDATE product_variants SET tunvn_cost_usdt=0.0581 WHERE id=1;`);
 });
 afterEach(() => { fx.close(); vi.unstubAllEnvs(); });
 const quote = async (items:unknown[]) => (await import("@/app/api/checkout/quote/route")).POST(req("/api/checkout/quote",{ items }));
@@ -42,7 +43,8 @@ describe("buyer preset + quote binding",() => {
   it("classifies only current TUNVN variants as automatic across catalog, quote and Telegram",async()=>{
     const {getProductDetail,buyerDeliveryKind,buyerDeliveryBadge}=await import("@/lib/catalog");
     const {catalogDeliveryBadge,catalogDeliveryEta}=await import("@/lib/i18n/catalog-copy");
-    const product=await getProductDetail("muse-ai-1-miliar-token");
+    fx.sql.exec("UPDATE products SET slug='muse-ai' WHERE id=1");
+    const product=await getProductDetail("muse-ai");
     const current=product!.variants.find(v=>v.id===1)!,original=product!.variants.find(v=>v.id===2)!;
     expect(current).toMatchObject({sku:"",fulfillment_mode:"manual",automatic_delivery:true});
     expect(buyerDeliveryKind(current)).toBe("instant");expect(buyerDeliveryBadge(current)).toBe("Kirim otomatis");
@@ -55,7 +57,7 @@ describe("buyer preset + quote binding",() => {
     const {createDatabaseAccess}=await import("@/lib/db-access");
     expect(await telegramPaidDeliveryProfile({items:JSON.stringify([{variant_id:1}])},createDatabaseAccess(fx.db))).toEqual({delivery:"instant",hasLocalManual:false});
     fx.sql.exec("UPDATE product_variants SET buyer_field_key=NULL WHERE id=1");
-    expect((await getProductDetail("muse-ai-1-miliar-token"))!.variants.find(v=>v.id===1)!.automatic_delivery).toBeUndefined();
+    expect((await getProductDetail("muse-ai"))!.variants.find(v=>v.id===1)!.automatic_delivery).toBeUndefined();
   });
   it("trims, preserves case, and defaults off for the original Muse account",() => {
     expect(validateBuyerFields(config,{ muse_invite_code:" Ab12cD " },30)).toEqual(fields);
@@ -106,9 +108,10 @@ describe("atomic snapshot and eligibility",() => {
     expect(fx.sql.prepare("SELECT COUNT(*) n FROM orders").get()).toEqual({n:2});
   });
   it("persists versioned server-derived identity and never trusts supplied stamp",async () => {
+    fx.sql.exec("UPDATE products SET slug='muse-ai' WHERE id=1");
     await atomic([{ ...atomicItem(30),tunvn_eligibility:{ version:999 } } as ReturnType<typeof atomicItem>]);
     const items=JSON.parse(String(fx.sql.prepare("SELECT items FROM orders").get()!.items));
-    expect(items[0]).toMatchObject({ qty:30,buyer_fields:fields,tunvn_eligibility:{ version:1,kind:"buff",source_product_id:null,source_variant_id:1,source_unit_b:1,quantity:30 } });
+    expect(items[0]).toMatchObject({ qty:30,buyer_fields:fields,tunvn_eligibility:{ version:1,kind:"buff",source_product_id:null,source_variant_id:1,source_unit_b:1,quantity:30,cost_usdt:1.743 } });
     expect(withoutPrivateBuyerData(items)[0]).not.toHaveProperty("buyer_fields");
     expect(withoutPrivateBuyerData(items)[0]).not.toHaveProperty("tunvn_eligibility");
   });
@@ -133,8 +136,19 @@ describe("atomic snapshot and eligibility",() => {
     expect(tunvnEligibility({ id:9,sku:"TUNVN-60",tunvn_source_product_id:60 },1)).toBeUndefined();
   });
   it("Telegram order snapshots input and stamps via the atomic factory",async () => {
+    fx.sql.exec("UPDATE products SET slug='renamed-again' WHERE id=1");
     await createChannelOrderAtomic({ orderCode:"AXV-20261110-AABBCCDD",lines:[{ productId:1,variantId:1,qty:2,fulfillmentMode:"manual",stock:-1 }],items:[atomicItem(2)],variantSnapshot:"{}",subtotal:3000,primaryVariantId:1,customerName:"Fixture",salesChannel:"telegram",telegramChatId:"123",telegramUserId:"123",paymentMethod:"qris",paymentAccount:"-",fulfillmentStatus:"manual_required" });
-    expect(JSON.parse(String(fx.sql.prepare("SELECT items FROM orders").get()!.items))[0]).toMatchObject({ buyer_fields:fields,tunvn_eligibility:{ version:1,kind:"buff",quantity:2 } });
+    expect(JSON.parse(String(fx.sql.prepare("SELECT items FROM orders").get()!.items))[0]).toMatchObject({ buyer_fields:fields,tunvn_eligibility:{ version:1,kind:"buff",quantity:2,cost_usdt:0.1162 } });
+  });
+  it.each(["web","telegram"])("%s refuses a mapped Muse account without a dispatchable cost before reserving stock",async channel=>{
+    fx.sql.exec("UPDATE product_variants SET sku='TUNVN-111',tunvn_source_product_id=111 WHERE id=2");
+    const item={product_id:1,variant_id:2,name:"Muse Gmail",price:16000,qty:1};
+    const common={customerName:"Fixture",items:[item],subtotal:16000,paymentMethod:"qris",paymentAccount:"-"};
+    const order=channel==="web" ? createOrderWithStock({...common,code:"MUSE-NO-COST",quoteId:"no-cost",customerWa:"628000000000",customerEmail:null,proofUrl:null})
+      : createChannelOrderAtomic({...common,orderCode:"MUSE-TG-NO-COST",lines:[{productId:1,variantId:2,qty:1,fulfillmentMode:"manual",stock:20}],variantSnapshot:"{}",primaryVariantId:2,salesChannel:"telegram",telegramChatId:"123",telegramUserId:"123",fulfillmentStatus:"manual_required"});
+    await expect(order).rejects.toThrow();
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM orders").get()).toEqual({n:0});
+    expect(fx.sql.prepare("SELECT stock FROM product_variants WHERE id=2").get()).toEqual({stock:20});
   });
   it("unsupported WA factory refuses before any order/invoice",async () => {
     const { getActiveVariant }=await import("@/lib/catalog");

@@ -6282,7 +6282,7 @@ Menggantikan kontrak satu-koin USDT-BSC di §16.17/§16.18 (catatan "buyer-fee/f
   tidak membuka fence atau menggagalkan receipt/delivery; akun tidak memiliki retry
   email proses setelah link completed. Tidak ada replay/backfill order manual owner.
 - `VariantSummary.automatic_delivery` optional berasal dari `tunvnEligibility` atas
-  row server (SKU+slug+konfigurasi current), bukan request buyer. Catalog detail/active
+  row server (SKU dan konfigurasi varian, bukan slug atau request buyer). Catalog detail/active
   variant membawa metadata untuk derivasi; SKU TUNVN tetap kosong di publik. Kelas
   internal `instant` berarti pengiriman otomatis, copy TUNVN khusus tidak menjanjikan
   waktu instan. Quote meniadakan queued_delivery bagi current eligible; paid profile
@@ -6752,6 +6752,8 @@ Menggantikan biaya rata 2% di §16.23. Tujuan: merchant menerima minimal nilai b
 ### 16.43 TUNVN — katalog penuh semua produk mirror sebagai family varian (15 November 2026, lokal, belum deploy)
 
 > Histori: trigger publikasi dan `publish_requested` pada bagian ini digantikan oleh §16.60.
+
+- **Koreksi Muse 30 November 2026 (rilis via CI).** Induk Muse ditentukan dari `product_variants.product_id` milik SKU unik `TUNVN-BUFF-1B`, bukan URL storefront. Tanpa SKU itu, bootstrap hanya menerima produk `#112` dengan slug asal atau SKU default Muse miliknya. Publisher tidak membuat induk pengganti; insert varian merujuk ID induk existing dan `tunvn_products.axvara_product_id` mengikuti parent varian yang benar-benar terpetakan. Panel Buff membaca identitas yang sama. Checkout web/Telegram dan dispatch Buff memakai SKU, unit 1B, preset dan batas jumlah; checkout menolak identitas otomatis dengan modal total tidak positif/tidak valid. Fence, snapshot historis, job dan aturan retry tidak berubah; tidak ada migrasi atau env baru.
 
 - **Keputusan owner 15 November 2026.** Seluruh baris `tunvn_products` (kecuali
   #60 API TEST) menjadi produk katalog AXVARA di menu admin "Produk", pola

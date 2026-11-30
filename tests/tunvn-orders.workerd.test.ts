@@ -32,7 +32,7 @@ it("workerd catalog cron uses native D1 upserts/lease under40 statements and nev
     await db.batch(schema.map(row=>db.prepare(row.sql)));
     await db.batch([
       db.prepare("INSERT INTO categories(id,name,slug) VALUES(1,'AI','ai-chatbot')"),
-      db.prepare("INSERT INTO products(id,name,slug,price) VALUES(1,'Muse','muse-ai-1-miliar-token',16000)"),
+      db.prepare("INSERT INTO products(id,name,slug,price) VALUES(112,'Muse','muse-ai-1-miliar-token',16000)"),
     ]);
     const call=async(now:number,fundable=true,failBuff=false)=>{
       const response=await runtime.dispatchFetch("https://fixture.test/catalog",{method:"POST",body:JSON.stringify({now,fundable,failBuff})});
@@ -98,7 +98,7 @@ it("workerd D1 fences competing paid dispatch, retains encrypted receipts, and p
       "CREATE TABLE fulfillment_jobs(order_code TEXT,status TEXT,attempt_count INTEGER,next_attempt_at TEXT,locked_until TEXT)",
       ...readFileSync("drizzle/migrations/0116_tunvn_order_links.sql","utf8").split(";").map(s=>s.trim()).filter(Boolean),
       "ALTER TABLE tunvn_order_links ADD COLUMN fx_idr_per_usdt REAL",
-      "INSERT INTO products(id,slug) VALUES(1,'chatgpt-tunvn'),(2,'muse-ai-1-miliar-token')",
+      "INSERT INTO products(id,slug) VALUES(1,'chatgpt-tunvn'),(2,'muse-ai')",
       "INSERT INTO product_variants(id,product_id,sku,tunvn_source_product_id) VALUES(1,1,'TUNVN-86',86)",
       "INSERT INTO product_variants(id,product_id,sku,buyer_field_key,max_qty,tunvn_buff_quantity_b) VALUES(2,2,'TUNVN-BUFF-1B','muse_invite_code',30,1)",
     ];

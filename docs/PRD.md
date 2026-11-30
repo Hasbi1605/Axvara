@@ -960,6 +960,8 @@ dijalankan — bukan status live.
 
 ## Keputusan owner 15 November 2026: katalog penuh TUNVN (lokal)
 
+- Koreksi Muse AI (30 November 2026, rilis via CI): mengganti slug tidak mengubah pengiriman order Buff baru atau memindahkan akun Muse ke produk lain. Jika modal untuk varian TUNVN otomatis belum tersedia, checkout web/Telegram menolak order baru, bukan menerima pembayaran untuk order yang akan macet. Order lama tanpa penanda supplier tetap manual; tidak ada pembelian ulang.
+
 - Seluruh produk mirror TUNVN (kecuali #60 API TEST) masuk katalog AXVARA sebagai
   produk/varian, dikelompokkan per family (ChatGPT Private, Muse AI, CapCut Pro,
   Grok + Cursor, Claude API, Microsoft 365, Spotify, ElevenLabs, Grammarly, HMA,

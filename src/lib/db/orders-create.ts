@@ -39,7 +39,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
     if (owners.length !== productIds.length) throw new StockReservationError();
     const minutes = owners.some(row => isManualProductForBulk(bulkOwnerFromProductRow(row))) ? 15 : supplierMinutes;
     const ids = [...new Set(input.items.map(item => item.variant_id).filter((id): id is number => id != null))];
-    const modes = (ids.length ? (await d1.prepare(`SELECT pv.id,pv.sku,COALESCE(pv.buyer_field_key,pv.custom_buyer_field) AS buyer_field_key,pv.custom_buyer_fields_json,pv.max_qty,pv.tunvn_buff_quantity_b,pv.tunvn_cost_usdt,pv.tunvn_source_product_id,(SELECT price_usdt FROM tunvn_products WHERE supplier_product_id=CAST(substr(pv.sku,7) AS INTEGER)) AS tunvn_source_cost_usdt,pv.aivault_service_id,p.aivault_family,(SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) AS aivault_source_cost_usd,pv.storebat_product_id,p.storebat_family,pv.storebat_cost_usd,pv.storebat_fx_idr_per_usd,pv.mirai_package_code,p.mirai_family,pv.mirai_cost_usdt,pv.mirai_fx_idr_per_usdt,pv.pixelverif_flow_type,pv.pixelverif_validity,pv.pixelverif_cost_usd,pv.pixelverif_fx_idr_per_usd,p.slug AS product_slug,pv.fulfillment_mode,pv.price,pv.bulk_pricing_enabled,pv.bulk_pricing_tiers,
+    const modes = (ids.length ? (await d1.prepare(`SELECT pv.id,pv.sku,COALESCE(pv.buyer_field_key,pv.custom_buyer_field) AS buyer_field_key,pv.custom_buyer_fields_json,pv.max_qty,pv.tunvn_buff_quantity_b,pv.tunvn_cost_usdt,pv.tunvn_source_product_id,(SELECT price_usdt FROM tunvn_products WHERE supplier_product_id=CAST(substr(pv.sku,7) AS INTEGER)) AS tunvn_source_cost_usdt,pv.aivault_service_id,p.aivault_family,(SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) AS aivault_source_cost_usd,pv.storebat_product_id,p.storebat_family,pv.storebat_cost_usd,pv.storebat_fx_idr_per_usd,pv.mirai_package_code,p.mirai_family,pv.mirai_cost_usdt,pv.mirai_fx_idr_per_usdt,pv.pixelverif_flow_type,pv.pixelverif_validity,pv.pixelverif_cost_usd,pv.pixelverif_fx_idr_per_usd,pv.fulfillment_mode,pv.price,pv.bulk_pricing_enabled,pv.bulk_pricing_tiers,
         p.source AS p_source, p.wr_product_id AS p_wr_product_id, p.wr_auto_managed AS p_wr_auto_managed,
         p.sk_product_id AS p_sk_product_id, p.sk_auto_managed AS p_sk_auto_managed
       FROM product_variants pv JOIN products p ON p.id=pv.product_id WHERE pv.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all()).results : []) as Record<string,unknown>[];
@@ -77,6 +77,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
         const avEligibility = input.adminPaymentTest ? undefined : aivaultEligibility(row,item.qty);
         if (row.aivault_service_id && !input.adminPaymentTest && !avEligibility?.cost_usd) throw new Error("invalid_aivault_identity");
         const eligibility = input.adminPaymentTest ? undefined : tunvnEligibility(row, item.qty);
+        if (eligibility && !eligibility.cost_usdt) throw new Error("invalid_tunvn_cost");
         return { ...clean, ...(pvEligibility ? { pixelverif_eligibility: pvEligibility } : {}), ...(mrEligibility ? { mirai_eligibility: mrEligibility } : {}), ...(sbEligibility ? { storebat_eligibility:sbEligibility } : {}), ...(avEligibility ? { aivault_eligibility:avEligibility } : {}), ...(eligibility ? { tunvn_eligibility: eligibility } : {}) };
       });
     } catch { throw new StockReservationError(); }
@@ -116,7 +117,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
                  -- Supplier identity snapshot grouped in parentheses: identical AND
                  -- semantics, but a shallow tree for the D1 expression-depth limit of 100
                  -- (incident 19 Nov 2026: one long AND chain broke every checkout).
-                 AND ((pv.sku IS ? AND pv.tunvn_buff_quantity_b IS ? AND p.slug IS ? AND pv.tunvn_source_product_id IS ?)
+                 AND ((pv.sku IS ? AND pv.tunvn_buff_quantity_b IS ? AND pv.tunvn_source_product_id IS ?)
                    AND (pv.aivault_service_id IS ? AND p.aivault_family IS ? AND (SELECT unit_price_usd FROM aivault_products WHERE service_id=pv.aivault_service_id) IS ?)
                    AND (pv.storebat_product_id IS ? AND p.storebat_family IS ? AND pv.storebat_cost_usd IS ? AND pv.storebat_fx_idr_per_usd IS ?)
                    AND (pv.mirai_package_code IS ? AND p.mirai_family IS ? AND pv.mirai_cost_usdt IS ? AND pv.mirai_fx_idr_per_usdt IS ?)
@@ -135,7 +136,7 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
                     AND wv.wr_max_quantity IS NOT NULL AND wv.wr_max_quantity >= ?))) THEN 1 ELSE 0 END`,
           ).bind(guardIds[index], item.variant_id, item.product_id, Number(bulkById.get(item.variant_id)?.price), Number(bulkById.get(item.variant_id)?.bulk_pricing_enabled), String(bulkById.get(item.variant_id)?.bulk_pricing_tiers), byId.get(item.variant_id) ?? "manual", item.qty, item.qty,
             item.buyer_field_key ?? null,bulkById.get(item.variant_id)?.custom_buyer_fields_json ?? null,item.max_qty ?? null,qtyByVariant.get(item.variant_id) ?? item.qty,
-             bulkById.get(item.variant_id)?.sku ?? null,bulkById.get(item.variant_id)?.tunvn_buff_quantity_b ?? null,bulkById.get(item.variant_id)?.product_slug ?? null,
+             bulkById.get(item.variant_id)?.sku ?? null,bulkById.get(item.variant_id)?.tunvn_buff_quantity_b ?? null,
              bulkById.get(item.variant_id)?.tunvn_source_product_id ?? null,
              bulkById.get(item.variant_id)?.aivault_service_id ?? null,bulkById.get(item.variant_id)?.aivault_family ?? null,bulkById.get(item.variant_id)?.aivault_source_cost_usd ?? null,bulkById.get(item.variant_id)?.storebat_product_id ?? null,bulkById.get(item.variant_id)?.storebat_family ?? null,bulkById.get(item.variant_id)?.storebat_cost_usd ?? null,bulkById.get(item.variant_id)?.storebat_fx_idr_per_usd ?? null,
              bulkById.get(item.variant_id)?.mirai_package_code ?? null,bulkById.get(item.variant_id)?.mirai_family ?? null,bulkById.get(item.variant_id)?.mirai_cost_usdt ?? null,bulkById.get(item.variant_id)?.mirai_fx_idr_per_usdt ?? null,

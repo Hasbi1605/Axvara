@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { checkTunvnBuff, isTunvnConfigured } from "@/lib/tunvn/client";
-import { TUNVN_MUSE_SLUG } from "@/lib/tunvn/catalog";
+import { TUNVN_MUSE_PARENT_ID_SQL } from "@/lib/tunvn/families";
 import { computeVariantLiveStatus, loadProductGroupLosers } from "@/lib/product-live-status";
 
 export const runtime = "edge";
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
          LEFT JOIN products p ON p.id=pv.product_id
          WHERE pv.sku='TUNVN-BUFF-1B' ORDER BY pv.tunvn_buff_quantity_b ASC`,
     );
-    const muse = await db.queryFirst("SELECT id, is_active, archived_at FROM products WHERE slug=?", TUNVN_MUSE_SLUG);
+    const muse = await db.queryFirst(`SELECT id, is_active, archived_at FROM products WHERE id=(${TUNVN_MUSE_PARENT_ID_SQL})`);
     const loserToWinner = await loadProductGroupLosers(db.queryAll);
     const variants = rawVariants.map((row) => {
       const { product_active, product_archived_at, inventory_available, ...rest } = row;

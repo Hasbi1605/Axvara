@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.stubEnv("TUNVN_SYNC_ENABLED", "true");
   vi.stubEnv("TUNVN_API_KEY", "test-key-not-real");
   vi.stubEnv("TUNVN_BASE_URL", "https://tunvn.test");
-  fx.sql.exec("INSERT INTO products(name,slug,price,stock,source) VALUES('Muse AI 1 Miliar Token','muse-ai-1-miliar-token',16000,0,'manual')");
+  fx.sql.exec("INSERT INTO products(id,name,slug,price,stock,source) VALUES(112,'Muse AI 1 Miliar Token','muse-ai-1-miliar-token',16000,0,'manual')");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).endsWith("/buff/check") ? {
     success: true, gross_cost_vnd: 390, sell_price_vnd: 390, sell_price_usdt: 0.0588, fundable: true,
     orders_breakdown: [{ invite_code: "AXVARA", quantity_b: 1, valid: true }],
@@ -106,6 +106,85 @@ describe("0123 tunvn full catalog migration", () => {
 });
 
 describe("publishTunvnCatalog", () => {
+  it("keeps renamed Muse ownership for existing and new accounts, Buff and admin metadata", async () => {
+    supplier([upstreamProduct(111), upstreamProduct(97)]);
+    await publishTunvnCatalog(db(), RATE);
+    fx.sql.exec(`UPDATE products SET slug='owner-renamed-muse',is_active=1 WHERE id=112;
+      UPDATE product_variants SET is_active=1 WHERE sku IN ('TUNVN-111','TUNVN-BUFF-1B');
+      UPDATE product_variants SET tunvn_admin_price_idr=2000,price=2000 WHERE sku='TUNVN-BUFF-1B';
+      INSERT INTO products(id,name,slug,price,stock,source) VALUES(51978,'Unrelated','muse-ai-1-miliar-token',100,0,'manual');
+      UPDATE tunvn_products SET axvara_product_id=51978 WHERE supplier_product_id IN (111,97)`);
+    supplier([upstreamProduct(111,{price_usdt:2,stock:4}), upstreamProduct(97), upstreamProduct(120,{price_usdt:0.05,stock:8})], 0.1, false);
+    expect(await publishTunvnCatalog(db(), 20000)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT product_id,stock,is_active FROM product_variants WHERE sku='TUNVN-120'").get()).toEqual({product_id:112,stock:8,is_active:0});
+    expect(fx.sql.prepare("SELECT product_id,price,stock,is_active FROM product_variants WHERE sku='TUNVN-111'").get()).toEqual({product_id:112,price:54000,stock:4,is_active:1});
+    expect(fx.sql.prepare("SELECT product_id,price,stock,is_active FROM product_variants WHERE sku='TUNVN-BUFF-1B'").get()).toEqual({product_id:112,price:2000,stock:0,is_active:1});
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM tunvn_products WHERE supplier_product_id=120").get()).toEqual({axvara_product_id:112});
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM tunvn_products WHERE supplier_product_id=111").get()).toEqual({axvara_product_id:112});
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM products WHERE name='Muse AI'").get()).toEqual({n:0});
+    const { GET } = await import("@/app/api/admin/tunvn/buff/route");
+    const response = await GET(new NextRequest("http://localhost/api/admin/tunvn/buff"));
+    expect((await response.json()).muse_product).toEqual({id:112,is_active:1,archived:0});
+  });
+
+  it("pins an existing parent through a concurrent slug rename and reuse", async () => {
+    supplier([upstreamProduct(111)]);
+    const access = db();
+    const execRun = access.execRun;
+    access.execRun = async (sql, ...params) => {
+      if (sql.includes("INSERT INTO product_variants") && sql.includes("json_each")) {
+        fx.sql.exec("UPDATE products SET slug='concurrent-rename' WHERE id=112; INSERT INTO products(id,name,slug,price,stock,source) VALUES(51978,'Shadow','muse-ai-1-miliar-token',1,0,'manual')");
+      }
+      return execRun(sql, ...params);
+    };
+    expect(await publishTunvnCatalog(access, RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT product_id FROM product_variants WHERE sku='TUNVN-111'").get()).toEqual({product_id:112});
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM tunvn_products WHERE supplier_product_id=111").get()).toEqual({axvara_product_id:112});
+  });
+
+  it("rejects unrelated owner ID without Buff or bootstrap evidence", async () => {
+    fx.sql.exec("UPDATE products SET name='Unrelated',slug='unrelated-product' WHERE id=112");
+    supplier([upstreamProduct(111), upstreamProduct(83)]);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM product_variants WHERE sku IN ('TUNVN-111','TUNVN-BUFF-1B')").get()).toEqual({n:0});
+  });
+
+  it("bootstraps renamed owner using its reserved default Muse SKU", async () => {
+    fx.sql.exec("UPDATE products SET slug='renamed-before-buff' WHERE id=112; INSERT INTO product_variants(product_id,sku,label,price,stock) VALUES(112,'DEFAULT-MUSE-AI-1-MILIAR-TOKEN','Original',100,1)");
+    supplier([upstreamProduct(111)]);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT product_id FROM product_variants WHERE sku='TUNVN-BUFF-1B'").get()).toEqual({product_id:112});
+  });
+
+  it("clears mirror parent when no variant could be inserted into an archived parent", async () => {
+    supplier([upstreamProduct(111)]);
+    await publishTunvnCatalog(db(), RATE);
+    fx.sql.exec("UPDATE products SET is_active=0,archived_at=datetime('now') WHERE id=112");
+    supplier([upstreamProduct(111),upstreamProduct(120)]);
+    await publishTunvnCatalog(db(), RATE);
+    expect(fx.sql.prepare("SELECT axvara_product_id FROM tunvn_products WHERE supplier_product_id=120").get()).toEqual({axvara_product_id:null});
+  });
+
+  it("does not create a shadow Muse parent when the durable parent is missing", async () => {
+    fx.sql.exec("DELETE FROM products WHERE id=112");
+    supplier([upstreamProduct(111), upstreamProduct(83)]);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM products WHERE slug='muse-ai-1-miliar-token'").get()).toEqual({n:0});
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM product_variants WHERE sku IN ('TUNVN-111','TUNVN-BUFF-1B')").get()).toEqual({n:0});
+  });
+
+  it("keeps an archived renamed Muse untouched and avoids replacement variants", async () => {
+    supplier([upstreamProduct(111)]);
+    await publishTunvnCatalog(db(), RATE);
+    fx.sql.exec("UPDATE products SET slug='archived-muse',is_active=0 WHERE id=112; UPDATE products SET archived_at=datetime('now') WHERE id=112");
+    const before = fx.sql.prepare("SELECT price,stock,is_active FROM product_variants WHERE sku='TUNVN-111'").get();
+    supplier([upstreamProduct(111,{price_usdt:9,stock:1}),upstreamProduct(120)]);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ok:true});
+    expect(fx.sql.prepare("SELECT price,stock,is_active FROM product_variants WHERE sku='TUNVN-111'").get()).toEqual(before);
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM product_variants WHERE sku='TUNVN-120'").get()).toEqual({n:0});
+    expect(fx.sql.prepare("SELECT COUNT(*) n FROM products WHERE slug='muse-ai-1-miliar-token'").get()).toEqual({n:0});
+  });
+
   it("refreshes upstream stock, live unit costs and prices within the cron40 budget without changing admin gates/copy",async () => {
     await publishTunvnCatalog(db(),RATE);
     fx.sql.exec("UPDATE products SET is_active=1,name='Admin copy' WHERE slug='chatgpt-tunvn'; UPDATE product_variants SET is_active=1 WHERE sku IN ('TUNVN-86','TUNVN-BUFF-1B')");

@@ -961,6 +961,8 @@ token warna, tema dan cakupan 19 section tetap.
 
 ## Label otomatis TUNVN (10 November 2026, lokal)
 
+- Koreksi 30 November 2026: setelah slug Muse AI diubah, checkout tetap membedakan Buff yang eligible dari varian manual. Editor mengenali SKU Buff per 1B sebagai varian supplier, tanpa menawarkan kontrol pengiriman stok lokal. Tidak ada perubahan layout atau penambahan tombol Retry.
+
 - Badge varian current memakai "Kirim otomatis" / "Automatic delivery", bukan MBO
   atau janji selesai instan. ETA ID/EN menyebut konfirmasi pembayaran dan kabar selesai.
   Checkout tidak menampilkan callout MBO; status paid memakai panel supplier otomatis.
