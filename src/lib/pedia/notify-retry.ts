@@ -96,6 +96,7 @@ export async function retryPendingPediaEmails(
       `SELECT o.code AS order_code FROM orders o
         JOIN pedia_order_items i ON i.order_code=o.code
        WHERE o.status='lunas' AND o.payment_status='paid'
+          AND COALESCE(o.customer_email,'') LIKE '%@%'
           AND i.status IN ${phaseImplied(phase)}
           ${phase === "processing" ? `AND (${PROCESSING_READY})` : `AND datetime(COALESCE(o.paid_at, o.updated_at)) >= datetime('now','${DISCOVERY_WINDOW}')`}
          AND NOT EXISTS (SELECT 1 FROM buyer_notice_log b

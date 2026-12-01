@@ -32,6 +32,8 @@ export function planExistingVariantWrites(
   now: string,
 ): { writes: SqlWrite[]; outcome: VariantOutcome } {
   const writes: SqlWrite[] = [];
+  const storedMarkupPercent = existing.markup_percent ?? null;
+  const storedMarkupFixed = existing.markup_fixed ?? null;
   const markupPercent = Number(existing.markup_percent ?? defaultMarkupPercent());
     const markupFixed = Number(existing.markup_fixed ?? 0);
     const sellPrice = calculateSellPrice(Number(wrVariant.price), markupPercent, markupFixed);
@@ -43,12 +45,14 @@ export function planExistingVariantWrites(
     // 5 menit walau WR tidak berubah sama sekali (~28k rows-written/hari dari
     // kuota 100k). `last_synced_at` TIDAK dibaca siapa pun, jadi menyegarkannya
     // sendirian tidak bernilai — guard null-safe (`IS NOT`) membuat baris yang
-    // benar-benar sama tidak ditulis ulang.
+    // benar-benar sama tidak ditulis ulang. Compare-and-set markup menjaga agar
+    // sweep tidak menimpa edit markup admin yang baru masuk (paritas SK).
     writes.push({
       sql: `UPDATE wr_variants SET wr_variant_name=?, wr_price=?, wr_duration=?,
         wr_type=?, wr_warranty=?, wr_stock=?, wr_terms=?, wr_delivery_terms=?,
         axvara_sell_price=?, last_synced_at=?, updated_at=?
        WHERE wr_variant_id=?
+         AND markup_percent IS ? AND markup_fixed IS ?
          AND (wr_variant_name IS NOT ? OR wr_price IS NOT ? OR wr_duration IS NOT ?
               OR wr_type IS NOT ? OR wr_warranty IS NOT ? OR wr_stock IS NOT ?
               OR wr_terms IS NOT ? OR wr_delivery_terms IS NOT ?
@@ -66,6 +70,8 @@ export function planExistingVariantWrites(
         now,
         now,
         wrVariant.id,
+        storedMarkupPercent,
+        storedMarkupFixed,
         wrVariant.name,
         Number(wrVariant.price),
         wrVariant.duration || null,
@@ -135,6 +141,7 @@ export function planExistingVariantWrites(
           warranty_type=?, warranty_value=?, warranty_unit=?, warranty_label=?,
           updated_at=datetime('now')
          WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=product_variants.product_id AND archive_parent.archived_at IS NULL) AND id=?
+           AND NOT EXISTS(SELECT 1 FROM wr_variants mg WHERE mg.wr_variant_id=? AND (mg.markup_percent IS NOT ? OR mg.markup_fixed IS NOT ?))
            AND (((label IS NULL OR label='' OR label IS ?) AND label IS NOT ?)
                 OR price IS NOT ? OR stock IS NOT ?
                 OR (compare_price IS NOT NULL AND compare_price <= ?)
@@ -156,6 +163,9 @@ export function planExistingVariantWrites(
           warranty.unit,
           warranty.label || null,
           axvaraVariantId,
+          wrVariant.id,
+          storedMarkupPercent,
+          storedMarkupFixed,
           previousSupplierName,
           wrVariant.name,
           sellPrice,

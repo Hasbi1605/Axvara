@@ -7462,7 +7462,7 @@ yang dikirim AXVARA.
 - **Admin** `/api/admin/telegram/channel`:
   - `welcomeEnabled` pada save.
   - `create_welcome_invite` membuat link join-request "AXVARA welcome" lalu menyimpannya.
-  - `post_welcome_pin` mengirim varian `pin` lewat `sendChannelPostOnce` (userbot dulu, fallback bot) lalu pin senyap; hasil tak pasti → 502 `unknown:true` tanpa kirim ulang.
+  - `post_welcome_pin` mengirim varian `pin` lewat `sendChannelPostOnce` (userbot dulu, fallback bot) lalu pin senyap; hasil tak pasti (termasuk `retry` pasca-timeout transport userbot yang dikonversi menjadi `unknown` di `sendChannelPostOnce`, H-24 1 Des 2026) → 502 `unknown:true` tanpa kirim ulang otomatis.
   - Rate limit memakai scope `products:write`.
   - UI di blok "Welcome channel" panel Kanal & Fulfillment.
 - **Prasyarat produksi:** bot admin @axvaratech dengan hak undang lewat link, kirim pesan, dan pin. Pembeli yang bergabung lewat `t.me/axvaratech` biasa tidak menerima DM.

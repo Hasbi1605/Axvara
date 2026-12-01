@@ -132,7 +132,7 @@ export async function GET(request: NextRequest) {
           margin: gamesMargin(row),
           contract_supported: gamesSkContractSupported(row),
           availability: gamesSkAvailability(row),
-          sellable: row.enabled === 1 && row.supplier_active === 1 && (row.unlimited_stock === 1 || Number(row.stock) > 0),
+          sellable: row.enabled === 1 && row.supplier_active === 1 && (row.unlimited_stock === 1 || Number(row.stock) === -1 || Number(row.stock) > 0),
         };
       }),
       total: page.total, limit: page.limit, offset: page.offset, brands: page.brands,

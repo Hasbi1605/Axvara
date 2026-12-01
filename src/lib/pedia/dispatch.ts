@@ -120,6 +120,7 @@ export async function processPediaPaidOrders(caller?: ProxyCaller, sharedDb?: Db
         `SELECT i.order_code FROM pedia_order_items i
           JOIN orders o ON o.code=i.order_code
          WHERE o.status='lunas' AND o.payment_status='paid'
+           AND COALESCE(o.customer_email,'') LIKE '%@%'
            AND i.status IN ('queued','submitting','submitted','in_progress','completed','partial','canceled','needs_check')
            AND datetime(COALESCE(o.paid_at, o.updated_at)) >= datetime('now','-24 hours')
            AND NOT EXISTS (SELECT 1 FROM buyer_notice_log b

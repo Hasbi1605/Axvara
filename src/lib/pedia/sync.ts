@@ -208,19 +208,21 @@ export async function applyPediaDiff(
         minOrderRp,
       });
     }
-    // Guard margin PD-32: paket TERKECIL (paling sensitif) pada harga LAMA
-    // masih menutup min_profit di rate baru? Bila tidak → nonaktifkan +
-    // notif. Pulih hanya manual oleh admin. Tanpa harga tersimpan (sinkron
-    // pertama) guard dilewati — belum ada harga yang dijanjikan ke pembeli.
+    // Guard margin PD-32 (diperkuat H-18): periksa SEMUA paket berharga lama
+    // (paket besar sering hanya punya bantalan markup_pct tanpa bantalan lantai
+    // minOrderRp/minProfitRp). Bila ada satu pun paket yang melanggar min_profit
+    // di rate baru → nonaktifkan + notif. Pulih hanya manual oleh admin. Tanpa
+    // harga tersimpan (sinkron pertama) guard dilewati — belum ada harga yang
+    // dijanjikan ke pembeli.
     const pricedPackages = packages.filter((qty) => Number(prevPrices[String(qty)]) > 0);
-    const smallest = pricedPackages.length ? Math.min(...pricedPackages) : 0;
-    const storedSmallest = smallest ? Number(prevPrices[String(smallest)]) || 0 : 0;
     const minProfit = Number(t.min_profit_rp) || 0;
-    if (smallest > 0 && storedSmallest > 0 && Number(t.is_active) === 1
-        && !passesMarginGuard({
-          supplierRatePer1k: liveRate, quantity: smallest,
-          sellPrice: storedSmallest, minProfitRp: minProfit,
-        })) {
+    const breachedMargin = pricedPackages.some((qty) => !passesMarginGuard({
+      supplierRatePer1k: liveRate,
+      quantity: qty,
+      sellPrice: Number(prevPrices[String(qty)]) || 0,
+      minProfitRp: minProfit,
+    }));
+    if (breachedMargin && Number(t.is_active) === 1) {
       await db.execRun(
         `UPDATE pedia_tiers SET is_active=0, auto_disabled_reason='margin',
            updated_at=datetime('now') WHERE id=? AND is_active=1`,

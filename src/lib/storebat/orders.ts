@@ -251,8 +251,28 @@ export async function processStorebatOrders(db: DatabaseAccess = createDatabaseA
   const deadlineMs = options.deadlineMs ?? Infinity;
   if (!db.d1 || !ENABLED() || !db.canSpend(33) || Date.now() >= deadlineMs) return 0;
   const orphans = options.orderCode ? [{ code:options.orderCode }] : await db.queryAll(`SELECT o.code FROM orders o WHERE ${PAID}
-    AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) THEN o.items ELSE '[]' END) j WHERE j.value->>'$.storebat_eligibility.version'=1 AND j.value->>'$.storebat_eligibility.cost_usd'>0
-      AND NOT EXISTS(SELECT 1 FROM storebat_order_links l WHERE l.order_code=o.code AND l.item_index=CAST(j.key AS INTEGER))) ORDER BY o.id LIMIT ?`, STOREBAT_ORPHANS_PER_RUN);
+    AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) AND json_type(o.items)='array' THEN o.items ELSE '[]' END) j
+      WHERE j.type='object'
+        AND (json_type(j.value,'$.unique_units') IS NULL OR json_type(j.value,'$.unique_units') IN ('null','false') OR json_extract(j.value,'$.unique_units') IN (0,''))
+        AND json_type(j.value,'$.storebat_eligibility')='object'
+        AND json_type(j.value,'$.storebat_eligibility.version')='integer' AND json_extract(j.value,'$.storebat_eligibility.version')=1
+        AND json_type(j.value,'$.variant_id')='integer' AND json_extract(j.value,'$.variant_id')>0
+        AND json_type(j.value,'$.product_id')='integer' AND json_extract(j.value,'$.product_id')>0
+        AND json_type(j.value,'$.qty')='integer' AND json_extract(j.value,'$.qty') BETWEEN 1 AND 100
+        AND json_type(j.value,'$.storebat_eligibility.source_variant_id')='integer' AND json_extract(j.value,'$.storebat_eligibility.source_variant_id')=json_extract(j.value,'$.variant_id')
+        AND json_type(j.value,'$.storebat_eligibility.quantity')='integer' AND json_extract(j.value,'$.storebat_eligibility.quantity')=json_extract(j.value,'$.qty')
+        AND json_type(j.value,'$.storebat_eligibility.product_id')='integer' AND json_extract(j.value,'$.storebat_eligibility.product_id')>=1 AND json_extract(j.value,'$.storebat_eligibility.product_id') NOT IN (129,2147483000)
+        AND json_type(j.value,'$.storebat_eligibility.cost_usd') IN ('integer','real') AND json_extract(j.value,'$.storebat_eligibility.cost_usd')>0
+        AND json_type(j.value,'$.storebat_eligibility.fx_idr_per_usd') IN ('integer','real') AND json_extract(j.value,'$.storebat_eligibility.fx_idr_per_usd')>0
+        AND json_type(j.value,'$.storebat_eligibility.family')='text' AND length(json_extract(j.value,'$.storebat_eligibility.family'))>0
+        AND ((json_extract(j.value,'$.storebat_eligibility.kind')='product' AND json_extract(j.value,'$.storebat_eligibility.product_id')!=124
+              AND json_extract(j.value,'$.storebat_eligibility.sku')='SB-'||CAST(json_extract(j.value,'$.storebat_eligibility.product_id') AS TEXT))
+          OR (json_extract(j.value,'$.storebat_eligibility.kind')='muse_buff' AND json_extract(j.value,'$.storebat_eligibility.product_id')=124
+              AND json_extract(j.value,'$.storebat_eligibility.sku')='SB-BUFF' AND json_extract(j.value,'$.storebat_eligibility.family')='muse-buff'
+              AND json_extract(j.value,'$.buyer_field_key')='muse_invite_code' AND json_extract(j.value,'$.max_qty')=30 AND json_extract(j.value,'$.qty')<=30
+              AND json_type(j.value,'$.buyer_fields.muse_invite_code')='text' AND length(json_extract(j.value,'$.buyer_fields.muse_invite_code'))=6
+              AND json_extract(j.value,'$.buyer_fields.muse_invite_code') NOT GLOB '*[^A-Za-z0-9]*'))
+        AND NOT EXISTS(SELECT 1 FROM storebat_order_links l WHERE l.order_code=o.code AND l.item_index=CAST(j.key AS INTEGER))) ORDER BY o.id LIMIT ?`, STOREBAT_ORPHANS_PER_RUN);
   for (const orphan of orphans) {
     if (Date.now() >= deadlineMs || !db.canSpend(30)) break;
     await createStorebatOrderLinks(String(orphan.code),db);

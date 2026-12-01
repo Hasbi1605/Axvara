@@ -97,7 +97,8 @@ export async function preflightGamesSource(
   const row = await db.queryFirst(
     `SELECT gp.id, gp.buyer_sku_code, gp.product_name, gp.game_brand, gp.sk_product_name, gp.game_slug,
             gp.cost, gp.sell_price, gp.supplier, gp.supplier_active, gp.stock, gp.min_order,
-            gp.required_fields_json, gp.enabled, gp.sk_variant_id, gm.display_name AS game_display_name
+            gp.required_fields_json, gp.enabled, gp.sk_variant_id, gm.display_name AS game_display_name,
+            COALESCE(gm.hidden, 0) AS game_hidden
        FROM games_products gp
        LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
       WHERE gp.id=?`,
@@ -105,7 +106,8 @@ export async function preflightGamesSource(
   ).catch(() => null);
   if (!row || isGamesNicknameProduct(row)) return { ok: false, reason: "unavailable" };
   if (
-    String(row.supplier ?? "") !== "sekalipay"
+    Number(row.game_hidden) === 1
+    || String(row.supplier ?? "") !== "sekalipay"
     || Number(row.enabled) !== 1
     || Number(row.supplier_active) !== 1
     || !(Number(row.stock) === -1 || Number(row.stock) > 0)
@@ -250,7 +252,8 @@ export async function createGamesTelegramOrderAtomic(params: {
          SELECT ?,?,?,'',NULL,'[]',?,?,?,'pending','pending','telegram','games',?,?,datetime('now',?),0,'code26',?
           WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
             AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
-            AND required_fields_json=? AND sell_price=? AND cost=?)
+            AND required_fields_json=? AND sell_price=? AND cost=?
+            AND NOT EXISTS(SELECT 1 FROM games_meta gm WHERE gm.slug=games_products.game_slug AND gm.hidden=1))
             AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_GAMES_ITEM_STATUSES})
             AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
         code, params.idempotencyKey, params.customerName, price,

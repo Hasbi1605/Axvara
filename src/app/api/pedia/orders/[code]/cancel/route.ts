@@ -13,6 +13,7 @@ import { createDatabaseAccess } from "@/lib/db-access";
 import { transitionPendingOrder, OrderTransitionError } from "@/lib/db";
 import { buyerOrderAccessMatches, requiresOrderAccessCode, newOrderAccessFailure } from "@/lib/order-access";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
+import { expirePediaCheckouts } from "@/lib/pedia/expire";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -57,6 +58,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // id pedia_products yang bisa bertabrakan angka dengan products.id, jadi restock
     // daftar item SELALU dikosongkan (transisi/guard status tetap sama).
     await transitionPendingOrder(clean, "dibatalkan", "buyer_cancel", []);
+    // H-19: tutup `pedia_order_items` untuk kode ini seketika agar pembeli
+    // bisa langsung pesan ulang target yang sama tanpa menunggu cron (409).
+    await expirePediaCheckouts(db, clean).catch(() => {});
   } catch (error) {
     if (error instanceof OrderTransitionError) {
       return NextResponse.json({ error: pick(locale, "Pesanan tidak dapat dibatalkan — statusnya sudah berubah (mungkin baru saja dibayar).", "The order cannot be canceled — its status already changed (it may have just been paid).") }, { status: 409 });

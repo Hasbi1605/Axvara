@@ -440,6 +440,16 @@ export async function sendChannelPostOnce(
   promo: BroadcastPromoPayload,
 ): Promise<SendOutcome & { messageId?: number }> {
   const outcome = await sendTelegramPromo(destination, promo, null, { isChannel: true });
+  if (outcome.state === 'retry') {
+    // One-shot caller tidak menyimpan stagingMessageId/idempotencyKey lintas percobaan;
+    // timeout transport setelah forward harus dilaporkan sebagai unknown agar operator
+    // memeriksa channel dulu sebelum memposting ulang.
+    return {
+      state: 'unknown',
+      error: outcome.error || 'telegram_userbot_outcome_unknown',
+      providerId: outcome.providerId,
+    };
+  }
   if (outcome.state !== 'sent') return outcome;
   const progress = parsePromoProgress(outcome.providerId);
   const rawId = progress.channelMessageId ?? progress.lastMessageId;

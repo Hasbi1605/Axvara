@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sendBroadcast } from '@/lib/broadcasts/sender';
+import { sendBroadcast, sendChannelPostOnce } from '@/lib/broadcasts/sender';
 import { editMessageReplyMarkup, getChat, sendMessage, sendPhoto } from '@/lib/telegram/api';
 
 vi.mock('@/lib/telegram/api', () => ({
@@ -343,5 +343,17 @@ describe('channel promo via userbot forward', () => {
     expect(vi.mocked(sendMessage).mock.calls[0][0]).toMatchObject({ chat_id: '11', text: '<b>DM</b>' });
     expect(getChat).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('[H-24] sendChannelPostOnce maps ambiguous userbot fetch timeout (retry) to unknown so welcome posts never duplicate', async () => {
+    enableUserbot();
+    mockStagingOk();
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' });
+    }));
+    const out = await sendChannelPostOnce('@axvaratech', snapshot.promo!);
+    expect(out.state).toBe('unknown');
+    expect(out.providerId).toBeTruthy();
+    expect(JSON.parse(out.providerId!)).toMatchObject({ stagingMessageId: '55', outcomeDetail: 'fetch_timeout' });
   });
 });

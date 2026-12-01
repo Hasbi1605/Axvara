@@ -218,7 +218,14 @@ async function processLink(db:DatabaseAccess,id:number,reconcile=false,deadlineM
     }
     if (link.request_sent_at) {
       if (link.receipt_ciphertext && link.receipt_iv && link.receipt_http_status) {
-        await finishReceipt(db,link,parseTunvnResponse(await decryptSecret(String(link.receipt_ciphertext),String(link.receipt_iv))),Number(link.receipt_http_status));
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = parseTunvnResponse(await decryptSecret(String(link.receipt_ciphertext),String(link.receipt_iv)));
+        } catch {
+          await settle(db,link,"needs_admin","invalid_receipt");
+          return { claimed:true, rateLimited:false };
+        }
+        await finishReceipt(db,link,parsed,Number(link.receipt_http_status));
       } else await settle(db,link,"needs_admin","sent_without_receipt");
       return { claimed:true, rateLimited:false };
     }
@@ -244,7 +251,13 @@ async function processLink(db:DatabaseAccess,id:number,reconcile=false,deadlineM
     // Retain the entire response, even partial/extra credentials or invalid JSON.
     const saved=await db.execRun("UPDATE tunvn_order_links SET receipt_ciphertext=?,receipt_iv=?,receipt_http_status=? WHERE id=? AND attempt_count=? AND request_sent_at IS NOT NULL AND receipt_ciphertext IS NULL",sealed.ciphertext,sealed.iv,response.status,id,link.attempt_count);
     if (!saved.changes) return { claimed:true, rateLimited };
-    const json=parseTunvnResponse(response.text);
+    let json: Record<string, unknown>;
+    try {
+      json = parseTunvnResponse(response.text);
+    } catch {
+      await settle(db,link,"needs_admin","invalid_receipt");
+      return { claimed:true, rateLimited };
+    }
     await finishReceipt(db,link,json,response.status);
   } catch (error) {
     // Never log provider bodies, credential values, invite codes or raw exceptions.

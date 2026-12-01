@@ -1,5 +1,9 @@
 # Aturan agent — MiraiAPI (18–19 November 2026)
 
+## Hardening Wave P1 (guard SQL orphan discovery, H-14) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- `src/lib/mirai/orders.ts`: query discovery orphan `processMiraiOrders` kini memvalidasi `json_valid(o.items) AND json_type(o.items)='array'`, `j.type='object'`, non-truthy `unique_units`, serta predikat kelayakan penuh (`package_code`, `mirai_family`, `sku`, `source_variant_id`, `quantity`, `cost_usdt`) sebelum `ORDER BY o.id LIMIT 8` — mencegah crash `malformed JSON` pada elemen non-objek dan starvation `LIMIT 8`.
+
 ## Perubahan grup paket dan batas jumlah — 30 November 2026 (rilis via CI)
 
 - Untuk SKU `MR-<package_code>` yang sudah terikat, mirror tetap merujuk induk aktual. Bila grup supplier menghasilkan family berbeda, proyeksikan stok nol dan jangan membuat produk pengganti, mengubah saklar admin, atau memindah varian. Sync memulihkan stok mengikuti feed jika family cocok kembali.

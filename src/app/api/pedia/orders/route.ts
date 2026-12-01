@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
       // Definitif: batalkan order + item, pembeli memilih metode lain dengan quote baru.
       await transitionPendingOrder(code, "dibatalkan", `nowpayments_setup_failed:${message.slice(0, 60)}`, []).catch(() => {});
       const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
-      await expirePediaCheckouts(db).catch(() => {});
+      await expirePediaCheckouts(db, code).catch(() => {});
       return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
     }
   } else if (selection.kind === "gateway" && selection.gateway) {
@@ -324,13 +324,13 @@ export async function POST(req: NextRequest) {
         if (absence === "absent" && await markGatewayInvoiceCreateRejected(code, db).catch(() => false)) {
           await transitionPendingOrder(code, "dibatalkan", "gateway_setup_failed", []).catch(() => {});
           const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
-          await expirePediaCheckouts(db).catch(() => {});
+          await expirePediaCheckouts(db, code).catch(() => {});
         }
       }
       if (!claimedTx) {
         await transitionPendingOrder(code, "dibatalkan", "gateway_setup_failed", []).catch(() => {});
         const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
-        await expirePediaCheckouts(db).catch(() => {});
+        await expirePediaCheckouts(db, code).catch(() => {});
       }
       return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
     }

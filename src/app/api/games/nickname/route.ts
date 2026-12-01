@@ -34,12 +34,15 @@ export async function POST(request: NextRequest) {
   const { slug, buyer_sku_code, fields } = parsed.data;
   const db = createDatabaseAccess();
   const product = await db.queryFirst(
-    `SELECT buyer_sku_code, game_slug, supplier, enabled, supplier_active, required_fields_json
-       FROM games_products WHERE buyer_sku_code=?`,
+    `SELECT gp.buyer_sku_code, gp.game_slug, gp.supplier, gp.enabled, gp.supplier_active, gp.required_fields_json,
+            COALESCE(gm.hidden, 0) AS game_hidden
+       FROM games_products gp
+       LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
+      WHERE gp.buyer_sku_code=?`,
     buyer_sku_code,
   ).catch(() => null);
   const contract = product ? parseGamesSkContract(product.required_fields_json) : null;
-  if (!product || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
+  if (!product || Number(product.game_hidden) === 1 || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
     || Number(product.supplier_active) !== 1 || String(product.game_slug ?? "") !== slug) {
     return NextResponse.json({ error: "not_sellable" }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
   }

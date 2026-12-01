@@ -573,7 +573,7 @@ export async function startPediaQrisFromOffer(
     try {
       await transitionPendingOrder(finalCode, "dibatalkan", "qris_setup_failed", []);
       const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
-      await expirePediaCheckouts(createDatabaseAccess()).catch(() => {});
+      await expirePediaCheckouts(createDatabaseAccess(), finalCode).catch(() => {});
     } catch { /* sudah terminal / kalah balapan */ }
     await sendMessage({
       chat_id: chatId,

@@ -141,9 +141,12 @@ export async function POST(req: NextRequest) {
 
   // Harga, supplier, kontrak, dan target dicek ulang dari DB (jangan percaya token).
   const product = await db.queryFirst(
-    `SELECT id, buyer_sku_code, product_name, game_brand, game_slug, cost, sell_price, supplier, supplier_active,
-            stock, min_order, required_fields_json, enabled, sk_variant_id
-       FROM games_products WHERE buyer_sku_code=?`,
+    `SELECT gp.id, gp.buyer_sku_code, gp.product_name, gp.game_brand, gp.game_slug, gp.cost, gp.sell_price, gp.supplier, gp.supplier_active,
+            gp.stock, gp.min_order, gp.required_fields_json, gp.enabled, gp.sk_variant_id,
+            COALESCE(gm.hidden, 0) AS game_hidden
+       FROM games_products gp
+       LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
+      WHERE gp.buyer_sku_code=?`,
     quote.buyer_sku_code,
   ).catch(() => null);
   if (product && isGamesNicknameProduct(product)) {
@@ -152,7 +155,7 @@ export async function POST(req: NextRequest) {
   const contract = product ? parseGamesSkContract(product.required_fields_json) : null;
   const target = contract ? validateGamesSkTarget(contract, quote.target_snapshot) : null;
   const digest = product ? await gamesSkContractDigest(product.required_fields_json) : "";
-  if (!product || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
+  if (!product || Number(product.game_hidden) === 1 || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
     || Number(product.supplier_active) !== 1 || !(Number(product.stock) === -1 || Number(product.stock) > 0) || Number(product.min_order) !== 1
     || Number(product.id) !== quote.product_id || Number(product.sk_variant_id) !== quote.sk_variant_id
     || String(product.game_slug ?? "") !== quote.slug || !contract?.supported || !target?.ok
@@ -203,7 +206,8 @@ export async function POST(req: NextRequest) {
          SELECT ?,?,?,?,?,'[]',?,?,?,'pending','pending','web','games',datetime('now',?),0,'code26',?
           WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
             AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
-            AND required_fields_json=? AND sell_price=? AND cost=?)
+            AND required_fields_json=? AND sell_price=? AND cost=?
+            AND NOT EXISTS(SELECT 1 FROM games_meta gm WHERE gm.slug=games_products.game_slug AND gm.hidden=1))
             AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_ITEM_STATUSES})`,
          code, quoteId, derivedName, customerWa, customerEmail, price,
           paymentMethod, selection.paymentAccount, selection.kind === "gateway" ? "+30 minutes" : selection.kind === "crypto" ? "+60 minutes" : "+15 minutes",

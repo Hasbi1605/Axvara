@@ -32,8 +32,10 @@ export async function GET(request: NextRequest) {
        LEFT JOIN orders o ON o.code=i.order_code
        LEFT JOIN pedia_followups f ON f.order_code=i.order_code
       ${where}
-      ORDER BY CASE WHEN f.state='open' THEN 0 ELSE 1 END, CASE i.status WHEN 'needs_check' THEN 0 WHEN 'queued' THEN 1
-               WHEN 'submitting' THEN 2 ELSE 3 END, i.created_at DESC
+      ORDER BY CASE WHEN f.state='open' THEN 0 ELSE 1 END,
+               CASE WHEN i.refill_status IN ('manual_requested','needs_check','requested') THEN 0 ELSE 1 END,
+               CASE i.status WHEN 'needs_check' THEN 0 WHEN 'queued' THEN 1
+                    WHEN 'submitting' THEN 2 ELSE 3 END, i.created_at DESC
       LIMIT 100`,
     ...params,
   );

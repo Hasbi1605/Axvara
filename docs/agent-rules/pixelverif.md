@@ -1,5 +1,11 @@
 # Aturan agent — Pixel Verification (Google AI Pro 3 bulan)
 
+## Hardening Wave P1 (orphan SQL, replay ambigu, blocklist pasca-purge) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- **Guard SQL orphan discovery (`src/lib/pixelverif/orders.ts`, H-14):** query `processPixelverifOrders` kini memvalidasi `json_valid(o.items) AND json_type(o.items)='array'`, `j.type='object'`, non-truthy `unique_units`, dan predikat kelayakan penuh (`flow_type`/`sku`, `validity=3`, `pixelverif_fingerprint`, `cost_usd > 0`) sebelum `ORDER BY o.id LIMIT 8`.
+- **Ketahanan replay ambigu (`src/lib/pixelverif/orders.ts`, H-15):** ketika `request_sent_at != null` (dalam jendela 24 jam), kegagalan transien (`kind === "ambiguous"`) pada `/api/pricing` atau `/api/credits` memanggil `deferRetry` tanpa memusnahkan `pixelverif_buyer_inputs`, dan cek `credits_remaining < liveCost` hanya menggugurkan pengiriman pertama (`!isAmbiguousReplay`) agar debit dari percobaan 1 sendiri tidak membunuh replay idempoten.
+- **Blocklist Gmail pasca-purge (`src/lib/pixelverif/orders.ts`, H-16):** `blockEmailIfRequired` kini memakai `parsed.email` dari respons `GET /api/order/{id}` sebagai fallback bila `pixelverif_buyer_inputs` sudah di-purge (mis. setelah `poll_timeout`/24 jam dan admin menjalankan re-poll).
+
 ## Checkout saat identitas varian tidak lengkap — 30 November 2026 (rilis via CI)
 
 - SKU Pixel yang dicadangkan atau varian dengan penanda flow/validity tidak boleh jatuh ke order manual. Factory web/Telegram memeriksa family induk, flow, SKU, validity dan modal; family juga diikat pada guard reservasi. Tidak ada perubahan cara penyegelan input, aktivasi SKU, atau order lama.

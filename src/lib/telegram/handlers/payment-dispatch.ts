@@ -356,7 +356,7 @@ export async function dispatchPayq1Creating(
         } else if (kindStr === "pedia") {
           const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
           const { createDatabaseAccess } = await import("@/lib/db-access");
-          await expirePediaCheckouts(createDatabaseAccess()).catch(() => {});
+          await expirePediaCheckouts(createDatabaseAccess(), orderedCode).catch(() => {});
         }
       } catch { /* kalah balapan / sudah terminal: aman */ }
     };

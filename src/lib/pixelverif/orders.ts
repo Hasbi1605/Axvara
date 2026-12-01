@@ -332,11 +332,17 @@ async function rearmAfterRetryableFailure(db: DatabaseAccess, link: Row): Promis
  * resubmitted for the same offer. Record its hash BEFORE settle() purges the
  * sealed input; checkout (web + Telegram) rejects it afterwards.
  */
-async function blockEmailIfRequired(db: DatabaseAccess, link: Row, code: string): Promise<void> {
+async function blockEmailIfRequired(
+  db: DatabaseAccess,
+  link: Row,
+  code: string,
+  providerEmail?: string | null,
+): Promise<void> {
   if (!PIXELVERIF_BLOCKING_ERRORS.has(code)) return;
   const input = await loadBuyerInput(db, link).catch(() => null);
-  if (!input) return;
-  await recordPixelverifEmailBlock(db, input.pv_email, Number(link.validity), code, String(link.order_code)).catch(() => undefined);
+  const email = input?.pv_email || (typeof providerEmail === "string" && providerEmail.trim() ? providerEmail.trim() : "");
+  if (!email) return;
+  await recordPixelverifEmailBlock(db, email, Number(link.validity), code, String(link.order_code)).catch(() => undefined);
 }
 
 /**
@@ -401,7 +407,7 @@ async function interpretPoll(
   if (status === "failed") {
     const code = providerErrorCode(r.text) ?? "provider_failed";
     if (PIXELVERIF_AUTO_RETRY_CODES.has(code) && (await rearmAfterRetryableFailure(db, link))) return true;
-    await blockEmailIfRequired(db, link, code);
+    await blockEmailIfRequired(db, link, code, parsed.email);
     await settle(db, link, "needs_admin", code);
     return true;
   }
@@ -416,7 +422,7 @@ async function interpretPoll(
     ? PIXELVERIF_FAILED_ACTIVATION[parsed.activation_status]
     : undefined;
   if (failedActivation) {
-    await blockEmailIfRequired(db, link, failedActivation);
+    await blockEmailIfRequired(db, link, failedActivation, parsed.email);
     await settle(db, link, "needs_admin", failedActivation);
     return true;
   }
@@ -806,10 +812,16 @@ async function processLink(db: DatabaseAccess, id: number, deadlineMs = Infinity
         await settle(db, link, "needs_admin", "input_expired");
         return { claimed: true, rateLimited: false };
       }
+      const isAmbiguousReplay = link.request_sent_at != null;
+      const replayExpired = isAmbiguousReplay && Date.now() - parseUtcTimestamp(link.request_sent_at) > 86_400_000;
       const pricing = await fetchPixelverifPricing();
       if (pricing.kind !== "ok") {
         if (pricing.kind === "ambiguous" && pricing.reason === "http_429") rateLimited = true;
-        await settle(db, link, "needs_admin", "service_unavailable");
+        if (isAmbiguousReplay && pricing.kind === "ambiguous" && !replayExpired) {
+          await deferRetry(db, link, pricing.retryAfterSeconds);
+        } else {
+          await settle(db, link, "needs_admin", "service_unavailable");
+        }
         return { claimed: true, rateLimited };
       }
       const liveCost = pricing.data.pricing[String(link.flow_type)]?.["3"];
@@ -824,10 +836,17 @@ async function processLink(db: DatabaseAccess, id: number, deadlineMs = Infinity
       const credits = await fetchPixelverifCredits();
       if (credits.kind !== "ok") {
         if (credits.kind === "ambiguous" && credits.reason === "http_429") rateLimited = true;
-        await settle(db, link, "needs_admin", "credits_unavailable");
+        if (isAmbiguousReplay && credits.kind === "ambiguous" && !replayExpired) {
+          await deferRetry(db, link, credits.retryAfterSeconds);
+        } else {
+          await settle(db, link, "needs_admin", "credits_unavailable");
+        }
         return { claimed: true, rateLimited };
       }
-      if (credits.data.credits_remaining < liveCost) {
+      // On idempotent replay (request_sent_at != null), attempt 1 may have already
+      // succeeded and consumed credits; re-POSTing with the same X-Idempotency-Key
+      // will not charge twice, whereas failing here would purge buyer credentials.
+      if (!isAmbiguousReplay && credits.data.credits_remaining < liveCost) {
         await settle(db, link, "needs_admin", "insufficient_credits");
         return { claimed: true, rateLimited: false };
       }
@@ -950,9 +969,20 @@ export async function processPixelverifOrders(
         `SELECT o.code FROM orders o
          WHERE ${PAID_ORDER_SQL_ALIASED}
            AND EXISTS(
-             SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) THEN o.items ELSE '[]' END) j
-             WHERE json_extract(j.value,'$.pixelverif_eligibility.version')=1
-               AND json_extract(j.value,'$.pixelverif_eligibility.cost_usd')>0
+             SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) AND json_type(o.items)='array' THEN o.items ELSE '[]' END) j
+             WHERE j.type='object'
+               AND (json_type(j.value,'$.unique_units') IS NULL OR json_type(j.value,'$.unique_units') IN ('null','false') OR json_extract(j.value,'$.unique_units') IN (0,''))
+               AND json_type(j.value,'$.pixelverif_eligibility')='object'
+               AND json_type(j.value,'$.pixelverif_eligibility.version')='integer' AND json_extract(j.value,'$.pixelverif_eligibility.version')=1
+               AND ((json_extract(j.value,'$.pixelverif_eligibility.flow_type')='normal' AND json_extract(j.value,'$.pixelverif_eligibility.sku')='PV-NORMAL-3')
+                 OR (json_extract(j.value,'$.pixelverif_eligibility.flow_type')='full' AND json_extract(j.value,'$.pixelverif_eligibility.sku')='PV-FULL-3'))
+               AND json_type(j.value,'$.pixelverif_eligibility.validity')='integer' AND json_extract(j.value,'$.pixelverif_eligibility.validity')=3
+               AND json_type(j.value,'$.variant_id')='integer' AND json_extract(j.value,'$.variant_id')>0
+               AND json_type(j.value,'$.product_id')='integer' AND json_extract(j.value,'$.product_id')>0
+               AND json_type(j.value,'$.qty')='integer' AND json_extract(j.value,'$.qty')=1
+               AND json_type(j.value,'$.pixelverif_eligibility.source_variant_id')='integer' AND json_extract(j.value,'$.pixelverif_eligibility.source_variant_id')=json_extract(j.value,'$.variant_id')
+               AND json_type(j.value,'$.pixelverif_fingerprint')='text' AND length(json_extract(j.value,'$.pixelverif_fingerprint'))>0
+               AND json_type(j.value,'$.pixelverif_eligibility.cost_usd') IN ('integer','real') AND json_extract(j.value,'$.pixelverif_eligibility.cost_usd')>0
                AND NOT EXISTS(
                  SELECT 1 FROM pixelverif_order_links l
                  WHERE l.order_code=o.code AND l.item_index=CAST(j.key AS INTEGER)

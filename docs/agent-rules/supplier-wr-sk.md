@@ -1,5 +1,14 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Hardening Wave P1 (delivery/sync WR & registry/network SK) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- **WR `order.account_updated` (`src/lib/warung-rebahan/deliver.ts`, H-07):** klaim lease delivery mempertahankan penanda `:account_updated` di `delivery_last_error` (dan pada retry/recovery lease basi) sehingga `deliverWebCredentialViaEmail(..., { resend: true })` benar-benar mengirim email kredensial pengganti.
+- **WR batas percobaan delivery (`src/lib/warung-rebahan/deliver.ts`, H-08):** ketika `attempts >= WR_DELIVERY_MAX_ATTEMPTS` (5), `delivery_next_attempt_at` diset `NULL`; query pemungut `processDueCredentialDeliveries` maupun klaim `processCredentialDelivery` wajib menyaring `COALESCE(delivery_attempt_count,0) < 5` agar link gagal permanen tidak berputar tiap 2 menit.
+- **WR email kredensial multi-item & dedupe (`src/lib/warung-rebahan/deliver.ts`, H-09):** `deliverWebCredentialViaEmail` mempertahankan kunci legacy `wr-cred-email:<orderCode>` untuk order 1-item dan link pertama (`MIN(id)`), menggunakan `wr-cred-email:<orderCode>:link-<linkId>` untuk link ke-2+, serta memakai `ON CONFLICT(gmail_message_id) DO UPDATE` agar retry pasca-kegagalan transien Resend mengisi `buyer_notified_at` dan membersihkan `error`.
+- **WR Premium & Jaspay CAS markup (`src/lib/warung-rebahan/sync/{variant,jaspay-catalog}.ts`, H-11):** update `wr_variants` dan `product_variants` memakai guard compare-and-set `markup_percent IS ? AND markup_fixed IS ?` (paritas `sekalipay/sync.ts`) agar edit markup admin konkuren tidak ditimpa balik oleh sweep.
+- **SK `planSkRegistryWrite` (`src/lib/sekalipay/sync.ts`, H-10):** membalik `COALESCE(?, sk_products.axvara_*_id)` dan menambahkan `OR (? IS NOT NULL AND axvara_product_id IS NOT ?) OR (? IS NOT NULL AND axvara_variant_id IS NOT ?)` di `WHERE`, sehingga varian baru di-unexclude maupun link orphan langsung tersambung/diperbaiki meski harga/stok supplier tidak berubah.
+- **SK HTTP 2xx non-JSON (`src/lib/sekalipay/client.ts`, H-12):** `skFetch` memisahkan `!res.ok` dari body tak terbaca/non-objek; HTTP 2xx dengan body HTML/terpotong kini melempar `SkNetworkError("sk_network_response_unreadable")` alih-alih `SkApiError(200)`, menjaga jalur recovery/reconciliation write ambigu.
+
 ## Hardening Wave P0 (delta SK & HMAC webhook WR) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - **SK delta sync (`src/lib/sekalipay/sync.ts`):** semua fetch delta (`!slice && !wantFull`, yaitu `updatedSince`) dilarang mutlak menjalankan `zeroMissingSkVariants`, menerima respons delta kosong (`[]`) tanpa gagal `catalog_suspicious_empty`, dan tidak menulis `products_full_sweep_at`. Validasi delta mencurigakan (`!is_delta` atau `≥80%` registry) tetap menahan `server_time` agar cursor tidak maju. Zero-missing hanya boleh berjalan pada full sweep penuh dari awal atau daftar ID otoritatif dari proxy slice.

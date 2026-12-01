@@ -11,7 +11,7 @@ import { pick } from "@/lib/pedia/api-locale";
 
 export type PediaRefillActionResult =
   | { ok: true; mode: "api" | "manual"; message: string }
-  | { ok: false; status: 404 | 409; error: string; reason?: string };
+  | { ok: false; status: 404 | 409 | 502; error: string; reason?: string };
 
 export async function executePediaRefill(
   db: DatabaseAccess,
@@ -103,21 +103,72 @@ export async function executePediaRefill(
         refillId,
         clean,
       ).catch(() => null);
-    } else {
+      return {
+        ok: true,
+        mode: "api",
+        message: pick(
+          locale,
+          "Refill diajukan. Biasanya mulai dalam 24 jam.",
+          "Refill requested. It usually starts within 24 hours.",
+        ),
+      };
+    }
+    if (!res.ok && res.kind === "api_error") {
       await db.execRun(
-        `UPDATE pedia_order_items SET refill_status=? WHERE order_code=?`,
-        !res.ok && res.kind === "api_error" ? "supplier_rejected" : "needs_check",
+        `UPDATE pedia_order_items SET refill_status='supplier_rejected', updated_at=datetime('now') WHERE order_code=?`,
         clean,
       ).catch(() => null);
+      return {
+        ok: false,
+        status: 409,
+        reason: "supplier_rejected",
+        error: pick(
+          locale,
+          "Permintaan refill ditolak sistem layanan (misalnya belum ada penurunan atau di luar syarat refill). Hubungi admin jika perlu bantuan.",
+          "The refill request was rejected by the service system (for example, no drop yet or outside refill terms). Contact admin if you need help.",
+        ),
+      };
     }
-  } catch { /* status tetap requested; cron/admin menyusul */ }
-  return {
-    ok: true,
-    mode: "api",
-    message: pick(
-      locale,
-      "Refill diajukan. Biasanya mulai dalam 24 jam.",
-      "Refill requested. It usually starts within 24 hours.",
-    ),
-  };
+    await db.execRun(
+      `UPDATE pedia_order_items SET refill_status='needs_check', updated_at=datetime('now') WHERE order_code=?`,
+      clean,
+    ).catch(() => null);
+    const { notifyPediaNeedsCheck } = await import("@/lib/pedia/notify");
+    await notifyPediaNeedsCheck(
+      db,
+      clean,
+      `Refill API perlu dicek admin (${!res.ok ? res.kind : "missing_refill_id"}). Periksa Order ID ${String(item.supplier_order_id ?? "-")} di IndoSMM lalu tandai hasilnya di Admin → Pedia → Perlu tindakan.`,
+    ).catch(() => null);
+    return {
+      ok: false,
+      status: 502,
+      reason: "needs_check",
+      error: pick(
+        locale,
+        "Permintaan refill sedang dicek admin karena koneksi layanan sempat terkendala. Tidak perlu mengajukan ulang.",
+        "Your refill request is being checked by admin due to a temporary service issue. No need to submit again.",
+      ),
+    };
+  } catch {
+    await db.execRun(
+      `UPDATE pedia_order_items SET refill_status='needs_check', updated_at=datetime('now') WHERE order_code=?`,
+      clean,
+    ).catch(() => null);
+    const { notifyPediaNeedsCheck } = await import("@/lib/pedia/notify");
+    await notifyPediaNeedsCheck(
+      db,
+      clean,
+      `Refill API gagal/timeout (exception). Periksa Order ID ${String(item.supplier_order_id ?? "-")} di IndoSMM lalu tandai hasilnya di Admin → Pedia → Perlu tindakan.`,
+    ).catch(() => null);
+    return {
+      ok: false,
+      status: 502,
+      reason: "needs_check",
+      error: pick(
+        locale,
+        "Permintaan refill sedang dicek admin karena koneksi layanan sempat terkendala. Tidak perlu mengajukan ulang.",
+        "Your refill request is being checked by admin due to a temporary service issue. No need to submit again.",
+      ),
+    };
+  }
 }

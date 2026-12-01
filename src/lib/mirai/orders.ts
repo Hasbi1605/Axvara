@@ -646,9 +646,23 @@ export async function processMiraiOrders(
         `SELECT o.code FROM orders o
          WHERE ${PAID_ORDER_SQL_ALIASED}
            AND EXISTS(
-             SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) THEN o.items ELSE '[]' END) j
-             WHERE json_extract(j.value,'$.mirai_eligibility.version')=1
-               AND json_extract(j.value,'$.mirai_eligibility.cost_usdt')>0
+             SELECT 1 FROM json_each(CASE WHEN json_valid(o.items) AND json_type(o.items)='array' THEN o.items ELSE '[]' END) j
+             WHERE j.type='object'
+               AND (json_type(j.value,'$.unique_units') IS NULL OR json_type(j.value,'$.unique_units') IN ('null','false') OR json_extract(j.value,'$.unique_units') IN (0,''))
+               AND json_type(j.value,'$.mirai_eligibility')='object'
+               AND json_type(j.value,'$.mirai_eligibility.version')='integer' AND json_extract(j.value,'$.mirai_eligibility.version')=1
+               AND json_type(j.value,'$.mirai_eligibility.package_code')='text'
+               AND length(json_extract(j.value,'$.mirai_eligibility.package_code')) BETWEEN 1 AND 64
+               AND json_extract(j.value,'$.mirai_eligibility.package_code') NOT GLOB '*[^A-Za-z0-9._-]*'
+               AND json_type(j.value,'$.mirai_eligibility.mirai_family')='text'
+               AND length(trim(json_extract(j.value,'$.mirai_eligibility.mirai_family')))>0
+               AND json_extract(j.value,'$.mirai_eligibility.sku')='MR-'||json_extract(j.value,'$.mirai_eligibility.package_code')
+               AND json_type(j.value,'$.variant_id')='integer' AND json_extract(j.value,'$.variant_id')>0
+               AND json_type(j.value,'$.product_id')='integer' AND json_extract(j.value,'$.product_id')>0
+               AND json_type(j.value,'$.qty')='integer' AND json_extract(j.value,'$.qty') BETWEEN 1 AND 100
+               AND json_type(j.value,'$.mirai_eligibility.source_variant_id')='integer' AND json_extract(j.value,'$.mirai_eligibility.source_variant_id')=json_extract(j.value,'$.variant_id')
+               AND json_type(j.value,'$.mirai_eligibility.quantity')='integer' AND json_extract(j.value,'$.mirai_eligibility.quantity')=json_extract(j.value,'$.qty')
+               AND json_type(j.value,'$.mirai_eligibility.cost_usdt') IN ('integer','real') AND json_extract(j.value,'$.mirai_eligibility.cost_usdt')>0
                AND NOT EXISTS(
                  SELECT 1 FROM mirai_order_links l
                  WHERE l.order_code=o.code AND l.item_index=CAST(j.key AS INTEGER)

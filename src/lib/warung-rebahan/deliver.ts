@@ -1037,13 +1037,20 @@ export async function processCredentialDelivery(
   const claimed = await execRun(
     `UPDATE wr_order_links SET delivery_status='sending',
        delivery_attempt_count=delivery_attempt_count+1,
-       delivery_next_attempt_at=?, delivery_last_error=?, updated_at=datetime('now')
-     WHERE id=? AND (delivery_status IN ('queued','failed') OR ${WA_WR_UNSENT})
+       delivery_next_attempt_at=?,
+       delivery_last_error=CASE
+         WHEN COALESCE(delivery_last_error,'') LIKE '%account_updated%' THEN ? || ':account_updated'
+         ELSE ?
+       END,
+       updated_at=datetime('now')
+     WHERE id=? AND ((delivery_status IN ('queued','failed') AND COALESCE(delivery_attempt_count,0) < ?) OR ${WA_WR_UNSENT})
        AND COALESCE(delivery_last_error,'')!=?
        AND (delivery_next_attempt_at IS NULL OR datetime(delivery_next_attempt_at) <= datetime('now'))`,
     leaseUntil,
     `lease:${leaseOwner}`,
+    `lease:${leaseOwner}`,
     linkId,
+    WR_DELIVERY_MAX_ATTEMPTS,
     WR_MANUAL_WA,
   ).catch(() => ({ changes: 0 as number | undefined }));
   if (Number(claimed.changes ?? 0) === 0) {
@@ -1098,8 +1105,8 @@ export async function processCredentialDelivery(
         AND EXISTS(SELECT 1 FROM fulfillment_items WHERE id=? AND status='manual_required')`, orderCode, itemId);
     }
     await execRun(`UPDATE wr_order_links SET delivery_status='failed',delivery_last_error=?,
-      delivered_at=NULL,delivery_next_attempt_at=NULL,updated_at=datetime('now') WHERE id=? AND delivery_last_error=?`,
-      WR_MANUAL_WA, linkId, `lease:${leaseOwner}`);
+      delivered_at=NULL,delivery_next_attempt_at=NULL,updated_at=datetime('now') WHERE id=? AND delivery_last_error IN (?,?)`,
+      WR_MANUAL_WA, linkId, `lease:${leaseOwner}`, `lease:${leaseOwner}:account_updated`);
     return false;
   }
   // Lengkapi langkah completion yang mungkin terputus (bind → settle →
@@ -1139,7 +1146,7 @@ export async function processCredentialDelivery(
         throw new Error("capability_token_issue_failed");
       }
       // Preserve panel settlement even if the email push is unavailable.
-      await deliverWebCredentialViaEmail(String(link.order_code), plaintext, db, { resend: accountUpdated }).catch(() => undefined);
+      await deliverWebCredentialViaEmail(String(link.order_code), plaintext, db, { resend: accountUpdated, linkId }).catch(() => undefined);
     } else if (channel === "telegram") {
       await deliverTelegramCredential(String(link.order_code), plaintext, db, String(link.wr_variant_id));
       // Salinan email (2026-11-04) untuk pembeli Telegram dengan produk wajib-email.
@@ -1148,7 +1155,7 @@ export async function processCredentialDelivery(
       try {
         const { telegramEmailCopyTarget } = await import("@/lib/telegram/email-copy");
         if (await telegramEmailCopyTarget(String(link.order_code), db)) {
-          await deliverWebCredentialViaEmail(String(link.order_code), plaintext, db, { resend: accountUpdated });
+          await deliverWebCredentialViaEmail(String(link.order_code), plaintext, db, { resend: accountUpdated, linkId });
         }
       } catch { /* email best-effort */ }
     } else {
@@ -1164,11 +1171,12 @@ export async function processCredentialDelivery(
     );
     return true;
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+    const rawMessage = (error instanceof Error ? error.message : String(error)).slice(0, 480);
+    const message = accountUpdated ? `${rawMessage}:account_updated` : rawMessage;
     if (attempts >= WR_DELIVERY_MAX_ATTEMPTS) {
       await execRun(
         `UPDATE wr_order_links SET delivery_status='failed', delivery_last_error=?,
-           updated_at=datetime('now') WHERE id=?`,
+           delivery_next_attempt_at=NULL, updated_at=datetime('now') WHERE id=?`,
         message,
         linkId,
       ).catch(() => undefined);
@@ -1200,11 +1208,16 @@ export async function recoverStaleCredentialDeliveries(
   const res = await db
     .execRun(
       `UPDATE wr_order_links SET delivery_status='failed',
-         delivery_last_error='delivery_lease_expired',
-         delivery_next_attempt_at=datetime('now'), updated_at=datetime('now')
+         delivery_last_error=CASE
+           WHEN COALESCE(delivery_last_error,'') LIKE '%account_updated%' THEN 'delivery_lease_expired:account_updated'
+           ELSE 'delivery_lease_expired'
+         END,
+         delivery_next_attempt_at=CASE WHEN COALESCE(delivery_attempt_count,0) < ? THEN datetime('now') ELSE NULL END,
+         updated_at=datetime('now')
        WHERE delivery_status='sending'
          AND (delivery_next_attempt_at IS NULL
               OR datetime(delivery_next_attempt_at) <= datetime('now'))`,
+      WR_DELIVERY_MAX_ATTEMPTS,
     )
     .catch(() => ({ changes: 0 as number | undefined }));
   return Number(res.changes ?? 0);
@@ -1292,10 +1305,11 @@ export async function processDueCredentialDeliveries(
   const due = await db
     .queryAll(
       `SELECT id FROM wr_order_links
-       WHERE (delivery_status IN ('queued','failed') OR ${WA_WR_UNSENT}) AND COALESCE(delivery_last_error,'')!=?
+       WHERE ((delivery_status IN ('queued','failed') AND COALESCE(delivery_attempt_count,0) < ?) OR ${WA_WR_UNSENT})
+         AND COALESCE(delivery_last_error,'')!=?
          AND (delivery_next_attempt_at IS NULL OR datetime(delivery_next_attempt_at) <= datetime('now'))
        ORDER BY delivery_next_attempt_at ASC, id ASC LIMIT ?`,
-      WR_MANUAL_WA, Math.max(1, Math.min(limit, 20)),
+      WR_DELIVERY_MAX_ATTEMPTS, WR_MANUAL_WA, Math.max(1, Math.min(limit, 20)),
     )
     .catch(() => [] as Record<string, unknown>[]);
   const paceMs = options.paceMs ?? (process.env.NODE_ENV === "test" ? 0 : 1_000);
@@ -1347,7 +1361,7 @@ export async function deliverWebCredentialViaEmail(
   orderCode: string,
   plaintext: string,
   db: DatabaseAccess,
-  options: { resend?: boolean } = {},
+  options: { resend?: boolean; linkId?: number } = {},
 ): Promise<void> {
   const { queryFirst, execRun } = db;
   const order = await db
@@ -1359,12 +1373,27 @@ export async function deliverWebCredentialViaEmail(
   if (!order) throw new Error("order_not_found");
   const buyerEmail = String(order.customer_email || "").trim();
   if (!buyerEmail || !buyerEmail.includes("@")) return; // tanpa email: WA + panel cukup.
+  // Multi-item order WR: item pertama tetap memakai kunci legacy `wr-cred-email:<order>`
+  // (kompatibel baris prod & order single-item), sedangkan item ke-2+ memakai
+  // `wr-cred-email:<order>:link-<linkId>` agar tidak tertelan oleh item pertama.
+  let linkSuffix = "";
+  if (options.linkId && options.linkId > 0) {
+    const linkScope = await queryFirst(
+      `SELECT COUNT(*) AS n, MIN(id) AS first_id FROM wr_order_links WHERE order_code=?`,
+      orderCode,
+    ).catch(() => null);
+    const totalLinks = Number(linkScope?.n ?? 0);
+    const firstId = Number(linkScope?.first_id ?? 0);
+    if (totalLinks > 1 && firstId > 0 && options.linkId !== firstId) {
+      linkSuffix = `:link-${options.linkId}`;
+    }
+  }
   // Akun diganti WR (order.account_updated) = email BARU dengan kunci per isi
   // (hash), supaya tidak tertahan kunci email pertama; replay isi sama tetap
   // tertahan kunci hash yang sama.
   const idempotencyKey = options.resend
-    ? `wr-cred-email:${orderCode}:${(await sha256Hex(plaintext)).slice(0, 12)}`
-    : `wr-cred-email:${orderCode}`;
+    ? `wr-cred-email:${orderCode}${linkSuffix}:${(await sha256Hex(plaintext)).slice(0, 12)}`
+    : `wr-cred-email:${orderCode}${linkSuffix}`;
   const already = await queryFirst(
     `SELECT id FROM wr_email_forward_log WHERE gmail_message_id=? AND buyer_notified_at IS NOT NULL`,
     idempotencyKey,
@@ -1394,9 +1423,12 @@ export async function deliverWebCredentialViaEmail(
   });
   const sent = await sendForwardEmail({ to: buyerEmail, subject: template.subject, html: template.html, text: template.text });
   await execRun(
-    `INSERT OR IGNORE INTO wr_email_forward_log
+    `INSERT INTO wr_email_forward_log
        (gmail_message_id, wr_invoice, axvara_order_code, kind, buyer_email, buyer_notified_at, channel, error)
-     VALUES (?,?,?,?,?,${sent.ok ? "datetime('now')" : "NULL"},'email-credential',?)`,
+     VALUES (?,?,?,?,?,${sent.ok ? "datetime('now')" : "NULL"},'email-credential',?)
+     ON CONFLICT(gmail_message_id) DO UPDATE SET
+       buyer_notified_at=COALESCE(wr_email_forward_log.buyer_notified_at, excluded.buyer_notified_at),
+       error=CASE WHEN excluded.buyer_notified_at IS NOT NULL THEN NULL ELSE excluded.error END`,
     idempotencyKey, null, orderCode, "credential_ready", buyerEmail,
     sent.ok ? null : String(sent.error || "send_failed"),
   ).catch(() => undefined);

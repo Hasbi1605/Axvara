@@ -126,8 +126,8 @@ export interface GamesListFilters {
   offset?: number;
 }
 
-/** Ekspresi SQL: SKU bisa dijual pembeli saat ini. */
-export const GAMES_SELLABLE_SQL = `(enabled=1 AND supplier_active=1 AND (unlimited_stock=1 OR stock>0))`;
+/** Ekspresi SQL: SKU bisa dijual pembeli saat ini (termasuk stok tak terbatas SK stock=-1). */
+export const GAMES_SELLABLE_SQL = `(enabled=1 AND supplier_active=1 AND (unlimited_stock=1 OR stock=-1 OR stock>0))`;
 
 export interface GamesListPage {
   items: Record<string, unknown>[];
@@ -216,7 +216,7 @@ export async function gamesAdminSyncStatus(db: DatabaseAccess): Promise<GamesSyn
     // "Aktif dijual" yang JUJUR: admin mengaktifkan, supplier aktif, dan ada
     // stok (atau stok tak terbatas). Angka ini yang dipakai UI, bukan `enabled`.
     sellable: rows.filter((row) => Number(row.enabled) === 1 && Number(row.supplier_active) === 1
-      && (Number(row.unlimited_stock) === 1 || Number(row.stock) > 0)).length,
+      && (Number(row.unlimited_stock) === 1 || Number(row.stock) === -1 || Number(row.stock) > 0)).length,
     // Varian yang dinonaktifkan supplier (mis. status "off" massal Sekalipay):
     // satu angka agregat untuk alert, bukan ribuan peringatan per baris.
     supplier_off: rows.filter((row) => Number(row.supplier_active) === 0).length,

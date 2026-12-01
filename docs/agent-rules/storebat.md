@@ -1,5 +1,9 @@
 # Aturan agent — StoreBat / VenteBot (18–19 November 2026)
 
+## Hardening Wave P1 (guard SQL orphan discovery, H-14) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- `src/lib/storebat/orders.ts`: query discovery orphan `processStorebatOrders` kini memvalidasi `json_valid(o.items) AND json_type(o.items)='array'`, `j.type='object'`, non-truthy `unique_units`, serta predikat kelayakan lengkap (SKU/family/kind/product_id/bounds/muse_invite_code) sebelum `ORDER BY o.id LIMIT 8` — mencegah crash `malformed JSON` pada elemen skalar dan starvation `LIMIT 8` oleh order tidak memenuhi syarat.
+
 ## Kurasi & aktivasi 4 produk baru StoreBat (`SB-122`, `SB-148`, `SB-149`, `SB-150`) — 29 November 2026 (lokal, rilis via CI)
 
 - Atas instruksi owner, 4 produk baru StoreBat dipetakan di `src/lib/storebat/families.ts` + salinan terkurasi ID/EN di `src/lib/storebat/copy.ts` dan diaktifkan lewat migrasi data idempoten `drizzle/migrations/0173_storebat_new_products_20261129.sql` (`+drizzle/bootstrap-baseline.json`):

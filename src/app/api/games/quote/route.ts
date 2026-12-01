@@ -55,16 +55,19 @@ export async function POST(req: NextRequest) {
   }
   const db = createDatabaseAccess();
   const product = await db.queryFirst(
-    `SELECT id, buyer_sku_code, product_name, sk_product_name, game_slug, cost, sell_price, supplier,
-            supplier_active, stock, min_order, required_fields_json, enabled
-       FROM games_products WHERE buyer_sku_code=?`,
+    `SELECT gp.id, gp.buyer_sku_code, gp.product_name, gp.sk_product_name, gp.game_slug, gp.cost, gp.sell_price, gp.supplier,
+            gp.supplier_active, gp.stock, gp.min_order, gp.required_fields_json, gp.enabled,
+            COALESCE(gm.hidden, 0) AS game_hidden
+       FROM games_products gp
+       LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
+      WHERE gp.buyer_sku_code=?`,
     buyer_sku_code,
   ).catch(() => null);
   if (product && isGamesNicknameProduct(product)) {
     return NextResponse.json({ error: "not_sellable" }, { status: 409 });
   }
   const contract = product ? parseGamesSkContract(product.required_fields_json) : null;
-  if (!product || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
+  if (!product || Number(product.game_hidden) === 1 || String(product.supplier ?? "") !== "sekalipay" || Number(product.enabled) !== 1
     || Number(product.supplier_active) !== 1 || !(Number(product.stock) === -1 || Number(product.stock) > 0) || Number(product.min_order) !== 1
     || Number(product.cost) <= 0 || Number(product.sell_price) <= 0
     || String(product.game_slug ?? "") !== slug || !contract?.supported) {

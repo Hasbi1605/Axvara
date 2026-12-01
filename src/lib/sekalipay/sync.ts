@@ -195,14 +195,16 @@ function planSkRegistryWrite(
       params: [skVariantId, ...params],
     };
   }
+  const targetProductId = axvaraProductId > 0 ? axvaraProductId : null;
+  const targetVariantId = axvaraVariantId > 0 ? axvaraVariantId : null;
   return {
     sql: `UPDATE sk_products SET
         sk_product_id=?, sk_product_name=?, sk_category=?, sk_variant_name=?,
         sk_price=?, sk_stock=?, sk_order_process=?, sk_seller_note=?,
         sk_description=?, sk_min_order=?, sk_status=?, sk_required_fields=?,
         sk_validation=?,
-        axvara_product_id=COALESCE(sk_products.axvara_product_id, ?),
-        axvara_variant_id=COALESCE(sk_products.axvara_variant_id, ?),
+        axvara_product_id=COALESCE(?, sk_products.axvara_product_id),
+        axvara_variant_id=COALESCE(?, sk_products.axvara_variant_id),
         axvara_sell_price=?,
         last_synced_at=?, updated_at=?
       WHERE sk_variant_id=?
@@ -217,8 +219,24 @@ function planSkRegistryWrite(
              OR sk_description IS NOT ? OR sk_min_order IS NOT ?
              OR sk_status IS NOT ? OR sk_required_fields IS NOT ?
              OR sk_validation IS NOT ?
-             OR axvara_sell_price IS NOT ?)`,
-    params: [...params.slice(0, 15), sellPrice, now, now, skVariantId, markupPercent, markupFixed, ...params.slice(0, 13), sellPrice],
+             OR axvara_sell_price IS NOT ?
+             OR (? IS NOT NULL AND axvara_product_id IS NOT ?)
+             OR (? IS NOT NULL AND axvara_variant_id IS NOT ?))`,
+    params: [
+      ...params.slice(0, 15),
+      sellPrice,
+      now,
+      now,
+      skVariantId,
+      markupPercent,
+      markupFixed,
+      ...params.slice(0, 13),
+      sellPrice,
+      targetProductId,
+      targetProductId,
+      targetVariantId,
+      targetVariantId,
+    ],
   };
 }
 

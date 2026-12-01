@@ -389,12 +389,15 @@ export async function skFetch<T>(path: string, options: SkRequestOptions = {}): 
   try {
     const res = await fetch(url, { method, headers, body: bodyText, signal: controller.signal });
     const json = (await res.json().catch(() => null)) as unknown;
-    if (!res.ok || json == null || typeof json !== "object") {
+    if (!res.ok) {
       const message =
         (json != null && typeof json === "object" && typeof (json as { message?: unknown }).message === "string"
           ? String((json as { message: string }).message)
           : `SK request failed (${res.status})`) || `SK request failed (${res.status})`;
       throw classifySkError(message, res.status, endpoint, json ?? undefined);
+    }
+    if (json == null || typeof json !== "object") {
+      throw new SkNetworkError("sk_network_response_unreadable", endpoint);
     }
     return json as T;
   } catch (error) {

@@ -1,12 +1,24 @@
 import type { DatabaseAccess } from "@/lib/db-access";
 
 /** Expire unpaid checkouts once. Legacy reservations go to manual follow-up;
- * pre-retirement reversals remain frozen and cannot be spent. */
-export async function expirePediaCheckouts(db: DatabaseAccess) {
+ * pre-retirement reversals remain frozen and cannot be spent.
+ * Pass `orderCode` to release a specific canceled/failed checkout immediately
+ * without being starved behind older expired items under LIMIT 5. */
+export async function expirePediaCheckouts(db: DatabaseAccess, orderCode?: string) {
   if (!db.d1 || !db.canSpend(5)) return;
-  const items = await db.queryAll(`SELECT i.order_code FROM pedia_order_items i JOIN orders o ON o.code=i.order_code
+  const targetCode = typeof orderCode === "string" && orderCode.trim() ? orderCode.trim().toUpperCase() : null;
+  const items = targetCode
+    ? await db.queryAll(
+      `SELECT i.order_code FROM pedia_order_items i JOIN orders o ON o.code=i.order_code
+        WHERE i.order_code=? AND i.status IN ('queued','awaiting_payment') AND i.supplier_order_id IS NULL AND i.submit_attempts=0
+          AND o.paid_at IS NULL AND (o.status IN ('kadaluarsa','dibatalkan','batal','expired') OR (o.status='pending' AND datetime(o.expires_at)<=datetime('now')))
+        LIMIT 1`,
+      targetCode,
+    )
+    : await db.queryAll(`SELECT i.order_code FROM pedia_order_items i JOIN orders o ON o.code=i.order_code
     WHERE i.status IN ('queued','awaiting_payment') AND i.supplier_order_id IS NULL AND i.submit_attempts=0
       AND o.paid_at IS NULL AND (o.status IN ('kadaluarsa','dibatalkan','batal','expired') OR (o.status='pending' AND datetime(o.expires_at)<=datetime('now')))
+    ORDER BY i.id ASC
     LIMIT 5`);
   for (const item of items) {
     if (!db.canSpend(5)) return;

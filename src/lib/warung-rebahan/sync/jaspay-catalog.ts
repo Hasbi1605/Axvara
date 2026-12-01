@@ -306,12 +306,15 @@ export async function syncJaspayCatalog(
           const stockChanged = Number(existing.wr_stock ?? -1) !== stock;
           const priceChanged = Number(existing.wr_price ?? -1) !== pkg.price
             || Number(existing.axvara_sell_price ?? -1) !== sellPrice;
+          const storedMarkupPercent = existing.markup_percent ?? null;
+          const storedMarkupFixed = existing.markup_fixed ?? null;
           await db.execRun(
             `UPDATE wr_variants SET wr_variant_name=?, wr_price=?, wr_duration=?,
                wr_stock=?, wr_terms=?, wr_delivery_terms=?, axvara_sell_price=?,
                wr_delivery_class='made_by_order', wr_delivery_source='api', wr_delivery_mode='manual',
                wr_max_quantity=?, last_synced_at=?, updated_at=?
              WHERE wr_variant_id=?
+               AND markup_percent IS ? AND markup_fixed IS ?
                AND (wr_variant_name IS NOT ? OR wr_price IS NOT ? OR wr_duration IS NOT ?
                     OR wr_stock IS NOT ? OR wr_terms IS NOT ? OR wr_delivery_terms IS NOT ? OR axvara_sell_price IS NOT ?
                     OR wr_delivery_class IS NOT 'made_by_order' OR wr_max_quantity IS NOT ?)`,
@@ -326,6 +329,8 @@ export async function syncJaspayCatalog(
             now,
             now,
             variantId,
+            storedMarkupPercent,
+            storedMarkupFixed,
             pkg.packageName,
             pkg.price,
             packageDuration,
@@ -345,6 +350,7 @@ export async function syncJaspayCatalog(
                  duration_value=?, duration_unit=?, duration_label=?,
                  updated_at=datetime('now')
                WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=product_variants.product_id AND archive_parent.archived_at IS NULL) AND id=?
+                 AND NOT EXISTS(SELECT 1 FROM wr_variants mg WHERE mg.wr_variant_id=? AND (mg.markup_percent IS NOT ? OR mg.markup_fixed IS NOT ?))
                  AND (((label IS NULL OR label='' OR label IS ?) AND label IS NOT ?)
                       OR price IS NOT ? OR stock IS NOT ? OR duration_value IS NOT ?
                       OR duration_unit IS NOT ? OR duration_label IS NOT ?)`,
@@ -357,6 +363,9 @@ export async function syncJaspayCatalog(
               duration.unit,
               duration.label || null,
               axId,
+              variantId,
+              storedMarkupPercent,
+              storedMarkupFixed,
               previousSupplierName,
               pkg.packageName,
               sellPrice,
