@@ -119,7 +119,12 @@ function classifyRpcError(err) {
   // gramjs memetakan FLOOD_WAIT_X ke FloodWaitError{seconds}; errorMessage berisi teks manusia.
   if (typeof err.seconds === "number") {
     retryAfter = err.seconds;
-    if (!m) name = /slow/i.test(err.name || "") ? "SLOWMODE_WAIT" : "FLOOD_WAIT";
+    // gramjs memakai errorMessage generik "FLOOD" untuk SlowModeWaitError DAN FloodWaitError:
+    // bedakan dari kelas/pesan agar pemanggil tahu ini "tunggu X dtk", bukan penolakan.
+    if (!m || name === "FLOOD") {
+      const slow = /slow/i.test(`${err.name || ""} ${err.constructor?.name || ""}`) || /in this chat/i.test(String(err.message || ""));
+      name = slow ? "SLOWMODE_WAIT" : "FLOOD_WAIT";
+    }
   }
   return { rpc: name, retryAfter };
 }

@@ -65,6 +65,10 @@ describe("classifyGroupForwardResponse", () => {
       expect(c(409, { rpc })).toEqual({ kind: "stars_balance_low", rpc });
     }
     expect(c(409, { rpc: "MESSAGE_TOO_LONG" })).toEqual({ kind: "soft_fail", rpc: "MESSAGE_TOO_LONG" });
+    // Userbot lama: nama generik gramjs "FLOOD" (slow mode/flood wait) = tunda, bukan gagal.
+    expect(c(409, { rpc: "FLOOD", retryAfter: 9 })).toEqual({ kind: "slowmode", retryAfter: 9 });
+    expect(c(409, { rpc: "FLOOD" })).toEqual({ kind: "slowmode", retryAfter: 60 });
+    expect(c(409, { rpc: "FLOOD", retryAfter: 900 })).toEqual({ kind: "flood_wait", retryAfter: 900 });
     expect(c(409, {})).toEqual({ kind: "soft_fail", rpc: "telegram_rejected" });
     expect(c(429, { error: "rate_limited", retryAfter: 20 })).toEqual({ kind: "rate_limited", retryAfter: 20 });
     expect(c(429, { error: "group_paused", retryAfter: 3600 })).toEqual({ kind: "group_paused", retryAfter: 3600 });

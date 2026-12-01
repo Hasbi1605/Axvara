@@ -28,6 +28,8 @@ export const DISABLE_GROUP_RPCS = new Set([
 ]);
 
 export const GROUP_SOFT_FAIL_DISABLE_AT = 3;
+/** `FLOOD` generik dengan tunggu <= ini = slow mode/tunda per grup, bukan jeda global. */
+export const GROUP_FLOOD_SHORT_WAIT_SEC = 300;
 export const GROUP_RETRY_503_SEC = 300;
 export const GROUP_RETRY_PROXY_SEC = 900;
 
@@ -81,6 +83,12 @@ export function classifyGroupForwardResponse(
     const rpc = sanitizeRpc(data?.rpc);
     if (SWITCH_TO_TEXT_RPCS.has(rpc) && (variant === "forward" || variant === "en")) return { kind: "switch_to_text", rpc };
     if (rpc.startsWith("SLOWMODE_WAIT")) return { kind: "slowmode", retryAfter: retryAfterOf(data, 60) };
+    // Userbot lama meneruskan nama generik gramjs "FLOOD" (slow mode grup ATAU flood wait akun):
+    // tunggu singkat = coba lagi grup itu saja; tunggu panjang = jeda global.
+    if (rpc === "FLOOD") {
+      const wait = retryAfterOf(data, 60);
+      return wait <= GROUP_FLOOD_SHORT_WAIT_SEC ? { kind: "slowmode", retryAfter: wait } : { kind: "flood_wait", retryAfter: wait };
+    }
     if (rpc.startsWith("FLOOD_WAIT")) return { kind: "flood_wait", retryAfter: retryAfterOf(data, 60) };
     if (rpc === "PEER_FLOOD") return { kind: "peer_flood" };
     if (/BALANCE|STARS/.test(rpc)) return { kind: "stars_balance_low", rpc };

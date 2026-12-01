@@ -134,6 +134,26 @@ test("FLOOD_WAIT: retryAfter dari errorMessage maupun FloodWaitError.seconds", a
   }
 });
 
+test("gramjs asli: errorMessage generik FLOOD dibedakan jadi SLOWMODE_WAIT / FLOOD_WAIT", async () => {
+  const telegram = (await import("telegram")).default;
+  const { SlowModeWaitError, FloodWaitError } = telegram.errors;
+  const cases = [
+    [new SlowModeWaitError({ request: {}, capture: 7 }), "SLOWMODE_WAIT", 7],
+    [new FloodWaitError({ request: {}, capture: 42 }), "FLOOD_WAIT", 42],
+  ];
+  for (const [err, rpc, wait] of cases) {
+    assert.equal(err.errorMessage, "FLOOD"); // perilaku gramjs yang memicu bug produksi 30 Nov 2026
+    const { f, read } = setup({ invoke: async () => { throw err; } });
+    await assert.rejects(f.forward(req()), (e) => {
+      assert.equal(e.code, "telegram_rejected");
+      assert.equal(e.rpc, rpc);
+      assert.equal(e.retryAfter, wait);
+      return true;
+    });
+    assert.deepEqual(read().entries, {});
+  }
+});
+
 test("error jaringan/timeout setelah terkirim: pending dipertahankan, percobaan ulang ditolak", async () => {
   let n = 0;
   const { f, read } = setup({ invoke: async () => { n++; throw new Error("Connection closed"); } });
