@@ -193,8 +193,14 @@ describe('channel promo via userbot forward', () => {
     });
     expect(sendMessage).toHaveBeenCalledTimes(1);
 
-    // Kegagalan transport ke-2 langsung menandai unknown (tanpa retry tanpa batas & tanpa direct send).
-    const secondFail = await sendBroadcast('telegram_channel', { ...row, provider_id: first.providerId }, snapshot);
+    // Retry transport ke-2 & ke-3 (jeda 45 dtk, 120 dtk); kegagalan ke-4 baru menandai unknown
+    // (tanpa retry tanpa batas & tanpa direct send).
+    const second = await sendBroadcast('telegram_channel', { ...row, provider_id: first.providerId }, snapshot);
+    expect(second).toMatchObject({ state: 'retry', retryAfter: 45, error: 'telegram_userbot_forward_retry' });
+    const third = await sendBroadcast('telegram_channel', { ...row, provider_id: second.providerId }, snapshot);
+    expect(third).toMatchObject({ state: 'retry', retryAfter: 120, error: 'telegram_userbot_forward_retry' });
+    expect(JSON.parse(third.providerId!)).toMatchObject({ forwardRetryCount: 3 });
+    const secondFail = await sendBroadcast('telegram_channel', { ...row, provider_id: third.providerId }, snapshot);
     expect(secondFail).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
     expect(JSON.parse(secondFail.providerId!)).toMatchObject({
       channelChatId: CHANNEL_ID,
@@ -213,6 +219,7 @@ describe('channel promo via userbot forward', () => {
     expect(recovered.state).toBe('sent');
     expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('outcomeDetail');
     expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('forwardRetryUsed');
+    expect(JSON.parse(recovered.providerId!)).not.toHaveProperty('forwardRetryCount');
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(getChat).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body)).idempotencyKey)
@@ -307,7 +314,13 @@ describe('channel promo via userbot forward', () => {
     expect(rRetry).toMatchObject({ state: 'retry', retryAfter: 15, error: 'telegram_userbot_forward_retry' });
     expect(JSON.parse(rRetry.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout', forwardRetryUsed: true });
 
-    const rTimeout = await sendBroadcast('telegram_channel', { ...row, provider_id: rRetry.providerId }, snapshot);
+    // Penanda lama (forwardRetryUsed tanpa count) dihitung 1 retry; habiskan sisa jadwal (45, 120 dtk).
+    const legacy = JSON.stringify({ ...JSON.parse(rRetry.providerId!), forwardRetryCount: undefined });
+    const r2 = await sendBroadcast('telegram_channel', { ...row, provider_id: legacy }, snapshot);
+    expect(r2).toMatchObject({ state: 'retry', retryAfter: 45 });
+    const r3 = await sendBroadcast('telegram_channel', { ...row, provider_id: r2.providerId }, snapshot);
+    expect(r3).toMatchObject({ state: 'retry', retryAfter: 120 });
+    const rTimeout = await sendBroadcast('telegram_channel', { ...row, provider_id: r3.providerId }, snapshot);
     expect(rTimeout).toMatchObject({ state: 'unknown', error: 'telegram_userbot_outcome_unknown' });
     expect(JSON.parse(rTimeout.providerId!)).toMatchObject({ outcomeDetail: 'fetch_timeout', forwardRetryUsed: true });
 

@@ -36,8 +36,10 @@ type PromoProgress = {
   buttonsFailed?: boolean;
   /** Diagnostik hop kegagalan saat state=unknown (mis. fetch_timeout, proxy_502, missing_message_id). */
   outcomeDetail?: string;
-  /** Penanda retry otomatis 1x untuk kegagalan transport /tgu/forward (aman karena idempotencyKey sama). */
+  /** Penanda retry otomatis untuk kegagalan transport /tgu/forward (aman karena idempotencyKey sama). */
   forwardRetryUsed?: boolean;
+  /** Jumlah retry transport yang sudah dipakai (1 Des 2026: maks USERBOT_FORWARD_RETRY_SCHEDULE_SEC.length). */
+  forwardRetryCount?: number;
 };
 
 function parsePromoProgress(raw?: string | null): PromoProgress {
@@ -60,6 +62,9 @@ function parsePromoProgress(raw?: string | null): PromoProgress {
       ...(parsed.buttonsFailed === true ? { buttonsFailed: true } : {}),
       ...(outcomeDetail ? { outcomeDetail } : {}),
       ...(parsed.forwardRetryUsed === true ? { forwardRetryUsed: true } : {}),
+      ...(typeof parsed.forwardRetryCount === 'number' && Number.isInteger(parsed.forwardRetryCount) && parsed.forwardRetryCount > 0
+        ? { forwardRetryCount: parsed.forwardRetryCount }
+        : {}),
     };
   } catch {
     return { photoId: null, sentChunks: 0 };
@@ -128,6 +133,12 @@ export const TELEGRAM_SAME_CHAT_PACE_MS = 300;
 
 export const USERBOT_FORWARD_TIMEOUT_MS = 12_000;
 export const USERBOT_FORWARD_RETRY_AFTER_SEC = 15;
+/**
+ * Jeda retry otomatis kegagalan transport Pages -> VPS (`fetch_timeout`/`fetch_error`, belum ada
+ * respons HTTP). Insiden Pedia 15.01 WIB 29 Nov & 1 Des 2026: dua timeout beruntun tidak pernah
+ * sampai VPS, padahal userbot sehat. Kunci idempotensi sama -> aman dari dobel post.
+ */
+export const USERBOT_FORWARD_RETRY_SCHEDULE_SEC = [USERBOT_FORWARD_RETRY_AFTER_SEC, 45, 120] as const;
 const STAGING_CHAT_ID_PATTERN = /^-100\d{5,20}$/;
 const CHANNEL_NUMERIC_ID_PATTERN = /^-100\d{5,20}$/;
 // Status proxy yang BERARTI userbot pasti tidak memposting apa pun, sehingga
@@ -234,15 +245,17 @@ async function sendChannelPromoViaUserbot(
       progress.outcomeDetail = timedOut || name === 'TimeoutError' || name === 'AbortError' || /timeout|abort/i.test(msg)
         ? 'fetch_timeout'
         : 'fetch_error';
-      if (!progress.forwardRetryUsed) {
+      const used = progress.forwardRetryCount ?? (progress.forwardRetryUsed ? 1 : 0);
+      if (used < USERBOT_FORWARD_RETRY_SCHEDULE_SEC.length) {
         // Kunci idempotensi (stagingMessageId sama) persisten di state.json VPS:
-        // 1x retry otomatis di isolate/koneksi baru aman dari dobel posting
+        // retry otomatis di isolate/koneksi baru aman dari dobel posting
         // (belum sampai VPS -> forward 1x; sudah done -> replay 200; pending -> 502 unknown).
         progress.forwardRetryUsed = true;
+        progress.forwardRetryCount = used + 1;
         return {
           outcome: {
             state: 'retry',
-            retryAfter: USERBOT_FORWARD_RETRY_AFTER_SEC,
+            retryAfter: USERBOT_FORWARD_RETRY_SCHEDULE_SEC[used],
             error: 'telegram_userbot_forward_retry',
             providerId: serializePromoProgress(progress),
           },
@@ -269,6 +282,7 @@ async function sendChannelPromoViaUserbot(
     }
     delete progress.outcomeDetail;
     delete progress.forwardRetryUsed;
+    delete progress.forwardRetryCount;
     progress.channelMessageId = channelMessageId;
     progress.sentChunks = 1;
     progress.lastMessageId = channelMessageId;
