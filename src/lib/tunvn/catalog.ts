@@ -145,7 +145,7 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
     }
 
     const variantBySource = new Map(accountVariants.map(v => [Number(v.tunvn_source_product_id), v]));
-    const mirroredIds = new Set(mirrors.map(m => Number(m.supplier_product_id)));
+    const plannedIds = new Set(plans.flatMap(plan => plan.members.map(m => Number(m.mirror.supplier_product_id))));
     const inserts: Row[] = [];
     const updates: Row[] = [];
     for (const plan of plans) {
@@ -162,9 +162,9 @@ export async function publishTunvnCatalog(db: DatabaseAccess, idrPerUsdt: number
           updates.push({ vid: Number(existing.id), price, stock, admin_price: existing.tunvn_admin_price_idr ?? null, markup: member.markup, cas: 1 });
         }
       }
-      // Varian akun yang mirror-nya hilang tetap ada (histori) tetapi stok 0.
+      // Varian akun yang mirror-nya hilang/dikecualikan tetap ada (histori) tetapi stok 0.
       for (const variant of accountVariants) {
-        if (Number(variant.product_id) !== Number(plan.productId) || mirroredIds.has(Number(variant.tunvn_source_product_id))) continue;
+        if (Number(variant.product_id) !== Number(plan.productId) || plannedIds.has(Number(variant.tunvn_source_product_id))) continue;
         updates.push({ vid: Number(variant.id), price: Number(variant.price), stock: 0, admin_price: variant.tunvn_admin_price_idr ?? null, markup: 0, cas: 0 });
       }
     }

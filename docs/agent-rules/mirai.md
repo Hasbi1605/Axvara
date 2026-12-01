@@ -3,8 +3,8 @@
 ## Perubahan grup paket dan batas jumlah — 30 November 2026 (rilis via CI)
 
 - Untuk SKU `MR-<package_code>` yang sudah terikat, mirror tetap merujuk induk aktual. Bila grup supplier menghasilkan family berbeda, proyeksikan stok nol dan jangan membuat produk pengganti, mengubah saklar admin, atau memindah varian. Sync memulihkan stok mengikuti feed jika family cocok kembali.
-- Proyeksikan stok nol juga bila rentang jumlah supplier, batas admin, dan batas checkout 1–100 tidak beririsan. Pertahankan batas lokal saat tidak ada jumlah yang valid; jangan membulatkan minimum supplier turun agar tampak bisa dijual.
-- Sebelum POST pertama atau replay setelah GET 404, cek family live terhadap snapshot. Family berubah → `needs_admin/source_changed`, tanpa POST. GET yang menemukan pembelian lama tetap diproses sebelum cek ini. Tidak mengubah kunci idempotensi atau membuka Retry baru.
+- Proyeksikan stok nol juga bila rentang jumlah supplier, batas admin, dan batas checkout 1–100 tidak beririsan, atau bila batas jumlah mirror/tersimpan non-integer/tidak valid (termasuk `min_qty > 100`). Pertahankan batas integer lokal yang aman terhadap constraint DB (`min_qty >= 1`, `max_qty <= 100`) saat tidak ada jumlah yang valid; jangan membulatkan minimum supplier turun agar tampak bisa dijual.
+- Sebelum POST pertama atau replay setelah GET 404, cek family live terhadap snapshot. Family berubah → `needs_admin/source_changed`, tanpa POST. GET yang menemukan pembelian lama tetap diproses sebelum cek ini. Saat cek `/packages` untuk replay gagal: error non-ambigu (`config`/`http_error`) atau error ambigu melewati batas 24 jam dari `request_sent_at` langsung naik ke `needs_admin/package_unavailable` (tidak mengulang selamanya); error ambigu dalam 24 jam meneruskan `Retry-After` ke `deferRetry`. Tidak mengubah kunci idempotensi atau membuka Retry baru.
 
 ## Perbaikan audit H2 — 21 November 2026 (lokal)
 

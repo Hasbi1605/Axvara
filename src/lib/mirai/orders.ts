@@ -497,8 +497,14 @@ async function processLink(db: DatabaseAccess, id: number, deadlineMs = Infinity
     const pkgsRes = await fetchMiraiPackages();
     if (pkgsRes.kind !== "ok") {
       if (pkgsRes.kind === "ambiguous" && pkgsRes.reason === "http_429") rateLimited = true;
-      if (link.request_sent_at) await deferRetry(db, link);
-      else await settle(db, link, "needs_admin", "package_unavailable");
+      const expired = link.request_sent_at
+        ? Date.now() - Date.parse(String(link.request_sent_at)) > 86_400_000
+        : false;
+      if (link.request_sent_at && pkgsRes.kind === "ambiguous" && !expired) {
+        await deferRetry(db, link, pkgsRes.retryAfterSeconds);
+      } else {
+        await settle(db, link, "needs_admin", "package_unavailable");
+      }
       return { claimed: true, rateLimited };
     }
     const pkg = pkgsRes.data.find((p) => p.code === link.package_code);

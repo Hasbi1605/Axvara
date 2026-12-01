@@ -69,10 +69,18 @@ export async function projectMiraiCatalog(db: DatabaseAccess, fx: number) {
     const groupMatches = m.v_id == null || m.v_family === family.key;
     // Supplier [min,max] must gate checkout: never allow a quantity the supplier
     // rejects post-payment, while preserving a stricter admin cap already stored.
-    const currentMin = Number(m.v_min_qty ?? 1), currentMax = Number(m.v_max_qty ?? 100);
-    const lower = Math.max(currentMin, Number(m.min_quantity ?? 1));
-    const upper = Math.min(currentMax, Number(m.max_quantity ?? 100), 100);
-    const orderable = lower <= upper && groupMatches;
+    const rawCurrentMin = m.v_id == null || m.v_min_qty == null ? null : Number(m.v_min_qty);
+    const rawCurrentMax = m.v_id == null || m.v_max_qty == null ? null : Number(m.v_max_qty);
+    const currentMin = rawCurrentMin != null && Number.isSafeInteger(rawCurrentMin) && rawCurrentMin >= 1 ? rawCurrentMin : 1;
+    const currentMax = rawCurrentMax != null && Number.isSafeInteger(rawCurrentMax) && rawCurrentMax >= 1 ? Math.min(100, rawCurrentMax) : 100;
+    const supplierMin = m.min_quantity == null ? 1 : Number(m.min_quantity);
+    const supplierMax = m.max_quantity == null ? 100 : Number(m.max_quantity);
+    const supplierValid =
+      Number.isSafeInteger(supplierMin) && supplierMin >= 1 &&
+      Number.isSafeInteger(supplierMax) && supplierMax >= supplierMin;
+    const lower = Math.max(currentMin, supplierMin);
+    const upper = Math.min(currentMax, supplierMax, 100);
+    const orderable = supplierValid && currentMin <= currentMax && lower <= upper && groupMatches;
     const minQty = orderable ? lower : currentMin, maxQty = orderable ? upper : currentMax;
     const stock = mirrorActive === 1 && orderable ? (Number(m.unlimited) === 1 ? -1 : Math.max(0, Number(m.remaining_today ?? 0))) : 0;
     const sortOrder = miraiVariantSortOrder(m.quota_tokens, m.duration_seconds);

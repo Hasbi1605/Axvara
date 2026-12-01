@@ -66,6 +66,23 @@ it.each([{min:101,max:200,adminMin:1,adminMax:100},{min:1,max:5,adminMin:8,admin
   expect(f.sql.prepare("SELECT stock,min_qty,max_qty,is_active FROM product_variants WHERE sku='MR-GPT_10M'").get()).toEqual({stock:0,min_qty:adminMin,max_qty:adminMax,is_active:1});
 });
 
+it("fails closed with valid integer bounds when local min_qty exceeds 100 or mirrored bounds are non-integer", async () => {
+  const db = createDatabaseAccess(f.db);
+  await publishMiraiCatalog(db, 16000, { force: true });
+  const { projectMiraiCatalog } = await import("@/lib/mirai/catalog");
+  f.sql.exec("UPDATE product_variants SET is_active=1, min_qty=120, max_qty=NULL WHERE sku='MR-GPT_10M'");
+  expect(await projectMiraiCatalog(db, 16000)).toMatchObject({ ok: true });
+  expect(f.sql.prepare("SELECT stock, min_qty, max_qty FROM product_variants WHERE sku='MR-GPT_10M'").get()).toEqual({
+    stock: 0, min_qty: 120, max_qty: 100,
+  });
+  f.sql.exec("UPDATE product_variants SET min_qty=2, max_qty=10, stock=-1 WHERE sku='MR-GPT_10M'");
+  f.sql.exec("UPDATE mirai_packages SET min_quantity=1.5, max_quantity=5 WHERE package_code='GPT_10M'");
+  expect(await projectMiraiCatalog(db, 16000)).toMatchObject({ ok: true });
+  expect(f.sql.prepare("SELECT stock, min_qty, max_qty FROM product_variants WHERE sku='MR-GPT_10M'").get()).toEqual({
+    stock: 0, min_qty: 2, max_qty: 10,
+  });
+});
+
 it("creates inactive products/variants, copies image once, and never overwrites admin copy/state", async () => {
   f.sql.exec(
     "INSERT INTO products(name,slug,price,image_url,is_active) VALUES('Ref GPT','chatgpt-plus-1-bulan',10000,'/r2/gpt.webp',0)",

@@ -2,7 +2,7 @@
 
 ## Semua keluarga non-Muse setelah ganti slug — 30 November 2026 (rilis via CI)
 
-- Publisher mencari `products.tunvn_family`, bukan URL; jika key ganda, laporkan `ambiguous_family_owner`. Slug hanya untuk membuat URL baru dan mencari gambar. Varian baru dipasang menurut family serta ID induk jika sudah ada. Dua family dengan nama sama mendapat URL berbeda; slug lama ChatGPT yang dipakai ulang bukan alasan untuk menonaktifkan produk itu.
+- Publisher mencari `products.tunvn_family`, bukan URL; jika key ganda, laporkan `ambiguous_family_owner`. Slug hanya untuk membuat URL baru dan mencari gambar. Varian baru dipasang menurut family serta ID induk jika sudah ada. Dua family dengan nama sama mendapat URL berbeda; slug lama ChatGPT yang dipakai ulang bukan alasan untuk menonaktifkan produk itu. Penolan stok varian yang hilang memakai himpunan ID hasil `plans` (bukan tabel mirror mentah), sehingga produk yang dikecualikan seperti `#60` tetap dinolkan bila pernah menempel pada induk aktif.
 - Order baru web/Telegram dengan ID sumber akun atau SKU TUNVN otomatis yang dicadangkan wajib memiliki identitas kanonis dan modal positif. Tolak sebelum stok direservasi bila salah satunya hilang. Varian manual biasa tidak berubah; tidak ada backfill order lama.
 - Snapshot D1 baca-saja 30 November: 24 varian akun non-Muse yang dipetakan mempunyai SKU, induk mirror dan family sesuai identitas sumber; enam varian dengan induk/varian aktif dan stok bukan nol semuanya punya modal. Ini pemeriksaan katalog, bukan rekonsiliasi transaksi pelanggan.
 

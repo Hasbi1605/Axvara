@@ -428,6 +428,47 @@ it("does not replay after a lookup miss if the package now belongs to a differen
   expect(link()).toMatchObject({status:"needs_admin",last_error:"source_changed",attempt_count:1});
 });
 
+it("escalates replay on definitive /packages errors and honors Retry-After / 24h cap on ambiguous /packages errors", async () => {
+  insertTestOrder(f.sql, orderCode, { status: "lunas", channel: "web", items: [item()] });
+  timeoutPost = true;
+  await tick();
+  const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+
+  // Ambiguous 429 on /packages during replay honors Retry-After and stops before POST.
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (new URL(String(url)).pathname.endsWith("/packages")) {
+      return new Response("slow down", { status: 429, headers: { "retry-after": "180" } });
+    }
+    return baseFetch(url, init);
+  });
+  due();
+  await tick();
+  expect(buys()).toHaveLength(1);
+  const deferred = link()!;
+  expect(deferred).toMatchObject({ status: "pending", last_error: "retry_same_external_id", attempt_count: 1 });
+  const delaySec = (Date.parse(`${String(deferred.next_attempt_at).replace(" ", "T")}Z`) - Date.now()) / 1000;
+  expect(delaySec).toBeGreaterThan(150);
+
+  // Ambiguous /packages error after 24h escalates to needs_admin instead of looping forever.
+  f.sql.exec("UPDATE mirai_order_links SET request_sent_at=datetime('now','-25 hours')");
+  due();
+  await tick();
+  expect(link()).toMatchObject({ status: "needs_admin", last_error: "package_unavailable", attempt_count: 1 });
+
+  // Definitive config error (401) on /packages during replay immediately escalates without looping.
+  f.sql.exec("UPDATE mirai_order_links SET status='pending', last_error=NULL, request_sent_at=datetime('now','-5 minutes')");
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (new URL(String(url)).pathname.endsWith("/packages")) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    return baseFetch(url, init);
+  });
+  due();
+  await tick();
+  expect(buys()).toHaveLength(1);
+  expect(link()).toMatchObject({ status: "needs_admin", last_error: "package_unavailable", attempt_count: 1 });
+});
+
 it("checks Mirai balance in USDT (never VND) against MIRAI_BALANCE_ALERT_USDT=5", async () => {
   expect(MIRAI_BALANCE_ALERT_USDT).toBe(5);
   balanceVnd = 104_000; // 104000 / 26000 = 4 USDT < 5 USDT

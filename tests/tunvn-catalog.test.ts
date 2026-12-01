@@ -124,6 +124,15 @@ describe("publishTunvnCatalog", () => {
     const rows=fx.sql.prepare(`SELECT v.tunvn_source_product_id sid,p.tunvn_family family,p.is_active active FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.tunvn_source_product_id>=900 ORDER BY sid`).all();
     expect(rows).toEqual(Array.from({length:9},(_,i)=>({sid:900+i,family:`p${900+i}`,active:0})));
   });
+
+  it("still zeroes stock on an excluded #60 variant attached to a published TUNVN parent", async () => {
+    supplier([upstreamProduct(44), upstreamProduct(60, { name: "API TEST", stock: 99 })]);
+    await publishTunvnCatalog(db(), RATE);
+    const capcut = fx.sql.prepare("SELECT id FROM products WHERE tunvn_family='capcut'").get() as { id: number };
+    fx.sql.prepare("INSERT INTO product_variants(product_id,sku,label,price,stock,is_active,tunvn_source_product_id) VALUES(?,'TUNVN-60','Test',1000,9,0,60)").run(capcut.id);
+    expect(await publishTunvnCatalog(db(), RATE)).toMatchObject({ ok: true });
+    expect(fx.sql.prepare("SELECT stock FROM product_variants WHERE sku='TUNVN-60'").get()).toEqual({ stock: 0 });
+  });
   it("keeps renamed Muse ownership for existing and new accounts, Buff and admin metadata", async () => {
     supplier([upstreamProduct(111), upstreamProduct(97)]);
     await publishTunvnCatalog(db(), RATE);
