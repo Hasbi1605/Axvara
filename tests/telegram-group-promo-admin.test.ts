@@ -209,4 +209,34 @@ describe("/api/admin/telegram/group-promo", () => {
     expect((await post({ action: "update_group", id, paid_stars: 0 })).status).toBe(200);
     expect(groups()[0].paid_stars).toBe(0);
   });
+
+  it("update_group sets cta_channel (0/1/boolean) and GET returns it", async () => {
+    const r = addRow("-1001111111", "Alpha");
+    const id = Number(r.lastInsertRowid);
+    expect(groups()[0].cta_channel).toBe(1);
+    expect((await post({ action: "update_group", id, cta_channel: false })).status).toBe(200);
+    expect(groups()[0].cta_channel).toBe(0);
+    expect((await post({ action: "update_group", id, cta_channel: 1 })).status).toBe(200);
+    expect(groups()[0].cta_channel).toBe(1);
+    expect((await post({ action: "update_group", id, cta_channel: 0 })).status).toBe(200);
+    expect(groups()[0].cta_channel).toBe(0);
+    for (const bad of [2, "0", null]) expect((await post({ action: "update_group", id, cta_channel: bad })).status).toBe(400);
+    expect(groups()[0].cta_channel).toBe(0);
+    const got = await (await get()).json() as { groups: { id: number; cta_channel: number }[] };
+    expect(got.groups.find((g) => g.id === id)?.cta_channel).toBe(0);
+  });
+
+  it("update_group sets custom_emoji (0/1/boolean) and GET returns it", async () => {
+    const r = addRow("-1001111111", "Alpha");
+    const id = Number(r.lastInsertRowid);
+    expect(groups()[0].custom_emoji).toBe(1);
+    expect((await post({ action: "update_group", id, custom_emoji: false })).status).toBe(200);
+    expect(groups()[0].custom_emoji).toBe(0);
+    expect((await post({ action: "update_group", id, custom_emoji: 1 })).status).toBe(200);
+    expect(groups()[0].custom_emoji).toBe(1);
+    for (const bad of [2, "0", null]) expect((await post({ action: "update_group", id, custom_emoji: bad })).status).toBe(400);
+    await post({ action: "update_group", id, custom_emoji: 0 });
+    const got = await (await get()).json() as { groups: { id: number; custom_emoji: number }[] };
+    expect(got.groups.find((g) => g.id === id)?.custom_emoji).toBe(0);
+  });
 });

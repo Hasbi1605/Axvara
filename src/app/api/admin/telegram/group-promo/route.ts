@@ -68,6 +68,8 @@ const updateGroupSchema = z.object({
   enabled: z.boolean().optional(),
   notes: z.string().trim().max(200).nullable().optional(),
   paid_stars: z.number().int().min(0).max(GROUP_PROMO_PAID_STARS_MAX).optional(),
+  cta_channel: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
+  custom_emoji: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
 }).strict();
 
 const removeGroupSchema = z.object({
@@ -94,7 +96,7 @@ async function loadState(db: DatabaseAccess, now = new Date()) {
   const [groups, counts, recent] = await Promise.all([
     db.queryAll(
       `SELECT g.id, g.chat_id, g.username, g.title, g.mode, g.enabled, g.notes, g.last_sent_at, g.last_status,
-              g.last_error, g.consecutive_failures, g.deleted_count, g.disabled_reason, g.auto_switched_at, g.paid_stars,
+              g.last_error, g.consecutive_failures, g.deleted_count, g.disabled_reason, g.auto_switched_at, g.paid_stars, g.cta_channel, g.custom_emoji,
               (SELECT COUNT(*) FROM telegram_promo_group_deliveries d WHERE d.group_id=g.id AND d.status='sent') AS sent_total,
               (SELECT COUNT(*) FROM telegram_promo_group_deliveries d WHERE d.group_id=g.id AND d.status IN ('failed','unknown')) AS failed_total
          FROM telegram_promo_groups g ORDER BY g.enabled DESC, g.id`,
@@ -209,8 +211,8 @@ export async function POST(request: NextRequest) {
   if (action === "update_group") {
     const parsed = updateGroupSchema.safeParse(raw);
     if (!parsed.success) return invalid("Data grup tidak valid.");
-    const { id, mode, enabled, notes, paid_stars: paidStars } = parsed.data;
-    if (mode === undefined && enabled === undefined && notes === undefined && paidStars === undefined) return invalid("Tidak ada perubahan.");
+    const { id, mode, enabled, notes, paid_stars: paidStars, cta_channel: ctaChannel, custom_emoji: customEmoji } = parsed.data;
+    if (mode === undefined && enabled === undefined && notes === undefined && paidStars === undefined && ctaChannel === undefined && customEmoji === undefined) return invalid("Tidak ada perubahan.");
     const group = await db.queryFirst(`SELECT id FROM telegram_promo_groups WHERE id=?`, id);
     if (!group) return json({ error: "Grup tidak ditemukan." }, 404);
     const sets: string[] = ["updated_at=?"];
@@ -218,6 +220,8 @@ export async function POST(request: NextRequest) {
     if (mode !== undefined) { sets.push("mode=?"); params.push(mode); }
     if (notes !== undefined) { sets.push("notes=?"); params.push(notes || null); }
     if (paidStars !== undefined) { sets.push("paid_stars=?"); params.push(paidStars); }
+    if (ctaChannel !== undefined) { sets.push("cta_channel=?"); params.push(ctaChannel === true || ctaChannel === 1 ? 1 : 0); }
+    if (customEmoji !== undefined) { sets.push("custom_emoji=?"); params.push(customEmoji === true || customEmoji === 1 ? 1 : 0); }
     if (enabled === true) sets.push("enabled=1", "disabled_reason=NULL", "consecutive_failures=0");
     if (enabled === false) { sets.push("enabled=0", "disabled_reason=?"); params.push("admin"); }
     const d1 = db.getD1()!;

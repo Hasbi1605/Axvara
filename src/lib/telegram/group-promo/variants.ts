@@ -193,8 +193,27 @@ export function fitVisible(html: string, maxVisible: number = TELEGRAM_MESSAGE_M
 // ---------------------------------------------------------------------------
 
 /** Baris ajakan untuk varian teks: mention (tanpa link) agar lolos grup yang melarang link. */
-export function textCta(links: VariantLinks = defaultLinks()): string {
-  return `\n\n🛒 Order: @${links.botUsername}\n📢 Channel: @${links.channelUsername}`;
+export type CtaOptions = { includeChannel: boolean; plainEmoji?: boolean };
+const WITH_CHANNEL: CtaOptions = { includeChannel: true };
+
+/** `includeChannel=false`: hanya baris bot (grup yang menghapus teks promo channel). */
+export function textCta(links: VariantLinks = defaultLinks(), options: CtaOptions = WITH_CHANNEL): string {
+  const bot = `\n\n🛒 Order: @${links.botUsername}`;
+  return options.includeChannel ? `${bot}\n📢 Channel: @${links.channelUsername}` : bot;
+}
+
+/** Ganti `<tg-emoji>` dengan emoji biasa (fallback di dalam tag). */
+export function plainEmojiHtml(html: string): string {
+  return html.replace(/<tg-emoji\b[^>]*>([\s\S]*?)<\/tg-emoji>/gi, "$1");
+}
+
+/** Varian tanpa channel: buang baris isi yang menyebut kata "channel" atau @mention channel. */
+function stripChannelMentions(html: string, links: VariantLinks): string {
+  const mention = `@${links.channelUsername}`.toLowerCase();
+  return html
+    .split("\n")
+    .filter((line) => !/\bchannel\b/i.test(line) && !line.toLowerCase().includes(mention))
+    .join("\n");
 }
 
 /** Baris ajakan EN dengan link (tombol hilang pada forward drop_author). */
@@ -217,9 +236,11 @@ function stripLinks(html: string): string {
  * Varian ID `text`: tanpa `<a>`/URL, tag `<b>`, `<i>`, `<tg-emoji>` dipertahankan,
  * ditutup baris mention Bot + Channel. Panjang terlihat dijaga <= 4096.
  */
-export function toTextVariant(html: string, links: VariantLinks = defaultLinks()): string {
-  const cta = textCta(links);
-  return fitVisible(stripLinks(html), TELEGRAM_MESSAGE_MAX_CHARS - telegramVisibleLength(cta)) + cta;
+export function toTextVariant(html: string, links: VariantLinks = defaultLinks(), options: CtaOptions = WITH_CHANNEL): string {
+  const cta = textCta(links, options);
+  let body = options.includeChannel ? stripLinks(html) : stripChannelMentions(stripLinks(html), links);
+  if (options.plainEmoji) body = plainEmojiHtml(body);
+  return fitVisible(body, TELEGRAM_MESSAGE_MAX_CHARS - telegramVisibleLength(cta)) + cta;
 }
 
 /**
@@ -258,8 +279,9 @@ export function buildEnglishTextVariant(
   fx: FxSnapshot | null | undefined,
   links: VariantLinks = defaultLinks(),
   nowMs?: number,
+  options: CtaOptions = WITH_CHANNEL,
 ): string | null {
-  const cta = textCta(links);
+  const cta = textCta(links, options);
   const body = toEnglish(html, fx, { reserve: telegramVisibleLength(cta), nowMs });
-  return body == null ? null : toTextVariant(body, links);
+  return body == null ? null : toTextVariant(body, links, options);
 }

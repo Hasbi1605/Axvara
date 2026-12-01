@@ -27,6 +27,8 @@ interface PromoGroup {
   disabled_reason: string | null;
   auto_switched_at: string | null;
   paid_stars?: number;
+  cta_channel?: number | boolean;
+  custom_emoji?: number | boolean;
   sent_total?: number;
   failed_total?: number;
 }
@@ -89,6 +91,8 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "inactive", label: "Nonaktif" }, { key: "problem", label: "Bermasalah" },
 ];
 
+const isCtaChannel = (g: PromoGroup) => g.cta_channel === undefined || g.cta_channel === true || Number(g.cta_channel) === 1;
+const isCustomEmoji = (g: PromoGroup) => g.custom_emoji === undefined || g.custom_emoji === true || Number(g.custom_emoji) === 1;
 const isEnabled = (g: PromoGroup) => g.enabled === true || Number(g.enabled) === 1;
 const isProblem = (g: PromoGroup) =>
   Boolean(g.disabled_reason) || g.last_status === "failed" || g.last_status === "unknown" ||
@@ -422,6 +426,20 @@ export default function GroupPromoManager() {
                         onBlur={() => commitStars(g)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitStars(g); } }} />
                     </Label>
+                    <div className="grid gap-1">
+                      <div className="flex items-center gap-2">
+                        <Switch aria-label={`Sebut channel di versi teks untuk ${g.title}`} checked={isCtaChannel(g)} disabled={busy}
+                          onCheckedChange={(checked) => void mutate(`cta-${g.id}`, { action: "update_group", id: g.id, cta_channel: checked }, `Sebut channel ${g.title} ${checked ? "dinyalakan" : "dimatikan"}.`)} />
+                        <span className="text-xs text-admin-muted">Sebut channel di versi teks</span>
+                      </div>
+                      <span className="text-xs text-admin-muted">Matikan bila bot grup menghapus teks yang mempromosikan channel (mode teks saja).</span>
+                      <div className="flex items-center gap-2">
+                        <Switch aria-label={`Emoji animasi di versi teks untuk ${g.title}`} checked={isCustomEmoji(g)} disabled={busy}
+                          onCheckedChange={(checked) => void mutate(`emoji-${g.id}`, { action: "update_group", id: g.id, custom_emoji: checked }, `Emoji animasi ${g.title} ${checked ? "dinyalakan" : "dimatikan"}.`)} />
+                        <span className="text-xs text-admin-muted">Emoji animasi di versi teks</span>
+                      </div>
+                      <span className="text-xs text-admin-muted">Matikan bila bot grup menghapus pesan ber-custom emoji (mode teks saja).</span>
+                    </div>
                     <div className="flex items-center gap-2">
                       <Switch aria-label={`Aktifkan ${g.title}`} checked={isEnabled(g)} disabled={busy}
                         onCheckedChange={(checked) => void mutate(`enabled-${g.id}`, { action: "update_group", id: g.id, enabled: checked }, `${g.title} ${checked ? "diaktifkan" : "dinonaktifkan"}.`)} />

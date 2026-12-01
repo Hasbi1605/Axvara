@@ -98,6 +98,28 @@ describe("GroupPromoManager", () => {
     expect(posts[0]).toMatchObject({ action: "save_config", dailyStarsCap: 20, minGapSec: 60 });
   });
 
+  it("toggles cta_channel per group via the switch", async () => {
+    const posts = stubFetch();
+    const user = userEvent.setup();
+    render(<GroupPromoManager />);
+    await screen.findByTestId("group-1");
+    const sw = screen.getByRole("switch", { name: "Sebut channel di versi teks untuk Grup Satu" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    await user.click(sw);
+    await waitFor(() => expect(posts).toEqual([{ action: "update_group", id: 1, cta_channel: false }]));
+  });
+
+  it("toggles custom_emoji per group via its own switch", async () => {
+    const posts = stubFetch();
+    const user = userEvent.setup();
+    render(<GroupPromoManager />);
+    await screen.findByTestId("group-1");
+    const sw = screen.getByRole("switch", { name: "Emoji animasi di versi teks untuk Grup Satu" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    await user.click(sw);
+    await waitFor(() => expect(posts).toEqual([{ action: "update_group", id: 1, custom_emoji: false }]));
+  });
+
   it("posts pause with chosen hours", async () => {
     const posts = stubFetch();
     const user = userEvent.setup();

@@ -215,6 +215,43 @@ describe("build English variants", () => {
   });
 });
 
+describe("no-channel text variants (includeChannel=false)", () => {
+  const off = { includeChannel: false };
+  it("textCta keeps only the bot line; default unchanged", () => {
+    expect(textCta(undefined, off)).toBe("\n\n🛒 Order: @Axvara_bot");
+    expect(textCta(undefined, { includeChannel: true })).toBe("\n\n🛒 Order: @Axvara_bot\n📢 Channel: @axvaratech");
+  });
+
+  it("toTextVariant / en_text end with the bot line only and drop channel mentions from the body", () => {
+    const html = "<b>PROMO</b>\n📢 Join Channel kami @axvaratech\n✅ Netflix Premium — Rp20.500";
+    const id = toTextVariant(html, undefined, off);
+    expect(id.endsWith("\n\n🛒 Order: @Axvara_bot")).toBe(true);
+    expect(id).toContain("Netflix Premium");
+    expect(id).not.toMatch(/channel|axvaratech/i);
+    const en = buildEnglishTextVariant(html, fx(), undefined, NOW, off) as string;
+    expect(en.endsWith("\n\n🛒 Order: @Axvara_bot")).toBe(true);
+    expect(en).toContain("$1.28");
+    expect(en).not.toMatch(/channel|axvaratech/i);
+    expect(toTextVariant(html)).toContain("Channel: @axvaratech");
+  });
+});
+
+describe("plainEmoji option", () => {
+  const html = '<tg-emoji emoji-id="123">🔥</tg-emoji> <b>PROMO</b>\n✅ Netflix Premium — Rp20.500';
+  it("replaces tg-emoji with the fallback char, independent of the channel flag", () => {
+    for (const includeChannel of [true, false]) {
+      const id = toTextVariant(html, undefined, { includeChannel, plainEmoji: true });
+      expect(id).not.toContain("tg-emoji");
+      expect(id.startsWith("🔥 <b>PROMO</b>")).toBe(true);
+      expect(id.includes("Channel: @axvaratech")).toBe(includeChannel);
+      const en = buildEnglishTextVariant(html, fx(), undefined, NOW, { includeChannel, plainEmoji: true }) as string;
+      expect(en).not.toContain("tg-emoji");
+      expect(en).toContain("🔥");
+    }
+    expect(toTextVariant(html)).toContain('<tg-emoji emoji-id="123">🔥</tg-emoji>');
+  });
+});
+
 describe("fitVisible", () => {
   it("is a no-op when short and drops empty category headers when trimming", () => {
     expect(fitVisible("<b>hi</b>", 100)).toBe("<b>hi</b>");

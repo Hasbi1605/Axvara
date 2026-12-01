@@ -3,6 +3,7 @@
 ## Kartu admin Share Promo ke Grup Telegram — 29 November 2026 (lokal)
 
 - `src/components/admin/GroupPromoManager.tsx` dipasang di `BotAutomationManager` (`/admin?section=bot`) di bawah kartu channel, memakai primitif admin existing (`Card`, `Badge`, `Button`, `Checkbox`, `NativeSelect`, switch) tanpa token/warna baru.
+- 1 Des 2026: per grup ditambah dua switch "Sebut channel di versi teks" dan "Emoji animasi di versi teks" dengan teks bantuan bahwa keduanya hanya berlaku untuk mode teks; memakai switch admin existing.
 - 30 Nov 2026: per grup ditambah input angka "Bayar Stars/pesan" (0–10, simpan saat blur/Enter) + badge "⭐ N/pesan"; blok pengaturan menampilkan "Stars hari ini: X / batas" + input "Batas Stars harian (0–100)" yang tersimpan bersama tombol Simpan. Memakai `Input`/`Label` admin existing.
 - Susunan: header status (badge Aktif / Nonaktif / Dijeda sampai … WIB), saklar + 4 checkbox slot + jeda antar grup + jeda darurat; ringkasan hari ini per slot (Terkirim, Antre, Gagal, Dihapus grup, Dilewati, Tidak pasti); daftar grup berupa kartu per grup (grid mulai `sm`, satu kolom di 375 px tanpa overflow) dengan tautan t.me, select mode, saklar aktif, badge alasan nonaktif/"Mode dialihkan otomatis"/"Dihapus N kali", catatan inline; filter Semua/Aktif/Nonaktif/Bermasalah + pencarian; form tambah grup; 50 pengiriman terbaru. Semua kontrol berlabel, nonaktif selama mutasi, dengan skeleton/empty/error + "Coba lagi".
 

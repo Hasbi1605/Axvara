@@ -1,7 +1,7 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0175_telegram_group_promo_paid_stars.sql",
-  "schema_sha256": "3e5f83a0ff322c5ea34d3fea0b8882ae0521a910014529f955745d1c0f3baf5a",
+  "schema_through": "0176_telegram_group_promo_cta_channel.sql",
+  "schema_sha256": "cb5a9de9cf23d45cc6309c335924d22d78896d4356ba101bd17390810912b092",
   "migrations": [
     "0002_editorial_agent.sql",
     "0003_checkout_integrity.sql",
@@ -176,6 +176,7 @@
     "0172_restock_card_state.sql",
     "0173_storebat_new_products_20261129.sql",
     "0174_telegram_group_promo.sql",
-    "0175_telegram_group_promo_paid_stars.sql"
+    "0175_telegram_group_promo_paid_stars.sql",
+    "0176_telegram_group_promo_cta_channel.sql"
   ]
 }

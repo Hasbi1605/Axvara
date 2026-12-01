@@ -264,15 +264,35 @@ async function expireStale(ctx: TickContext): Promise<number> {
 
 type StagingResult = { messageId: string } | { skipped: string } | { failed: string };
 
-const STAGING_COLUMN: Record<Exclude<GroupPromoVariant, "forward">, "staging_text_id" | "staging_en_id" | "staging_en_text_id"> = {
+type StagingColumn = "staging_text_id" | "staging_en_id" | "staging_en_text_id";
+const STAGING_COLUMN: Record<Exclude<GroupPromoVariant, "forward">, StagingColumn> = {
   text: "staging_text_id",
   en: "staging_en_id",
   en_text: "staging_en_text_id",
 };
 
+/** Sufiks kombinasi varian teks per grup: ":nc" (tanpa channel), ":pe" (emoji biasa). "" = bawaan. */
+export function comboSuffix(variant: GroupPromoVariant, row: Row): string {
+  if (variant !== "text" && variant !== "en_text") return "";
+  return (num(row.cta_channel) === 0 ? ":nc" : "") + (num(row.custom_emoji) === 0 ? ":pe" : "");
+}
+
+function extraStaging(row: Row, key: string): string {
+  try {
+    const map = JSON.parse(str(row.staging_extra) || "{}") as Record<string, unknown>;
+    const v = map[key];
+    return typeof v === "string" || typeof v === "number" ? String(v) : "";
+  } catch {
+    return "";
+  }
+}
+
 async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupPromoVariant, "forward">): Promise<StagingResult> {
+  const suffix = comboSuffix(variant, row);
   const column = STAGING_COLUMN[variant];
-  const existing = str(row[column]);
+  const cta = { includeChannel: !suffix.includes(":nc"), plainEmoji: suffix.includes(":pe") };
+  const extraKey = `${variant}${suffix}`;
+  const existing = suffix ? extraStaging(row, extraKey) : str(row[column]);
   if (existing) return { messageId: existing };
   const businessDate = str(row.business_date);
   const slot = str(row.slot);
@@ -280,13 +300,13 @@ async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupP
 
   let text: string | null;
   if (variant === "text") {
-    text = toTextVariant(html);
+    text = toTextVariant(html, undefined, cta);
   } else {
     if (str(row.en_status) === "unavailable") return { skipped: "fx_unavailable" };
     const fx = await loadCurrentFxSnapshot(ctx.d1, ctx.nowMs);
     text = variant === "en"
       ? buildEnglishLinkVariant(html, fx, siteOrigin(), undefined, ctx.nowMs)
-      : buildEnglishTextVariant(html, fx, undefined, ctx.nowMs);
+      : buildEnglishTextVariant(html, fx, undefined, ctx.nowMs, cta);
     if (text == null) {
       await ctx.d1.batch([
         stmt(ctx, `UPDATE telegram_promo_group_sources SET en_status='unavailable', updated_at=? WHERE business_date=? AND slot=?`, ctx.nowIso, businessDate, slot),
@@ -316,10 +336,18 @@ async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupP
         });
     if (!staged.ok || !staged.result?.message_id) return { failed: "staging_failed" };
     const messageId = String(staged.result.message_id);
-    await ctx.d1.prepare(
-      `UPDATE telegram_promo_group_sources SET ${column}=?, en_status=CASE WHEN ? THEN 'ready' ELSE en_status END, updated_at=?
-        WHERE business_date=? AND slot=?`,
-    ).bind(messageId, variant === "text" ? 0 : 1, ctx.nowIso, businessDate, slot).run();
+    if (suffix) {
+      await ctx.d1.prepare(
+        `UPDATE telegram_promo_group_sources SET staging_extra=json_set(COALESCE(staging_extra,'{}'), ?, ?),
+                en_status=CASE WHEN ? THEN 'ready' ELSE en_status END, updated_at=?
+          WHERE business_date=? AND slot=?`,
+      ).bind(`$."${extraKey}"`, messageId, variant === "text" ? 0 : 1, ctx.nowIso, businessDate, slot).run();
+    } else {
+      await ctx.d1.prepare(
+        `UPDATE telegram_promo_group_sources SET ${column}=?, en_status=CASE WHEN ? THEN 'ready' ELSE en_status END, updated_at=?
+          WHERE business_date=? AND slot=?`,
+      ).bind(messageId, variant === "text" ? 0 : 1, ctx.nowIso, businessDate, slot).run();
+    }
     return { messageId };
   } catch {
     return { failed: "staging_failed" };
@@ -331,9 +359,9 @@ async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupP
 // ---------------------------------------------------------------------------
 
 const PICK_SQL = `SELECT d.id AS delivery_id, d.business_date, d.slot, d.group_id, d.variant, d.attempts,
-         g.chat_id, g.title, g.consecutive_failures, g.paid_stars,
+         g.chat_id, g.title, g.consecutive_failures, g.paid_stars, g.cta_channel, g.custom_emoji,
          s.channel_chat_id, s.channel_message_id, s.channel_html, s.banner_url,
-         s.staging_text_id, s.staging_en_id, s.staging_en_text_id, s.en_status
+         s.staging_text_id, s.staging_en_id, s.staging_en_text_id, s.staging_extra, s.en_status
     FROM telegram_promo_group_deliveries d
     JOIN telegram_promo_groups g ON g.id=d.group_id AND g.enabled=1
     JOIN telegram_promo_group_sources s ON s.business_date=d.business_date AND s.slot=d.slot
@@ -428,7 +456,7 @@ async function sendOne(ctx: TickContext): Promise<string> {
     fromChatId,
     messageId: Number(messageId),
     toChatId: str(row.chat_id),
-    idempotencyKey: groupIdempotencyKey(businessDate, slot, groupId, variant),
+    idempotencyKey: groupIdempotencyKey(businessDate, slot, groupId, `${variant}${comboSuffix(variant, row)}`),
     dropAuthor,
     ...(paidStars > 0 ? { allowPaidStars: paidStars } : {}),
   });

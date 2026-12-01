@@ -145,6 +145,24 @@ describe("migration 0175", () => {
   });
 });
 
+describe("migration 0176", () => {
+  it("adds cta_channel (default 1, 0/1 only), nc staging columns and turns it off for harmegiddo1", () => {
+    const fx = createD1Fixture();
+    try {
+      fx.sql.exec("ALTER TABLE telegram_promo_groups DROP COLUMN cta_channel; ALTER TABLE telegram_promo_groups DROP COLUMN custom_emoji; ALTER TABLE telegram_promo_group_sources DROP COLUMN staging_extra;");
+      fx.sql.exec(`INSERT INTO telegram_promo_groups(chat_id,username,title,mode,created_at,updated_at) VALUES('-1001','harmegiddo1','H','text','a','b'),('-1002','other','O','text','a','b'),('-1003','lpmshinobu','L','text','a','b')`);
+      fx.sql.exec(fs.readFileSync("drizzle/migrations/0176_telegram_group_promo_cta_channel.sql", "utf8"));
+      const rows = fx.sql.prepare(`SELECT username, cta_channel, custom_emoji FROM telegram_promo_groups`).all() as { username: string | null; cta_channel: number; custom_emoji: number }[];
+      expect(rows.filter((r) => r.cta_channel === 0).map((r) => r.username)).toEqual(["harmegiddo1"]);
+      expect(rows.filter((r) => r.custom_emoji === 0).map((r) => r.username)).toEqual(["lpmshinobu"]);
+      expect(rows).toHaveLength(3);
+      expect(() => fx.sql.prepare(`UPDATE telegram_promo_groups SET custom_emoji=2 WHERE chat_id='-1001'`).run()).toThrow();
+      expect(() => fx.sql.prepare(`UPDATE telegram_promo_groups SET cta_channel=2 WHERE chat_id='-1001'`).run()).toThrow();
+      expect(fx.sql.prepare(`SELECT staging_extra FROM telegram_promo_group_sources LIMIT 1`).all()).toEqual([]);
+    } finally { fx.close(); }
+  });
+});
+
 describe("runGroupPromoTick", () => {
   let fx: ReturnType<typeof createD1Fixture>;
   let proxy: ReturnType<typeof vi.fn>;
@@ -422,6 +440,74 @@ describe("runGroupPromoTick", () => {
     expect(proxyBodies().map((p) => [p.fromChatId, p.messageId, p.dropAuthor, p.toChatId])).toEqual([
       [STAGING, 901, true, a.chat], [STAGING, 901, true, b.chat],
     ]);
+  });
+
+  it("cta_channel=0 text groups use a separate lazily-created nc staging and distinct idempotency key", async () => {
+    const a = group("Alpha", "text");
+    const b = group("Beta", "text");
+    const c = group("Gamma", "text");
+    fx.sql.prepare(`UPDATE telegram_promo_groups SET cta_channel=0 WHERE id IN (?,?)`).run(b.id, c.id);
+    seedChannelPost({ html: "<b>PROMO</b>\n✅ Netflix Premium — Rp20.500" });
+    await run();
+    await run(at(2 * MIN));
+    await run(at(4 * MIN));
+    const staged = stagingSends();
+    expect(staged).toHaveLength(2);
+    expect(String(staged[0].text).endsWith("📢 Channel: @axvaratech")).toBe(true);
+    expect(String(staged[1].text).endsWith("🛒 Order: @Axvara_bot")).toBe(true);
+    expect(String(staged[1].text)).not.toMatch(/channel/i);
+    expect(source()).toMatchObject({ staging_text_id: "901", staging_extra: JSON.stringify({ "text:nc": "902" }) });
+    const bodies = proxyBodies();
+    expect(bodies.map((p) => [p.messageId, p.toChatId])).toEqual([[901, a.chat], [902, b.chat], [902, c.chat]]);
+    const keys = bodies.map((p) => String(p.idempotencyKey));
+    expect(keys[1]).toContain(":text:nc");
+    expect(keys[0]).not.toContain(":nc");
+  });
+
+  it("custom_emoji=0 and combined flags stage separate plain-emoji / combined variants, each once", async () => {
+    const html = '<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji> <b>PROMO</b>\n✅ Netflix Premium — Rp20.500';
+    const a = group("Alpha", "text");
+    const b = group("Beta", "text");
+    const c = group("Gamma", "text");
+    const d = group("Delta", "text");
+    fx.sql.prepare(`UPDATE telegram_promo_groups SET custom_emoji=0 WHERE id IN (?,?)`).run(b.id, d.id);
+    fx.sql.prepare(`UPDATE telegram_promo_groups SET cta_channel=0 WHERE id IN (?,?)`).run(c.id, d.id);
+    seedChannelPost({ html });
+    for (let i = 0; i < 4; i++) await run(at(i * 2 * MIN));
+    const texts = stagingSends().map((p) => String(p.text));
+    expect(texts).toHaveLength(4);
+    expect(texts[0]).toContain("<tg-emoji");
+    expect(texts[1]).not.toContain("<tg-emoji");
+    expect(texts[1]).toContain("🔥");
+    expect(texts[1]).toContain("Channel: @axvaratech");
+    expect(texts[2]).toContain("<tg-emoji");
+    expect(texts[2]).not.toMatch(/channel/i);
+    expect(texts[3]).not.toContain("<tg-emoji");
+    expect(texts[3]).not.toMatch(/channel/i);
+    expect(JSON.parse(String(source()?.staging_extra))).toEqual({ "text:pe": "902", "text:nc": "903", "text:nc:pe": "904" });
+    const keys = proxyBodies().map((p) => String(p.idempotencyKey));
+    expect(keys[0]).toMatch(/:text$/);
+    expect(keys[1]).toMatch(/:text:pe$/);
+    expect(keys[2]).toMatch(/:text:nc$/);
+    expect(keys[3]).toMatch(/:text:nc:pe$/);
+    expect(new Set(keys).size).toBe(4);
+    expect([a.id, b.id, c.id, d.id]).toHaveLength(4);
+  });
+
+  it("cta_channel=0 en_text group stages a separate no-channel USD message", async () => {
+    seedFx();
+    group("Alpha", "en_text");
+    const b = group("Beta", "en_text");
+    fx.sql.prepare(`UPDATE telegram_promo_groups SET cta_channel=0 WHERE id=?`).run(b.id);
+    seedChannelPost({ html: "🔥 <b>PRODUK AXVARA READY PAGI INI</b>\n✅ Netflix Premium — Rp20.500" });
+    await run();
+    await run(at(2 * MIN));
+    const [withCh, noCh] = stagingSends();
+    expect(String(withCh.text)).toContain("Channel: @axvaratech");
+    expect(String(noCh.text)).toContain("$1.28");
+    expect(String(noCh.text)).not.toMatch(/channel/i);
+    expect(source()).toMatchObject({ staging_en_text_id: "901", staging_extra: JSON.stringify({ "en_text:nc": "902" }) });
+    expect(String(proxyBodies()[1].idempotencyKey)).toContain(":en_text:nc");
   });
 
   it("en / en_text variants: USD staging with banner preview + link CTA, or mentions only", async () => {
