@@ -162,21 +162,17 @@ test("PEER_FLOOD -> pause 24 jam: group_forward 429 group_paused, channel op tet
   assert.deepEqual(await f.groupForward(fwd({ idempotencyKey: "gkey-cccccccc" })), { messageId: 5, replay: false });
 });
 
-test("FLOOD_WAIT_600 -> pause 600 dtk; FLOOD_WAIT_120 tidak pause", async () => {
+test("FLOOD_WAIT (berapa pun lamanya) tidak menjeda grup lain: keputusan jeda di Pages", async () => {
   let t = 1_000_000;
-  let wait = 600;
   const { f } = setup({
     now: () => t,
     groupMinGapMs: 0,
-    invoke: async () => { throw Object.assign(new Error("x"), { errorMessage: `FLOOD_WAIT_${wait}`, code: 420 }); },
+    invoke: async () => { throw Object.assign(new Error("x"), { errorMessage: "FLOOD_WAIT_28800", code: 420 }); },
   });
-  await rejects(f.groupForward(fwd()), "telegram_rejected", 409, { rpc: "FLOOD_WAIT", retryAfter: 600 });
+  await rejects(f.groupForward(fwd()), "telegram_rejected", 409, { rpc: "FLOOD_WAIT", retryAfter: 28800 });
   t += 100_000;
-  await rejects(f.groupForward(fwd()), "group_paused", 429, { retryAfter: 500 });
-  t += 500_000; // pause habis
-  wait = 120;
-  await rejects(f.groupForward(fwd()), "telegram_rejected", 409, { retryAfter: 120 });
-  await rejects(f.groupForward(fwd()), "telegram_rejected", 409, { retryAfter: 120 }); // tidak paused
+  // Percobaan berikutnya tetap diteruskan ke Telegram (bukan 429 group_paused).
+  await rejects(f.groupForward(fwd()), "telegram_rejected", 409, { rpc: "FLOOD_WAIT", retryAfter: 28800 });
 });
 
 test("idempotensi: replay done, fingerprint beda (messageId/dropAuthor/tujuan) -> 400, pending -> 502", async () => {

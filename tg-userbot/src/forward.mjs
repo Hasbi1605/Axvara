@@ -28,7 +28,6 @@ const STATUS = {
 };
 
 const GROUP_PEER_FLOOD_PAUSE_MS = 24 * 60 * 60 * 1000;
-const GROUP_FLOOD_PAUSE_THRESHOLD_S = 300;
 const DEFAULT_GROUP_MIN_GAP_MS = 30_000;
 
 export class ForwardError extends Error {
@@ -205,7 +204,7 @@ export function createForwarder({
     }
   }
 
-  /** Jeda grup (PEER_FLOOD/FLOOD_WAIT panjang) lalu pacing global; lempar 429 bila belum boleh. */
+  /** Jeda grup (PEER_FLOOD) lalu pacing global; lempar 429 bila belum boleh. */
   function groupGate() {
     const t = now();
     if (groupPausedUntil > t) throw new ForwardError("group_paused", { retryAfter: Math.ceil((groupPausedUntil - t) / 1000) });
@@ -215,10 +214,11 @@ export function createForwarder({
   }
 
   function maybePauseGroup(rejected) {
+    // Hanya PEER_FLOOD (akun ditandai spam) yang menjeda SEMUA grup. FLOOD_WAIT bisa berlaku per
+    // grup (produksi 1 Des 2026: satu grup ±8 jam, grup lain normal); keputusan jeda global untuk
+    // FLOOD_WAIT ada di Pages (grup berbeda dalam 15 menit = batasan akun).
     if (rejected.rpc === "PEER_FLOOD") {
       groupPausedUntil = now() + GROUP_PEER_FLOOD_PAUSE_MS;
-    } else if (rejected.rpc === "FLOOD_WAIT" && typeof rejected.retryAfter === "number" && rejected.retryAfter > GROUP_FLOOD_PAUSE_THRESHOLD_S) {
-      groupPausedUntil = now() + rejected.retryAfter * 1000;
     }
   }
 

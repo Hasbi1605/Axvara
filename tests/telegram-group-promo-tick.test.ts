@@ -521,19 +521,47 @@ describe("runGroupPromoTick", () => {
     expect(await run(at(24 * 3_600_000 + MIN))).toMatchObject({ expired: expect.any(Number) });
   });
 
-  it("FLOOD_WAIT pauses for its duration and only alerts above one hour", async () => {
+  it("FLOOD_WAIT from one group defers only that group; other groups keep sending", async () => {
+    const a = group("Alpha");
+    const b = group("Beta");
+    seedChannelPost();
+    proxyReply = (body) => body.toChatId === a.chat
+      ? { status: 409, body: { rpc: "FLOOD_WAIT", retryAfter: 120 } }
+      : { status: 200, body: { messageId: 7 } };
+    await run();
+    expect(getSetting(GROUP_PROMO_PAUSE_KEY)).toBeUndefined();
+    expect(delivery(a.id)).toMatchObject({ status: "pending", error: "FLOOD_WAIT", next_attempt_at: new Date(T0.getTime() + 125_000).toISOString() });
+    expect(grp(a.id)).toMatchObject({ consecutive_failures: 1, last_status: "flood_wait", enabled: 1 });
+    expect(await run(at(2 * MIN))).toMatchObject({ send: "sent" });
+    expect(delivery(b.id)).toMatchObject({ status: "sent" });
+    expect(adminAlerts()).toHaveLength(0);
+  });
+
+  it("long FLOOD_WAIT skips that group's slot; repeated FLOOD_WAIT disables the group", async () => {
     const a = group("Alpha");
     seedChannelPost();
-    proxyReply = () => ({ status: 409, body: { rpc: "FLOOD_WAIT", retryAfter: 120 } });
+    proxyReply = () => ({ status: 409, body: { rpc: "FLOOD_WAIT", retryAfter: 28_800 } });
+    fx.sql.prepare(`UPDATE telegram_promo_groups SET consecutive_failures=2 WHERE id=?`).run(a.id);
     await run();
-    expect(parseGroupPromoPause(getSetting(GROUP_PROMO_PAUSE_KEY))).toMatchObject({ until: new Date(T0.getTime() + 120_000).toISOString(), reason: "flood_wait" });
-    expect(delivery(a.id)).toMatchObject({ status: "pending" });
-    expect(adminAlerts()).toHaveLength(0);
-    // Setelah jeda habis, FLOOD_WAIT panjang -> alert.
+    expect(delivery(a.id)).toMatchObject({ status: "skipped", error: "FLOOD_WAIT" });
+    expect(grp(a.id)).toMatchObject({ enabled: 0, disabled_reason: "failures:FLOOD_WAIT" });
+    expect(getSetting(GROUP_PROMO_PAUSE_KEY)).toBeUndefined();
+    expect(adminAlerts()).toHaveLength(1);
+    expect(adminAlerts()[0]).toContain("FLOOD_WAIT 3x");
+  });
+
+  it("FLOOD_WAIT on two different groups within 15 minutes pauses all group sharing (account-wide)", async () => {
+    const a = group("Alpha");
+    const b = group("Beta");
+    seedChannelPost();
     proxyReply = () => ({ status: 409, body: { rpc: "FLOOD_WAIT", retryAfter: 7200 } });
-    await run(at(10 * MIN));
+    await run();
+    expect(getSetting(GROUP_PROMO_PAUSE_KEY)).toBeUndefined();
+    await run(at(2 * MIN));
+    expect(parseGroupPromoPause(getSetting(GROUP_PROMO_PAUSE_KEY))).toMatchObject({ reason: "flood_wait" });
     expect(adminAlerts()).toHaveLength(1);
     expect(adminAlerts()[0]).toContain("2 jam");
+    void a; void b;
   });
 
   it("SLOWMODE_WAIT retries the same delivery after retryAfter + 5s without touching group health", async () => {

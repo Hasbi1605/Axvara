@@ -56,6 +56,12 @@ export const GROUP_PROMO_RETENTION_DAYS = 30;
 const STAGING_RETRY_SEC = 120;
 const STAGING_MAX_ATTEMPTS = 3;
 const PEER_FLOOD_PAUSE_SEC = 24 * 3600;
+/** Store key: FLOOD_WAIT grup terakhir {groupId, at} untuk mendeteksi batasan seluruh akun. */
+export const GROUP_PROMO_FLOOD_SEEN_KEY = "telegram_group_promo_flood_seen";
+/** FLOOD_WAIT di grup BERBEDA dalam jendela ini = batasan akun -> jeda global. */
+export const GROUP_FLOOD_ACCOUNT_WINDOW_MS = 15 * 60_000;
+/** FLOOD_WAIT lebih lama dari ini: lewati delivery slot ini (harga/stok promo sudah basi). */
+export const GROUP_FLOOD_SKIP_AFTER_SEC = 3600;
 
 const CHANNEL_NUMERIC_ID_PATTERN = /^-100\d{5,20}$/;
 const CHANNEL_USERNAME_PATTERN = /^@?([A-Za-z][A-Za-z0-9_]{3,31})$/;
@@ -491,16 +497,37 @@ async function applyForwardAction(
       await ctx.d1.batch([requeue(action.retryAfter + 5, "SLOWMODE_WAIT", false), groupNote("slowmode", "SLOWMODE_WAIT"), setLastSentStatement(ctx)]);
       return;
 
-    case "flood_wait":
+    case "flood_wait": {
+      // FLOOD_WAIT dari SATU grup (produksi 1 Des 2026: WTB/WTS ALIAN ±8 jam, grup lain terkirim
+      // normal) cukup menunda grup itu. Jeda global hanya bila grup BERBEDA juga kena FLOOD_WAIT
+      // dalam GROUP_FLOOD_ACCOUNT_WINDOW_MS (tanda batasan seluruh akun).
+      const seenRow = await ctx.db.queryFirst(`SELECT value FROM store_settings WHERE key=?`, GROUP_PROMO_FLOOD_SEEN_KEY);
+      let seen: { groupId?: unknown; at?: unknown } = {};
+      try { seen = JSON.parse(str(seenRow?.value)) ?? {}; } catch { seen = {}; }
+      const seenAt = Date.parse(str(seen.at));
+      const accountWide = Number.isFinite(seenAt) && ctx.nowMs - seenAt <= GROUP_FLOOD_ACCOUNT_WINDOW_MS && num(seen.groupId) !== groupId;
+      const failures = num(row.consecutive_failures) + 1;
+      const disable = !accountWide && failures >= GROUP_SOFT_FAIL_DISABLE_AT;
+      const longWait = action.retryAfter > GROUP_FLOOD_SKIP_AFTER_SEC;
       await ctx.d1.batch([
-        requeue(action.retryAfter + 5, "FLOOD_WAIT", false),
-        pauseStatement(ctx, action.retryAfter, "flood_wait"),
+        longWait
+          ? stmt(ctx, `UPDATE telegram_promo_group_deliveries SET status='skipped', error='FLOOD_WAIT', updated_at=? WHERE id=?`, now, deliveryId)
+          : requeue(action.retryAfter + 5, "FLOOD_WAIT", false),
+        stmt(ctx,
+          `UPDATE telegram_promo_groups SET consecutive_failures=consecutive_failures+1, last_status='flood_wait', last_error='FLOOD_WAIT', updated_at=? WHERE id=?`,
+          now, groupId),
+        ...(disable ? disableGroupStatements(ctx, groupId, "failures:FLOOD_WAIT") : []),
+        stmt(ctx, SETTING_UPSERT, GROUP_PROMO_FLOOD_SEEN_KEY, JSON.stringify({ groupId, at: now })),
+        ...(accountWide ? [pauseStatement(ctx, action.retryAfter, "flood_wait")] : []),
         setLastSentStatement(ctx),
       ]);
-      if (action.retryAfter > 3600) {
-        await sendChannelAdminAlert(`⚠️ Share grup dijeda ${Math.ceil(action.retryAfter / 3600)} jam (Telegram FLOOD_WAIT).`);
+      if (accountWide && action.retryAfter > 3600) {
+        await sendChannelAdminAlert(`⚠️ Share grup dijeda ${Math.ceil(action.retryAfter / 3600)} jam (Telegram FLOOD_WAIT di beberapa grup).`);
+      } else if (disable) {
+        await sendChannelAdminAlert(`⚠️ Grup "${label}" dinonaktifkan dari share promo (FLOOD_WAIT ${failures}x).`);
       }
       return;
+    }
 
     case "peer_flood":
       await ctx.d1.batch([
