@@ -373,10 +373,22 @@ export async function createPediaTelegramOrderAtomic(params: {
     if (pendingNow) return { ok: false, reason: "pending_order_exists", existingOrderCode: String(pendingNow.code) };
 
     const dup = await db.queryFirst(
-      `SELECT order_code FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES} ORDER BY id DESC LIMIT 1`,
+      `SELECT item.order_code AS order_code FROM pedia_order_items item WHERE item.target_normalized=? AND item.product_id=? AND item.status IN ${ACTIVE_PEDIA_ITEM_STATUSES} ORDER BY item.id DESC LIMIT 1`,
       params.source.targetNormalized, pre.productId,
     ).catch(() => null);
-    if (dup) return { ok: false, reason: "duplicate_active_order", existingOrderCode: String(dup.order_code) };
+    if (dup) {
+      // H-05: only disclose the code when the active order belongs to THIS
+      // Telegram user; another buyer/channel must never leak AXP- codes.
+      const ownedDup = await db.queryFirst(
+        `SELECT o.code AS code FROM pedia_order_items item JOIN orders o ON o.code=item.order_code
+          WHERE item.target_normalized=? AND item.product_id=? AND item.status IN ${ACTIVE_PEDIA_ITEM_STATUSES}
+            AND o.sales_channel='telegram' AND o.telegram_user_id=? ORDER BY item.id DESC LIMIT 1`,
+        params.source.targetNormalized, pre.productId, params.ownerUserId,
+      ).catch(() => null);
+      return ownedDup
+        ? { ok: false, reason: "duplicate_active_order" as const, existingOrderCode: String(ownedDup.code) }
+        : { ok: false, reason: "duplicate_active_order" as const };
+    }
 
     return { ok: false, reason: "create_failed" };
   }
@@ -503,11 +515,61 @@ export async function startPediaQrisFromOffer(
   }
 
   const finalCode = created.code;
+  // H-02 (paritas invoice.ts): pemenang konkuren memiliki pembuatan invoice &
+  // kompensasi. Replay `isExisting` tidak boleh memanggil createActiveQrisInvoice
+  // ulang, membatalkan pemenang, menghapus telegram_invoice_sent_at, atau mengirim
+  // foto kedua.
+  if (created.isExisting) {
+    const { retryTelegramInvoiceDelivery } = await import("@/lib/telegram/invoice-retry");
+    await retryTelegramInvoiceDelivery(finalCode).catch(() => false);
+    await sendMessage({
+      chat_id: chatId,
+      text: en
+        ? `You still have an order awaiting payment: <code>${finalCode}</code>. Use the same invoice.`
+        : `Masih ada pesanan menunggu pembayaran: <code>${finalCode}</code>. Gunakan tagihan yang sama.`,
+      parse_mode: "HTML",
+      reply_markup: orderStatusKeyboard(finalCode, { locale }),
+    });
+    return;
+  }
+
   let invoice: Awaited<ReturnType<typeof createActiveQrisInvoice>>;
   try {
     invoice = await createActiveQrisInvoice(finalCode, created.subtotal);
   } catch (error) {
-    console.error("[tg-pedia-qris] QRIS invoice failed:", error instanceof Error ? error.message : "unknown");
+    const message = error instanceof Error ? error.message : "unknown";
+    console.error("[tg-pedia-qris] QRIS invoice failed:", message);
+    // H-02 (Market safety semantics, invoice.ts/klikqris.ts): never cancel an
+    // ambiguous failure or an order that already has a live payment_transactions
+    // row. Reading the ledger is fail-closed: a read failure is treated as
+    // ambiguous so nothing is cancelled.
+    let hasLiveTx = false;
+    try {
+      const txDb = createDatabaseAccess();
+      const tx = await txDb.queryFirst(
+        `SELECT id FROM payment_transactions WHERE order_code=? AND status IN ('initializing','pending','paid') LIMIT 1`,
+        finalCode,
+      );
+      hasLiveTx = Boolean(tx);
+    } catch {
+      hasLiveTx = true;
+    }
+    const ambiguous = hasLiveTx || /ambiguous/i.test(message);
+    if (ambiguous) {
+      const { retryTelegramInvoiceDelivery } = await import("@/lib/telegram/invoice-retry");
+      await retryTelegramInvoiceDelivery(finalCode).catch(() => false);
+      await sendMessage({
+        chat_id: chatId,
+        text: en
+          ? `The invoice is not available yet. Order code: <code>${finalCode}</code>. Use Check Status for the same invoice; do not create a new order.`
+          : `Tagihan belum tersedia. Kode pesanan: <code>${finalCode}</code>. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`,
+        parse_mode: "HTML",
+        reply_markup: orderStatusKeyboard(finalCode, { locale }),
+      });
+      return;
+    }
+    // Definitive pre-claim failure only: rollback tanpa restock Market +
+    // bebaskan item Pedia.
     try {
       await transitionPendingOrder(finalCode, "dibatalkan", "qris_setup_failed", []);
       const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
@@ -544,19 +606,17 @@ export async function startPediaQrisFromOffer(
     }
   } catch { /* best-effort */ }
 
-  if (!created.isExisting) {
-    trackFunnelEvent({
-      stage: "order",
-      channel: "telegram",
-      orderKind: "pedia",
-      productId: state.source.productId,
-      variantId: state.source.tierId,
-      subtotal: created.subtotal,
-      quantity: state.source.qty,
-      locale,
-      method: `qris:${activeQrisProvider()}`,
-    });
-  }
+  trackFunnelEvent({
+    stage: "order",
+    channel: "telegram",
+    orderKind: "pedia",
+    productId: state.source.productId,
+    variantId: state.source.tierId,
+    subtotal: created.subtotal,
+    quantity: state.source.qty,
+    locale,
+    method: `qris:${activeQrisProvider()}`,
+  });
 
   await markInvoicePending(finalCode);
   const claim = await claimProviderInvoiceSend(finalCode, { allowFresh: true });

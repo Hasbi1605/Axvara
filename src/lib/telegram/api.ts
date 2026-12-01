@@ -19,7 +19,7 @@ import type {
   WebhookInfo,
 } from "./types";
 import { applyButtonStyles } from "./button-style";
-import { applyCustomEmoji, hasCustomEmoji, stripCustomEmoji } from "./custom-emoji";
+import { applyCustomEmoji, hasCustomEmoji, PLAIN_EMOJI_MARK, stripCustomEmoji } from "./custom-emoji";
 import { siteOrigin } from "@/lib/site-url";
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
@@ -71,6 +71,7 @@ async function callApi<T>(
   body?: Record<string, unknown>,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   signal?: AbortSignal,
+  plainEmoji = false,
 ): Promise<TelegramApiResponse<T>> {
   const token = getToken();
   const url = `${TELEGRAM_API_BASE}/bot${token}/${method}`;
@@ -82,7 +83,7 @@ async function callApi<T>(
   // menolak payload berhias (400, mis. Premium pemilik habis atau ID emoji
   // tidak valid), kirim ulang sekali dengan emoji standar agar pesan tetap
   // sampai. "message is not modified" bukan kegagalan emoji; jangan diulang.
-  const decorated = applyCustomEmoji(styled);
+  const decorated = plainEmoji ? stripCustomEmoji(styled) : applyCustomEmoji(styled);
   const first = await postToTelegram<T>(url, decorated, timeoutMs, signal);
   if (
     hasCustomEmoji(decorated) &&
@@ -127,8 +128,11 @@ async function postToTelegram<T>(
   }
 }
 
-export async function sendMessage(params: SendMessageParams): Promise<TelegramApiResponse<TelegramMessage>> {
-  return callApi<TelegramMessage>("sendMessage", params as unknown as Record<string, unknown>);
+export async function sendMessage(params: SendMessageParams & { plainEmoji?: boolean }): Promise<TelegramApiResponse<TelegramMessage>> {
+  const { plainEmoji, ...body } = params;
+  // The marker is internal too; the emoji decorator normally removes it.
+  if (plainEmoji) body.text = body.text.split(PLAIN_EMOJI_MARK).join("");
+  return callApi<TelegramMessage>("sendMessage", body, DEFAULT_TIMEOUT_MS, undefined, plainEmoji);
 }
 
 export async function getMe(): Promise<TelegramApiResponse<TelegramUser>> {

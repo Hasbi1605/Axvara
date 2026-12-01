@@ -4,6 +4,7 @@
 // Pola mengikuti src/lib/payments/qris.ts (AbortController + timeout,
 // error classification) dan src/lib/telegram/api.ts (wrapper fetch kecil).
 
+import { constantTimeEqual } from "@/lib/security";
 import { jaspayAmount } from "./jaspay";
 
 export type WrProduct = {
@@ -543,7 +544,10 @@ export async function verifyWebhookSignature(
   signature: string,
 ): Promise<boolean> {
   try {
-    const secret = process.env.WARUNG_REBAHAN_WEBHOOK_SECRET?.trim() || getWrApiKey();
+    // NEVER getWrApiKey(): in proxy mode it returns the literal "via-proxy",
+    // which would let anyone forge a webhook with a public known secret.
+    const secret = process.env.WARUNG_REBAHAN_WEBHOOK_SECRET?.trim() || process.env.WARUNG_REBAHAN_API_KEY?.trim() || "";
+    if (!secret) return false;
     const key = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(secret),
@@ -558,7 +562,7 @@ export async function verifyWebhookSignature(
       key,
       new TextEncoder().encode(rawBody),
     );
-    return toHex(new Uint8Array(expected)) === normalized;
+    return constantTimeEqual(toHex(new Uint8Array(expected)), normalized);
   } catch {
     return false;
   }

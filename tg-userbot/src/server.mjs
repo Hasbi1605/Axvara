@@ -7,6 +7,11 @@
 // (d) channels.GetMessages untuk SATU id (hanya op group_check, baca-saja), dan
 // (e) messages.forwardMessages via mtcute (src/paid.mjs) HANYA untuk group_forward
 //     berbayar (`allowPaidStars`) bila TG_GROUP_MAX_PAID_STARS > 0; dimuat malas.
+//     Klien mtcute memakai sesi login KEDUA (auth key berbeda): peer untuk jalur
+//     berbayar selalu di-resolve di sesi itu sendiri (messages.getDialogs /
+//     contacts.resolveUsername baca-saja) dan kliennya di-ping (users.getUsers)
+//     sebelum pending ditulis serta pada keepalive — access hash gramjs tidak
+//     pernah disalin ke mtcute (H-22).
 import http from "node:http";
 import fs from "node:fs";
 import telegram from "telegram";
@@ -266,11 +271,11 @@ async function main() {
   // TIDAK memengaruhi jalur gramjs (request berbayar dijawab 503 paid_client_unavailable).
   const PAID_INIT_TIMEOUT_MS = 8_000;
   const PAID_RETRY_COOLDOWN_MS = 60_000;
-  let paid = null; // { invokePaidForward, destroy }
+  let paid = null; // { invokePaidForward, preparePaidForward, ping, isStarted, destroy }
   let paidInit = null;
   let paidFailedAt = 0;
-  const preparePaid = async () => {
-    if (paid) return;
+  const ensurePaidClient = async () => {
+    if (paid) return paid;
     if (Date.now() - paidFailedAt < PAID_RETRY_COOLDOWN_MS) throw new Error("paid_cooldown");
     paidInit ??= (async () => {
       const mod = await import("./paid.mjs");
@@ -279,6 +284,7 @@ async function main() {
         apiHash: paidApiHash,
         sessionString: mod.readSessionFile(paidSessionFile),
         invokeTimeoutMs: 15_000,
+        pingTimeoutMs,
       });
       try {
         await p.start();
@@ -287,12 +293,23 @@ async function main() {
         throw e;
       }
       paid = p;
+      return p;
     })().catch((e) => {
       paidFailedAt = Date.now();
       log("paid_init_failed", { error: String(e?.text ?? e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
       throw e;
     }).finally(() => { paidInit = null; });
     await withTimeout(paidInit, PAID_INIT_TIMEOUT_MS, "paid_init_timeout");
+    if (!paid) throw new Error("paid_cooldown");
+    return paid;
+  };
+  // Preflight jalur berbayar (dipanggil forward.mjs SEBELUM pending ditulis):
+  // pastikan klien mtcute hidup, ping Session #2, lalu resolve kedua peer di
+  // Session #2. Mengembalikan { fromPeer, toPeer } TL mtcute; kegagalan apa pun
+  // di sini berarti belum ada kiriman (503/409, bukan outcome_unknown).
+  const preparePaid = async ({ fromChatId, toChatId } = {}) => {
+    const p = await ensurePaidClient();
+    return p.preparePaidForward({ fromChatId, toChatId });
   };
 
   const isReady = () => ready && client.connected === true;
@@ -309,7 +326,9 @@ async function main() {
     groupDeny,
     groupMinGapMs,
     maxPaidStars,
-    invokePaidForward: maxPaidStars > 0 ? (args) => paid.invokePaidForward(args) : null,
+    invokePaidForward: maxPaidStars > 0
+      ? async (args) => (await ensurePaidClient()).invokePaidForward(args)
+      : null,
     preparePaid: maxPaidStars > 0 ? preparePaid : null,
   });
 
@@ -329,6 +348,16 @@ async function main() {
       pingSession(Math.max(pingTimeoutMs, 5_000)).catch(() => { /* sudah dicatat & dijadwalkan reconnect */ });
     } else if (!reconnecting) {
       void scheduleReconnect("keepalive_unready");
+    }
+    // Klien berbayar (Session #2) yang sudah pernah dimulai ikut di-ping: soket
+    // mtcute yang idle/half-open harus didaur ulang di sini (ping() internal
+    // paid.mjs mengosongkan koneksi mati; start berikutnya reconnect bersih),
+    // bukan ditemukan nanti sebagai 502 outcome_unknown saat forward berbayar.
+    // Klien yang belum pernah dimulai TIDAK dibangun oleh keepalive.
+    if (paid && paid.isStarted()) {
+      paid.ping().catch((e) => {
+        log("paid_ping_failed", { error: String(e?.code ?? e?.text ?? e?.errorMessage ?? e?.name ?? "error").slice(0, 60) });
+      });
     }
   }, keepaliveMs);
   if (typeof keepaliveTimer.unref === "function") keepaliveTimer.unref();

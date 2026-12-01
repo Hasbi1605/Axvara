@@ -672,6 +672,10 @@ export async function syncSkProducts(
       return result;
     }
   }
+  const since = state.serverTime.trim();
+  const wantFull = options.full === true || !since;
+  const isDeltaFetch = !slice && !wantFull;
+  const allowZeroMissing = !isDeltaFetch && options.allowZeroMissing !== false;
   let fetched: { data: SkCategory[]; server_time: string } = { data: [], server_time: slice?.serverTime ?? "" };
   if (!slice) try {
     // Scope hemat fase 1 (2026-09-30): HANYA kategori Aplikasi Premium.
@@ -680,8 +684,6 @@ export async function syncSkProducts(
     // Premium + delta = 104 varian / 95KB / ~7 dtk — muat timeout Pages 12 dtk.
     // Full hanya saat belum pernah sync atau Force Sync admin (jujur +
     // zero-missing hanya jalan di sweep penuh scope premium).
-    const since = state.serverTime.trim();
-    const wantFull = options.full === true || !since;
     const scopeParams = wantFull
       ? { perPage: "all" as const, category: SK_SYNC_CATEGORY }
       : { perPage: "all" as const, category: SK_SYNC_CATEGORY, updatedSince: since };
@@ -700,10 +702,9 @@ export async function syncSkProducts(
     // Aturan: respons `updated_since` diterima SEBAGAI DELTA hanya bila
     // kecil (perubahan sejak cursor memang sedikit). Respons delta yang
     // hampir sebesar registry scope (≥80%) berarti filter upstream tidak
-    // bekerja — perlakukan sebagai SNAPSHOT PARSIAL: refresh yang terlihat,
-    // tapi JANGAN zero-missing dan JANGAN majukan server_time (tetap di
-    // cursor lama agar run berikut mencoba delta jujur lagi).
-    if (!wantFull) {
+    // bekerja: refresh yang terlihat, tapi tahan server_time agar run berikut
+    // mencoba lagi. Semua respons delta dilarang zero-missing.
+    if (isDeltaFetch) {
       const registryScopeCount = await db
         .queryFirst(
           `SELECT COUNT(*) AS n FROM sk_products WHERE is_active=1 AND sk_category=?`,
@@ -717,8 +718,7 @@ export async function syncSkProducts(
       // pembanding kedua). Salah satu memerah = snapshot parsial.
       const sequenzSaysDelta = (fetched as { is_delta?: unknown }).is_delta === true;
       if (!sequenzSaysDelta || (registryN > 0 && fetchedN >= Math.ceil(registryN * 0.8))) {
-        options.allowZeroMissing = false;
-        fetched.server_time = "";
+        fetched = { ...fetched, server_time: "" };
       }
     }
   } catch (error) {
@@ -744,7 +744,7 @@ export async function syncSkProducts(
   const skippedOutOfScope = slice ? Math.max(0, slice.fetchedN - slice.inScopeN) : flat.length - inScope.length;
   const validation = validateSkCatalogResponse(
     flat,
-    state.snapshotComplete ? Math.max(state.cursor, 1) : 0,
+    !isDeltaFetch && state.snapshotComplete ? Math.max(state.cursor, 1) : 0,
   );
   if (!validation.ok) {
     result.errors.push(validation.reason || "catalog_rejected");
@@ -1045,11 +1045,8 @@ export async function syncSkProducts(
     return result;
   }
   const sweepComplete = cursor >= scoped.length;
-  // fullSweep = awal→ujung daftar SCOPE INI dalam run ini (cermin WR:
-  // startAt===0). BUKAN "delta vs full": delta premium 104 varian tetap
-  // sweep PENUH scope premium bila dikerjakan awal→ujung — zero-missing AMAN
-  // karena scope fetch tidak berubah antar run (selalu premium-only).
-  const fullSweepInThisRun = sweepComplete && startAt === 0;
+  // Hanya snapshot penuh dari awal atau daftar ID proxy yang otoritatif.
+  const fullSweepInThisRun = !isDeltaFetch && sweepComplete && startAt === 0;
   // SERVER_TIME HANYA MAJU SAAT SWEEP TUNTAS (2026-09-30, Bug A): run
   // parsial/budget-yield TIDAK BOLEH memajukan cursor delta — kalau tidak,
   // perubahan yang belum terlihat run ini hilang selamanya dari delta
@@ -1061,7 +1058,7 @@ export async function syncSkProducts(
   }
   if (sweepComplete) {
     await writeSyncState(db, "products_snapshot_complete", "1");
-    await writeSyncState(db, "products_full_sweep_at", new Date().toISOString());
+    if (!isDeltaFetch) await writeSyncState(db, "products_full_sweep_at", new Date().toISOString());
     result.snapshotComplete = true;
   } else {
     await writeSyncState(db, "products_snapshot_complete", "0");
@@ -1071,7 +1068,7 @@ export async function syncSkProducts(
   if (sweepComplete) {
     // Mode potongan: daftar id scope otoritatif dari potongan terakhir.
     const sliceAllIds = slice?.allVariantIds ?? null;
-    if (options.allowZeroMissing !== false && (fullSweepInThisRun || sliceAllIds)) {
+    if (allowZeroMissing && (fullSweepInThisRun || sliceAllIds)) {
       try {
         result.stockChanges += await zeroMissingSkVariants(sliceAllIds ? new Set(sliceAllIds) : seenVariantIds, db);
         staleParentsRefreshed = await refreshStaleSkParentAggregates(db);

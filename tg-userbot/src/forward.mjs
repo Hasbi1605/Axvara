@@ -4,6 +4,10 @@
 // (hanya op group_check, baca-saja), getDialogs (di server.mjs) dan Ping.
 // Forward grup berbayar (`allowPaidStars`) dijalankan lewat `invokePaidForward`
 // yang diinjeksi (mtcute, src/paid.mjs); modul ini tetap murni dan bisa diuji.
+// Peer untuk jalur berbayar TIDAK PERNAH berasal dari `resolvePeer` gramjs
+// (Session #1): `preparePaid({ fromChatId, toChatId })` yang diinjeksi wajib
+// me-resolve kedua peer di Session #2 (mtcute) dan me-ping klien berbayar,
+// semuanya sebelum state `pending` ditulis (H-22).
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -191,7 +195,7 @@ export function createForwarder({
   let lastGroupAttemptAt = null; // waktu percobaan group_forward terakhir yang benar-benar memanggil Telegram
   let groupPausedUntil = 0;
 
-  async function preflightPing() {
+  async function preflightPing({ paid = false, fromChatId, toChatId } = {}) {
     // Pre-flight ping SEBELUM menulis pending/memanggil Telegram: bila soket MTProto
     // sedang stale/half-open, kembalikan 503 (pasti tidak ada post di channel)
     // agar worker bisa fallback bersih ke bot daripada terjebak outcome_unknown.
@@ -202,6 +206,32 @@ export function createForwarder({
         throw new ForwardError("userbot_not_ready", { detail: "ping_failed" });
       }
     }
+    if (paid) {
+      // Jalur berbayar (Session #2, mtcute): ping klien berbayar DAN resolve kedua
+      // peer di Session #2 — SEMUA sebelum pending ditulis. Access hash Session #1
+      // (gramjs) tidak pernah dipakai di sini (terikat auth_key sesi lain, H-22).
+      if (typeof invokePaidForward !== "function") {
+        throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+      }
+      if (typeof preparePaid !== "function") {
+        throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+      }
+      let resolved;
+      try {
+        resolved = await preparePaid({ fromChatId, toChatId });
+      } catch (err) {
+        // Penolakan pra-kirim dari resolusi Session #2 (peer tak ditemukan di sesi
+        // itu) adalah penolakan pasti SEBELUM kirim: petakan seperti RPC reject.
+        const rejected = classifyRpcError(err);
+        if (rejected) throw new ForwardError("telegram_rejected", { rpc: rejected.rpc, retryAfter: rejected.retryAfter });
+        throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+      }
+      if (!resolved || resolved.fromPeer === undefined || resolved.toPeer === undefined) {
+        throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
+      }
+      return resolved;
+    }
+    return null;
   }
 
   /** Jeda grup (PEER_FLOOD) lalu pacing global; lempar 429 bila belum boleh. */
@@ -329,23 +359,22 @@ export function createForwarder({
     groupGate(); // cepat, sebelum ping; dicek ulang sinkron sebelum pending
     let fromPeer;
     let toPeer;
-    try {
-      fromPeer = await resolvePeer(fromChatId);
-      toPeer = await resolvePeer(toChatId);
-    } catch {
-      throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
-    }
-    await preflightPing();
     if (allowPaidStars !== undefined) {
-      // Klien berbayar (mtcute) harus siap SEBELUM menulis pending: kegagalan = belum ada yang terkirim.
-      if (typeof invokePaidForward !== "function") throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
-      if (typeof preparePaid === "function") {
-        try {
-          await preparePaid();
-        } catch {
-          throw new ForwardError("userbot_not_ready", { detail: "paid_client_unavailable" });
-        }
+      // Berbayar: JANGAN resolve peer lewat gramjs (Session #1) — accessHash-nya
+      // tidak berlaku di Session #2. Ping gramjs + ping/resolusi Session #2
+      // semuanya sebelum pending; hasilnya (peer Session #2) yang diteruskan.
+      const resolved = await preflightPing({ paid: true, fromChatId, toChatId });
+      fromPeer = resolved.fromPeer;
+      toPeer = resolved.toPeer;
+    } else {
+      // Gratis: klien berbayar tidak disentuh sama sekali.
+      try {
+        fromPeer = await resolvePeer(fromChatId);
+        toPeer = await resolvePeer(toChatId);
+      } catch {
+        throw new ForwardError("userbot_not_ready", { detail: "peer_unresolved" });
       }
+      await preflightPing();
     }
     return runForward({
       allowPaidStars,

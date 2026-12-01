@@ -2,7 +2,7 @@
 // cron (discover -> kirim -> cek hapus). Fixture D1: SQLite nyata dari drizzle/schema.sql;
 // batas jaringan (fetch proxy userbot + Bot API) dimock.
 import fs from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createD1Fixture } from "./helpers/d1-fixture";
 import { createBudgetedDatabase, createDatabaseAccess } from "@/lib/db-access";
 import { TELEGRAM_PROMO_TEMPLATE_ID } from "@/lib/broadcasts/model";
@@ -165,7 +165,7 @@ describe("migration 0176", () => {
 
 describe("runGroupPromoTick", () => {
   let fx: ReturnType<typeof createD1Fixture>;
-  let proxy: ReturnType<typeof vi.fn>;
+  let proxy: Mock<(url: string, init: RequestInit) => Promise<Response>>;
   let proxyReply: (body: Record<string, unknown>) => { status: number; body: unknown } | Error;
   const db = () => createDatabaseAccess(fx.db);
   const run = (now: Date = T0, random = () => 0) => runGroupPromoTick(db(), now, { random });
@@ -492,6 +492,47 @@ describe("runGroupPromoTick", () => {
     expect(keys[3]).toMatch(/:text:nc:pe$/);
     expect(new Set(keys).size).toBe(4);
     expect([a.id, b.id, c.id, d.id]).toHaveLength(4);
+  });
+
+  it.each(["text", "en_text"])("preserves the %s plain-emoji variant in the Bot API request body", async (variant) => {
+    const previous = process.env.TELEGRAM_CUSTOM_EMOJI;
+    process.env.TELEGRAM_CUSTOM_EMOJI = "on";
+    try {
+      const { sendMessage } = await vi.importActual<typeof import("@/lib/telegram/api")>("@/lib/telegram/api");
+      send.mockImplementation(sendMessage);
+      const animated = group("Animated", variant);
+      const plain = group("Plain", variant);
+      fx.sql.prepare(`UPDATE telegram_promo_groups SET custom_emoji=0 WHERE id=?`).run(plain.id);
+      seedFx();
+      seedChannelPost({ html: '\u2063<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji> <b>PRODUK AXVARA READY PAGI INI</b>\n✅ Netflix Premium — Rp20.500' });
+      const payloads: Record<string, unknown>[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith("/tgu/forward")) return proxy(url, init);
+        expect(new URL(url).origin).toBe("https://api.telegram.org");
+        expect(url).toMatch(/\/sendMessage$/);
+        expect(init.method).toBe("POST");
+        payloads.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true, result: { message_id: 900 + payloads.length } });
+      }));
+
+      expect(await run()).toMatchObject({ send: "sent" });
+      expect(await run(at(2 * MIN))).toMatchObject({ send: "sent" });
+      expect(payloads).toHaveLength(2);
+      expect(payloads[0].text).toMatch(/<tg-emoji\b[^>]*>🛒<\/tg-emoji> Order:/);
+      expect(payloads[1].text).not.toMatch(/<tg-emoji|\u2063/);
+      expect(payloads[1].text).toContain("🔥");
+      expect(payloads[1].text).toContain("🛒 Order: @Axvara_bot\n📢 Channel: @axvaratech");
+      if (variant === "en_text") expect(payloads[1].text).toContain("Netflix Premium — $1.28");
+      for (const body of payloads) {
+        expect(body).toMatchObject({ chat_id: STAGING, parse_mode: "HTML" });
+        expect(body).not.toHaveProperty("plainEmoji");
+      }
+      expect(proxyBodies().map((p) => [p.messageId, p.toChatId])).toEqual([[901, animated.chat], [902, plain.chat]]);
+      expect(source()?.staging_extra).toBe(JSON.stringify({ [`${variant}:pe`]: "902" }));
+    } finally {
+      if (previous === undefined) delete process.env.TELEGRAM_CUSTOM_EMOJI;
+      else process.env.TELEGRAM_CUSTOM_EMOJI = previous;
+    }
   });
 
   it("cta_channel=0 en_text group stages a separate no-channel USD message", async () => {

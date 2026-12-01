@@ -282,6 +282,31 @@ describe("Pedia order UX", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("requires consent for a changed price from the prefetched payment-method quote", async () => {
+    vi.mocked(usePediaPrices).mockReturnValue({ key: "followers-instagram:250", prices: { 2: 25000 }, failed: false, retry: vi.fn() });
+    fetchMock.mockResolvedValueOnce(reply({
+      quote_token: "prefetched-token", total: 27000, payable: 27000,
+      paymentMethods: [{ id: "qris", kind: "qris", label: "QRIS", available: true }],
+    }));
+    fetchMock.mockRejectedValueOnce(new Error("fixture stops navigation"));
+    mount(); complete();
+    fireEvent.click(screen.getByRole("button", { name: "Pilih metode lain" }));
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Rp25.000");
+    expect(document.body.textContent).not.toContain("Rp27.000");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/pedia/quote"]);
+
+    await act(async () => { proceed(); });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/pedia/quote"]);
+    expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("Harga berubah dari Rp25.000 menjadi Rp27.000"))).toBe(true);
+
+    consent();
+    await screen.findByRole("alert");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/pedia/quote", "/api/pedia/orders"]);
+    expect(fetchMock.mock.calls[1][1].method).toBe("POST");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ quote_token: "prefetched-token", payment_method: "qris" });
+  });
+
   it("checkout has no credit input and quotes the full amount", async () => {
     mount(); complete();
     expect(screen.queryByLabelText("Kode kredit")).toBeNull();

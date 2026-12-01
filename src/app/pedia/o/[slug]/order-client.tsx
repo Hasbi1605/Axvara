@@ -266,10 +266,13 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
         if (!response.ok) throw new Error(data.message ?? data.error ?? (locale === "en" ? "The price could not be checked. Try again." : "Harga belum dapat diperiksa. Coba lagi."));
         if (typeof data.quote_token !== "string" || !data.quote_token || !Number.isFinite(data.total) || data.total <= 0 || !Number.isFinite(data.payable) || data.payable < 0 || data.payable > data.total) throw new Error("Respons harga tidak valid. Coba lagi.");
         readyQuote = { key: requestKey, quote_token: data.quote_token, total: data.total, payable: data.payable, expires: Date.now() + 29 * 60_000 };
-        setQuote(readyQuote);
-        if (data.total !== packageTotal) return;
       }
       if (latestKey.current !== requestKey || controller.signal.aborted) return;
+      // A new quote needs consent when the price differs, even if prefetched.
+      if (readyQuote !== currentQuote) {
+        setQuote(readyQuote);
+        if (readyQuote.total !== packageTotal) return;
+      }
       // An uncertain response must retry this token and these locked contact details.
       orderStarted = true;
       setAttempted(true);

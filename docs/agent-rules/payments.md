@@ -1,5 +1,10 @@
 # Aturan agent — Pembayaran (GoPay, KlikQRIS, NOWPayments, maintenance)
 
+## Keputusan owner & hardening pembayaran Wave P0 — 1 Desember 2026 (lokal → publikasi via CI)
+
+- **Sekalipay gateway `buyer_cancel` (Opsi B — keputusan owner):** pembeli VA/e-wallet tetap diizinkan membatalkan pesanan selama status belum lunas/belum ada penanda pemeriksaan (`last_error`/`paid_at`), konsisten dengan UX QRIS. Jangan memblokir tombol Batal hanya karena `gateway_fee_consented_at` sudah terisi; bila pembayaran susulan tetap masuk setelah batal, jalur rekonsiliasi/callback yang ada menahannya aman di `sekalipay_gateway_late_manual_review`.
+- **QRIS Telegram Games & Pedia (`src/lib/telegram/games-checkout.ts`, `pedia-checkout.ts`):** disamakan dengan kontrak Market (`invoice.ts`) — replay `created.isExisting` langsung kembali tanpa memanggil `createActiveQrisInvoice`, membatalkan pemenang, menghapus `telegram_invoice_sent_at`, atau mengirim foto kedua; kegagalan ambigu (`/ambiguous/i`) atau saat baris `payment_transactions` aktif (`initializing`/`pending`/`paid`) sudah ada (termasuk fail-closed saat baca ledger gagal) tidak pernah membatalkan order atau me-expire item.
+
 Preflight metode Market di `src/lib/orders/checkout/methods.ts` berjalan setelah guard harga, sebelum checkout slot dan pembuatan order. Untuk crypto, baca quote tersimpan sebelum membaca snapshot pasar; snapshot dan gate live hanya untuk quote baru. Route tetap menangani invoice.
 
 - **Foto QRIS Telegram (FX-3b, lokal):** `qrenew:` mengambil klaim foto yang sama dengan checkout, Refresh dan cron setelah ledger QR pengganti sukses diperbarui. Jika klaim aktif atau foto sudah ditandai terkirim, jangan kirim foto lagi. Penolakan pasti melepas stempel klaim; hasil ambigu tetap memakai `settleAmbiguousInvoiceSend`.

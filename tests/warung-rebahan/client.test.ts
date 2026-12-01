@@ -273,7 +273,48 @@ describe("Warung Rebahan API client fetch", () => {
   });
 });
 
+async function hmacHex(secret: string, raw: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 describe("Warung Rebahan webhook signature", () => {
+  it("H-04 proxy mode: signature with 'via-proxy' is REJECTED, real API key is ACCEPTED", async () => {
+    vi.stubEnv("WARUNG_REBAHAN_PROXY_URL", "https://proxy.fixture");
+    vi.stubEnv("WARUNG_REBAHAN_API_KEY", "real-wr-api-key-fixture");
+    vi.stubEnv("WARUNG_REBAHAN_WEBHOOK_SECRET", "");
+    const raw = JSON.stringify({ event: "order.completed", data: { order_id: "ORD-PROXY" } });
+    expect(await verifyWebhookSignature(raw, await hmacHex("via-proxy", raw))).toBe(false);
+    expect(await verifyWebhookSignature(raw, await hmacHex("real-wr-api-key-fixture", raw))).toBe(true);
+  });
+
+  it("H-04: returns false when both webhook secret and API key are unset even in proxy mode", async () => {
+    vi.stubEnv("WARUNG_REBAHAN_PROXY_URL", "https://proxy.fixture");
+    vi.stubEnv("WARUNG_REBAHAN_API_KEY", "");
+    vi.stubEnv("WARUNG_REBAHAN_WEBHOOK_SECRET", "");
+    const raw = JSON.stringify({ event: "order.completed", data: { order_id: "ORD-NONE" } });
+    expect(await verifyWebhookSignature(raw, await hmacHex("via-proxy", raw))).toBe(false);
+    expect(await verifyWebhookSignature(raw, await hmacHex("anything", raw))).toBe(false);
+  });
+
+  it("H-04: WARUNG_REBAHAN_WEBHOOK_SECRET takes precedence over API key", async () => {
+    vi.stubEnv("WARUNG_REBAHAN_PROXY_URL", "https://proxy.fixture");
+    vi.stubEnv("WARUNG_REBAHAN_API_KEY", "api-key-fixture");
+    vi.stubEnv("WARUNG_REBAHAN_WEBHOOK_SECRET", "webhook-secret-fixture");
+    const raw = JSON.stringify({ event: "order.completed", data: { order_id: "ORD-PREC" } });
+    expect(await verifyWebhookSignature(raw, await hmacHex("webhook-secret-fixture", raw))).toBe(true);
+    expect(await verifyWebhookSignature(raw, await hmacHex("api-key-fixture", raw))).toBe(false);
+  });
+
   it("menerima HMAC-SHA256 yang valid dan menolak yang salah", async () => {
     vi.stubEnv("WARUNG_REBAHAN_API_KEY", "webhook-secret-sama");
     vi.stubEnv("WARUNG_REBAHAN_WEBHOOK_SECRET", "webhook-secret-sama");

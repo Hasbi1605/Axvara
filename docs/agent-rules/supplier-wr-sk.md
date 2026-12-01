@@ -1,5 +1,10 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Hardening Wave P0 (delta SK & HMAC webhook WR) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- **SK delta sync (`src/lib/sekalipay/sync.ts`):** semua fetch delta (`!slice && !wantFull`, yaitu `updatedSince`) dilarang mutlak menjalankan `zeroMissingSkVariants`, menerima respons delta kosong (`[]`) tanpa gagal `catalog_suspicious_empty`, dan tidak menulis `products_full_sweep_at`. Validasi delta mencurigakan (`!is_delta` atau `≥80%` registry) tetap menahan `server_time` agar cursor tidak maju. Zero-missing hanya boleh berjalan pada full sweep penuh dari awal atau daftar ID otoritatif dari proxy slice.
+- **WR webhook HMAC (`src/lib/warung-rebahan/client.ts`):** `verifyWebhookSignature` membaca langsung `WARUNG_REBAHAN_WEBHOOK_SECRET || WARUNG_REBAHAN_API_KEY` (tidak pernah memanggil `getWrApiKey()` yang mengembalikan sentinel `"via-proxy"` di mode proxy), fail-closed bila kosong, dan membandingkan digest lewat `constantTimeEqual`.
+
 ## Identitas induk Jaspay dan slug panjang WR/SK — 30 November 2026 (rilis via CI)
 
 - HMA VPN: pemeriksaan D1 baca-saja menemukan paket `jaspay:hma:` di produk WR `#19`, tetapi registry `jaspay:hma` menunjuk `#51980` yang tidak memiliki varian; kedua produk nonaktif. Menonaktifkan induk legacy yang sudah memiliki paket bukan izin membuat induk baru.

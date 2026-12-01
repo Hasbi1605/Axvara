@@ -511,6 +511,70 @@ describe("sekalipay sync helpers", () => {
     }
   });
 
+  it.each([
+    { label: "small delta", count: 2, isDelta: true, full: false, advances: true, zerosMissing: false },
+    { label: "empty delta", count: 0, isDelta: true, full: false, advances: true, zerosMissing: false },
+    { label: "delta at the 80% registry threshold", count: 8, isDelta: true, full: false, advances: false, zerosMissing: false },
+    { label: "snapshot returned for a delta request", count: 2, isDelta: false, full: false, advances: false, zerosMissing: false },
+    { label: "full sweep", count: 2, isDelta: false, full: true, advances: true, zerosMissing: true },
+    { label: "suspicious empty full sweep", count: 0, isDelta: false, full: true, advances: false, zerosMissing: false },
+  ])("applies stock and sync-state rules for a $label", async ({ count, isDelta, full, advances, zerosMissing }) => {
+    const fx = createD1Fixture();
+    try {
+      stubFulfillmentKey();
+      vi.stubEnv("SEKALIPAY_ENABLED", "true");
+      vi.stubEnv("SEKALIPAY_PROXY_URL", "https://proxy.test");
+      vi.stubEnv("SEKALIPAY_PROXY_TOKEN", "tok");
+      const db = createDatabaseAccess(fx.db);
+      const data = (size: number, stock: number) => size === 0 ? [] : [{
+        id: 1, name: "Aplikasi Premium", icon: null,
+        products: [{
+          id: 9, name: "Netflix", image: null,
+          variants: Array.from({ length: size }, (_, i) => ({
+            id: 101 + i, sku: `N-${i}`, name: `Paket ${i}`, price: 10000, stock,
+            order_process: "auto" as const, h2h_provider: null, provider_meta: null,
+            required_fields: null, validation: null, updated_at: null,
+          })),
+        }],
+      }];
+      const oldServerTime = "2026-09-30T18:40:29+07:00";
+      const newServerTime = "2026-09-30T19:00:00+07:00";
+      const oldSweepAt = "2026-09-30T11:40:29.000Z";
+      const getState = (key: string) => (fx.sql.prepare("SELECT value FROM sk_sync_state WHERE key=?").get(key) as { value: string }).value;
+      const initial = await syncSkProducts(db, async () => ({ data: data(10, 5), server_time: oldServerTime }));
+      expect(initial).toMatchObject({ errors: [], newVariants: 10, snapshotComplete: true });
+      fx.sql.prepare("UPDATE sk_sync_state SET value=? WHERE key='products_full_sweep_at'").run(oldSweepAt);
+      vi.stubGlobal("fetch", vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          data: data(count, 9), server_time: newServerTime,
+          // Keep the client threshold above 8 so the registry check catches 8/10.
+          meta: { total_items: 20, is_delta: isDelta },
+        }),
+      })));
+
+      const options = { full, allowZeroMissing: true };
+      const result = await syncSkProducts(db, undefined, options);
+      expect(result.errors).toEqual(full && count === 0 ? ["catalog_suspicious_empty"] : []);
+      expect(options.allowZeroMissing).toBe(true);
+      expect(result.stockChanges).toBe(zerosMissing ? 10 : count);
+      const stocks = fx.sql.prepare(`SELECT s.sk_stock, v.stock FROM sk_products s
+        JOIN product_variants v ON v.id=s.axvara_variant_id ORDER BY s.sk_variant_id`).all();
+      expect(stocks).toEqual(Array.from({ length: 10 }, (_, i) => {
+        const stock = i < count ? 9 : zerosMissing ? 0 : 5;
+        return { sk_stock: stock, stock };
+      }));
+      expect(getState("products_server_time")).toBe(advances ? newServerTime : oldServerTime);
+      if (full && count > 0) {
+        expect(Date.parse(getState("products_full_sweep_at"))).toBeGreaterThan(Date.parse(oldSweepAt));
+      } else {
+        expect(getState("products_full_sweep_at")).toBe(oldSweepAt);
+      }
+    } finally {
+      fx.close();
+    }
+  });
+
   it("Bug B: Sequenz menurunkan klaim delta palsu (is_delta=true tapi isi ~full scope)", async () => {
     vi.stubEnv("SEKALIPAY_PROXY_URL", "https://proxy.test");
     vi.stubEnv("SEKALIPAY_PROXY_TOKEN", "tok");

@@ -1,5 +1,10 @@
 # Aturan agent — Pedia (SMM)
 
+## Hardening Wave P0 (konfirmasi harga prefetched & privasi kode `AXP-`) — 1 Desember 2026 (lokal → publikasi via CI)
+
+- **Konfirmasi perubahan harga web (`src/app/pedia/o/[slug]/order-client.tsx`):** quote yang datang dari `prefetch` wajib melewati gerbang konfirmasi perubahan harga yang sama dengan quote on-demand (`readyQuote !== currentQuote && readyQuote.total !== packageTotal` → simpan quote & hentikan submit pertama agar pembeli menyetujui nominal baru dulu sebelum klik Bayar kedua).
+- **Privasi `duplicate_active_order` Telegram (`src/lib/telegram/pedia-checkout.ts`):** `existingOrderCode` berikut tombol status hanya ditampilkan bila order aktif dimiliki `telegram_user_id` pemanggil pada `sales_channel='telegram'`; duplikat milik pembeli/kanal lain tetap menolak tanpa menyingkap kode `AXP-`.
+
 Job `pedia_orders` dimuat dinamis dari `src/lib/cron/lite/jobs/pedia.ts`. Dispatch/poll tetap berjalan sebelum cek saldo IndoSMM (checkpoint 5 menit) dan refresh statistik layanan. Gagal dispatch tetap ditandai sebagai subjob inti gagal; penanda sukses dikelola route.
 
 ## Saldo IndoSMM habis = tertahan, bukan needs_check — 29 November 2026 (lokal, publikasi via CI `main`)

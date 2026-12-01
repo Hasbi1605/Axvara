@@ -333,6 +333,7 @@ async function ensureStaging(ctx: TickContext, row: Row, variant: Exclude<GroupP
           text,
           parse_mode: "HTML",
           disable_web_page_preview: true,
+          ...(cta.plainEmoji ? { plainEmoji: true } : {}),
         });
     if (!staged.ok || !staged.result?.message_id) return { failed: "staging_failed" };
     const messageId = String(staged.result.message_id);
