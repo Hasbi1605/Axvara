@@ -1962,6 +1962,7 @@ hanya nomor dan grup terverifikasi. Pencarian mengenali AXVARA’S (apostrof
 melengkung) dan AXVARA'S sebagai nama yang sama, dengan trim/NFKC/tanpa membedakan
 kapitalisasi; nama ganda ditolak dan ID grup tersimpan tidak berpindah otomatis.
 Bot yang sudah tersambung cukup Cek koneksi, tanpa pairing ulang.
+Saat revisi WhatsApp Web berubah, kedua bot mengambil revisi terkini ketika membuka koneksi dan memakai kembali sesi tertaut. Gangguan pengambilan revisi dicoba ulang otomatis.
 Saklar existing sekarang mengontrol katalog; enabledAt dipertahankan untuk
 kompatibilitas, bukan pemicu transaksi. Antrean katalog tetap durable saat
 nonaktif/offline hanya sampai batas slot, dilanjutkan dengan

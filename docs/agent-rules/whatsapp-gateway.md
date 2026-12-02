@@ -1,5 +1,7 @@
 # Aturan agent — WhatsApp gateway, grup, siaran
 
+**2 Desember 2026 — pemulihan koneksi kedua bot:** gateway membaca revisi WhatsApp Web ketika membuka tiap socket, termasuk saat reconnect setelah 405. Jika revisi belum tersedia, tunggu 60 detik sebelum mencoba lagi. Sesi yang masih tertaut digunakan kembali secara otomatis.
+
 **21 November 2026 — keputusan owner (FX-15, implementasi lokal):** kanal jual
 sekarang dan ke depan hanya **web dan bot Telegram**. Grup WhatsApp bukan kanal
 jual; pertahankan promo/siaran dan sambutan yang sudah ada. `.d` khusus admin,

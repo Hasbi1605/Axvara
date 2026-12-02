@@ -292,7 +292,9 @@ test("promo-bot number change CAS, same_as_notification_bot, pair, and groups ca
     validGatewayToken: raw => raw === "secret-token",
     getMainBotNumber: () => mainBotNumber,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    readVersion: async () => [2, 3000, 123456],
     createSocket: ((config: any) => {
+      assert.deepEqual(config.version, [2, 3000, 123456]);
       capturedGetMessage = config.getMessage;
       const phone = PROMO_BOT_NUMBER || PROMO_PHONE;
       const fake = createFakeSocket(phone);
@@ -509,6 +511,7 @@ test("promo-bot send-promo validation paths, delivery, timeout, and restriction 
     validGatewayToken: raw => raw === "secret-token",
     getMainBotNumber: () => BOT_NUMBER,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    readVersion: async () => [2, 3000, 123456],
     createSocket: (() => {
       const fake = createFakeSocket(PROMO_PHONE);
       sockets.set(PROMO_PHONE, fake);
@@ -696,6 +699,7 @@ test("promo-bot restriction pauses 24h, group-participants.update invalidates ca
     validGatewayToken: raw => raw === "secret-token",
     getMainBotNumber: () => BOT_NUMBER,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    readVersion: async () => [2, 3000, 123456],
     createSocket: (() => {
       const fake = createFakeSocket(PROMO_PHONE);
       sockets.set(PROMO_PHONE, fake);

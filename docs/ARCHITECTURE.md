@@ -5895,6 +5895,7 @@ env Pages. DATABASE_URL/URL/token/TARGET_GROUP_ID Heroku existing dipertahankan.
 Nomor awal6283181632507 dipakai hanya untuk bootstrap kompatibel. Nomor sesi aktif
 dibaca dari `axvara_wa_runtime`, bukan env WA_BOT_NUMBER/WHATSAPP_BOT_NUMBER lama.
 
+- Kedua socket memakai `fetchLatestWaWebVersion` saat start dan reconnect (timeout 10 detik). Nilai bawaan Baileys saat `isLatest=false` dilewati. Bila revisi belum tersedia, timer sesi mencoba lagi setelah 60 detik; sesi PostgreSQL dipertahankan.
 - Auth/key Postgres berprefix nomor terpilih, ditangkap immutable per auth state;
   default6283181632507: tetap memakai kredensial existing, tidak menghapus key lama.
   `axvara_wa_control` menyimpan grup pin/pacing/pause/last send/ACK;

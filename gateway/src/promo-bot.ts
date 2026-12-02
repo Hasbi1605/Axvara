@@ -1,3 +1,4 @@
+import { readWhatsAppWebVersion, VERSION_RETRY_MS } from "./wa-web-version.js";
 import type { FastifyInstance } from "fastify";
 import { Mutex } from "async-mutex";
 import makeWASocket, {
@@ -42,6 +43,7 @@ export interface PromoBotDeps {
     warn: (...args: any[]) => void;
     error: (...args: any[]) => void;
   };
+  readVersion?: typeof readWhatsAppWebVersion;
   createSocket?: typeof makeWASocket;
   loadImage?: typeof loadPromoImage;
   authProvider?: typeof usePostgresAuthState;
@@ -65,6 +67,7 @@ const SOCKET_EVENTS = [
 ] as const;
 
 export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): PromoBotController {
+  const readVersion = deps.readVersion ?? readWhatsAppWebVersion;
   const createSocket = deps.createSocket ?? makeWASocket;
   const loadImage = deps.loadImage ?? loadPromoImage;
   const authProvider = deps.authProvider ?? usePostgresAuthState;
@@ -155,9 +158,16 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
     }
     const { state, saveCreds } = await authProvider(phone);
     await stopSocket();
-    if (switching || shuttingDown || PROMO_BOT_NUMBER !== phone) return;
-
+    const version = await readVersion();
+    if (switching || shuttingDown || blocked || PROMO_BOT_NUMBER !== phone || phone === deps.getMainBotNumber()) return;
+    if (!version) {
+      deps.logger.warn("Promo bot WhatsApp Web version unavailable; retrying in 60s");
+      scheduleReconnect(VERSION_RETRY_MS);
+      return;
+    }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
     const socket = createSocket({
+      version,
       auth: state,
       getMessage: async key => {
         const row = (

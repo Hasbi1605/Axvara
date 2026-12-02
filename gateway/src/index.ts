@@ -1,3 +1,4 @@
+import { readWhatsAppWebVersion, VERSION_RETRY_MS } from "./wa-web-version.js";
 import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { Mutex } from "async-mutex";
 import makeWASocket, {
@@ -162,11 +163,19 @@ function startWhatsApp(): Promise<void> {
 }
 async function startSocket(): Promise<void> {
   await credsSaved;
-  const { state, saveCreds } = await usePostgresAuthState(BOT_NUMBER);
   const phone = BOT_NUMBER;
+  const { state, saveCreds } = await usePostgresAuthState(phone);
   await stopSocket();
-  if (switching || shuttingDown) return;
+  const version = await readWhatsAppWebVersion();
+  if (switching || shuttingDown || blocked || BOT_NUMBER !== phone) return;
+  if (!version) {
+    logger.warn("WhatsApp Web version unavailable; retrying in 60s");
+    scheduleReconnect(VERSION_RETRY_MS);
+    return;
+  }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
   const socket = makeWASocket({
+    version,
     auth: state,
     getMessage: async key => {
       const cached = inboundMessages.get(cacheKey(key.remoteJid || "", key.id || ""));

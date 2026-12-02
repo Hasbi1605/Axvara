@@ -16,6 +16,9 @@ dianggap unreachable hanya karena source gateway tidak mengimportnya. CI root
 menjalankan gate runtime high/critical dan registry error sebelum build/deploy;
 laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI.
 
+- Saat membuka socket utama atau promo, baca revisi WhatsApp Web langsung melalui
+  `fetchLatestWaWebVersion` (timeout 10 detik). Jika pembacaan gagal, jadwalkan
+  percobaan berikutnya 60 detik kemudian dengan sesi PostgreSQL yang sama.
 - Baileys 7.0.0-rc14 dikunci lockfile; Node22, Heroku akun#1/app `axvara-wa-gateway`.
   Tidak membuat app/database/paket baru. WR/SK tetap di VPS, `/wr/*` tetap410.
 - Deploy HANYA melalui push main AXVARA → `.github/workflows/ci.yml` →

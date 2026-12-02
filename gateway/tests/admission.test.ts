@@ -8,6 +8,7 @@ test("status bypasses held outbound sends; legacy pacing and pinned-session ledg
   const sockets: { open: () => void; sent: number; hold: boolean }[] = [];
   const settled: unknown[][] = [];
   let finish: (() => void) | undefined;
+  let versionReads = 0;
   const fixture = {
     get BOT_NUMBER() { return identity.botNumber; },
     botIdentity: () => identity,
@@ -19,8 +20,10 @@ test("status bypasses held outbound sends; legacy pacing and pinned-session ledg
     pauseOutbound: async () => {}, isRestriction: () => false, groupAllowsBotSend: () => true,
     usePostgresAuthState: async () => ({state:{},saveCreds:async () => {}}),
     registerPromoBot: () => ({onMainBotNumberChanged:() => {},stop:async () => {}}),
+    fetchVersion: async () => ({version:[2,3000,123456],isLatest:++versionReads > 1}),
     Browsers: {macOS:() => []},
-    socket: () => {
+    socket: (config: {version:number[]}) => {
+      assert.deepEqual(config.version,[2,3000,123456]);
       const listeners = new Map<string, (event: unknown) => void>();
       const mock = {sent:0,hold:false,open:() => listeners.get("connection.update")?.({connection:"open"})};
       sockets.push(mock);
@@ -45,7 +48,7 @@ test("status bypasses held outbound sends; legacy pacing and pinned-session ledg
       export const reloadBotIdentity=()=>{},initializeDurable=()=>{},requiresManualReconnect=()=>{},releaseUnsentDelivery=()=>{},fingerprint=()=>{};`,
     "./pg-auth.js": "export const {usePostgresAuthState}=s;",
     "./promo-bot.js": "export const {registerPromoBot}=s;",
-    "@whiskeysockets/baileys": "export default s.socket; export const {Browsers}=s; export const proto={},downloadMediaMessage=()=>{},normalizeMessageContent=()=>{};",
+    "@whiskeysockets/baileys": "export default s.socket; export const fetchLatestWaWebVersion=s.fetchVersion; export const {Browsers}=s; export const proto={},downloadMediaMessage=()=>{},normalizeMessageContent=()=>{};",
   };
   const stubs = new Map<string,string>();
   const hooks = registerHooks({
@@ -78,6 +81,8 @@ test("status bypasses held outbound sends; legacy pacing and pinned-session ledg
   const legacy = {target:groupId,message:"fixture"};
   try {
     await startWhatsApp();
+    assert.equal(sockets.length,0,"bundled fallback must never open a socket");
+    t.mock.timers.tick(60_000); await drain();
     const [old] = sockets; old.open(); old.hold = true;
     const first = http("POST","/send",legacy);
     await drain();
