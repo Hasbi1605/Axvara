@@ -5875,6 +5875,7 @@ Gateway token existing untuk GET `/promo-bot/status`, POST `/promo-bot/number`
 `{newBotNumber,botNumber|null,botRevision|null}`, POST `/promo-bot/pair`
 `{botNumber,botRevision}`, GET `/promo-bot/groups?botNumber=&botRevision=`, POST
 `/promo-bot/send-promo` `{target,message,idempotencyKey,botNumber,botRevision}`.
+Setelah sesi promo terputus dengan 401/500, aksi pair admin menutup socket lama, menunggu simpan kredensial dan mengganti auth khusus nomor promo. Konflik 440, larangan 403 serta jeda pengiriman tetap berlaku.
 Status mencakup configured/connected/blocked/nomor/revisi/lastSendAt/lastAckAt;
 grup id/subject/size/canSend. Pacing60detik per nomor promo, gambar existing sama.
 Tidak ada env Pages baru; nomor tidak boleh sama dengan bot notifikasi.

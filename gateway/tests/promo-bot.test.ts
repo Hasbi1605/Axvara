@@ -299,6 +299,7 @@ test("promo-bot number change CAS, same_as_notification_bot, pair, and groups ca
       const phone = PROMO_BOT_NUMBER || PROMO_PHONE;
       const fake = createFakeSocket(phone);
       sockets.set(phone, fake);
+      queueMicrotask(() => fake.ev.emit("connection.update", { qr: "dummy-qr" }));
       return fake.socket as any;
     }) as any,
     authProvider: (async (phone: string) => ({
@@ -384,26 +385,27 @@ test("promo-bot number change CAS, same_as_notification_bot, pair, and groups ca
     assert.equal(staleCas.statusCode, 409);
     assert.equal(staleCas.json().reason, "bot_configuration_changed");
 
-    // Pairing requires explicit action and clears only promo auth after 401
-    fake1.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 401 } } } });
-    const blockedStatus = (await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } })).json();
-    assert.equal(blockedStatus.blocked, true);
-
-    // Pair on 401 clears only PROMO_PHONE auth and requests pairing code once QR arrives
-    const pairPromise = app.inject({
-      method: "POST",
-      url: "/promo-bot/pair",
-      headers: { "x-gateway-token": "secret-token" },
-      payload: { botNumber: PROMO_PHONE, botRevision: body1.botRevision },
+    const pair = (revision = body1.botRevision) => app.inject({
+      method: "POST", url: "/promo-bot/pair", headers: { "x-gateway-token": "secret-token" },
+      payload: { botNumber: PROMO_PHONE, botRevision: revision },
     });
-    setTimeout(() => {
-      const latestFake = sockets.get(PROMO_PHONE)!;
-      latestFake.ev.emit("connection.update", { qr: "dummy-qr" });
-    }, 20);
-    const pairRes = await pairPromise;
-    assert.equal(pairRes.statusCode, 200);
-    assert.deepEqual(clearedAuthPhones, [PROMO_PHONE]);
-    assert.equal(pairRes.json().pairingCode, "ABCD-EFGH");
+    for (const statusCode of [401, 500]) {
+      const old = sockets.get(PROMO_PHONE)!;
+      old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode } } } });
+      const status = await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } });
+      assert.equal(status.json().blocked, true);
+      const clearedBefore = clearedAuthPhones.length;
+      assert.equal((await pair("stale")).statusCode, 409);
+      assert.equal(clearedAuthPhones.length, clearedBefore);
+      const paired = await pair();
+      const fresh = sockets.get(PROMO_PHONE)!;
+      assert.notEqual(fresh, old);
+      assert.equal(paired.statusCode, 200);
+      assert.equal(paired.json().pairingCode, "ABCD-EFGH");
+      assert.equal((await pair()).statusCode, 200);
+      assert.deepEqual(fresh.calls.requestPairingCode, [PROMO_PHONE]);
+      assert.deepEqual(clearedAuthPhones.slice(clearedBefore), [PROMO_PHONE]);
+    }
 
     // Groups before connected -> 503 whatsapp_not_connected
     const groupsOffline = await app.inject({
@@ -764,6 +766,13 @@ test("promo-bot restriction pauses 24h, group-participants.update invalidates ca
     assert.equal(res.statusCode, 409);
     assert.deepEqual(res.json(), { status: false, outcomeUnknown: true, reason: "delivery_outcome_unknown" });
     assert.equal(controller.health().blocked, true);
+    fake.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 500 } } } });
+    const denied = await app.inject({
+      method: "POST", url: "/promo-bot/pair", headers: { "x-gateway-token": "secret-token" },
+      payload: { botNumber: PROMO_PHONE, botRevision: "rev-2" },
+    });
+    assert.equal(denied.statusCode, 409);
+    assert.equal(fake.calls.requestPairingCode.length, 0);
     const pausedUntil = db.control.get(PROMO_PHONE)?.paused_until?.getTime() ?? 0;
     assert.ok(pausedUntil - Date.now() >= 23 * 60 * 60_000);
   } finally {

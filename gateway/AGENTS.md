@@ -87,8 +87,7 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
   Nomor promo dilarang sama dengan `BOT_NUMBER` utama (`409 same_as_notification_bot`,
   dan menolak start/terblokir jika bot utama beralih ke nomor promo). Endpoint
   bertanda `x-gateway-token`: `GET /promo-bot/status`, `POST /promo-bot/number`
-  (CAS tanpa pairing otomatis), `POST /promo-bot/pair` (401 hanya hapus auth
-  promo), `GET /promo-bot/groups`, dan `POST /promo-bot/send-promo` (key
+  (CAS tanpa pairing otomatis), `POST /promo-bot/pair` (aksi admin setelah sesi putus 401/500 mengganti auth nomor promo; pembatasan dan konflik tetap dijeda), `GET /promo-bot/groups`, dan `POST /promo-bot/send-promo` (key
   `wa:promo2:YYYY-MM-DD:morning|evening:<groupIdTanpa@g.us>` pada slot WIB
   09.00–<12.00 / 17.00–<20.00, gambar `PROMO_IMAGE_URL`, pacing 60 detik per
   nomor, timeout 25 detik → `unknown` + blokir sesi promo saja). `/health`

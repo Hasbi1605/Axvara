@@ -87,7 +87,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   let pairingExpiresAt = 0;
   let pairingCodeRequested = false;
   let reconnectCount = 0;
-  let lastDisconnectCode: number | null = null;
+  let authNeedsRelink = false;
   let lastDisconnectAt: string | null = null;
   let lastError: string | undefined;
 
@@ -260,7 +260,12 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       if (connection === "close") {
         isConnected = false;
         const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-        lastDisconnectCode = typeof statusCode === "number" ? statusCode : null;
+        latestQr = false;
+        pairingCode = "";
+        pairingExpiresAt = 0;
+        // A transport close must not turn an existing safety stop into permission to clear auth.
+        if (blocked) return;
+        authNeedsRelink = statusCode === 401 || statusCode === 500;
         lastDisconnectAt = new Date().toISOString();
         if (requiresManualReconnect(statusCode)) {
           blocked = true;
@@ -377,7 +382,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         pairingCodeRequested = false;
         await persistPromoBotNumber(body.newBotNumber, { botNumber: body.botNumber, botRevision: body.botRevision });
         reconnectCount = 0;
-        lastDisconnectCode = null;
+        authNeedsRelink = false;
         lastDisconnectAt = null;
         blocked = false;
         configurationFailed = false;
@@ -423,7 +428,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         blocked = false;
         configurationFailed = false;
         latestQr = false;
-        lastDisconnectCode = null;
+        authNeedsRelink = false;
         lastError = undefined;
         await startPromoWhatsApp();
       }
@@ -436,24 +441,27 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       if (isConnected) return { connected: true, ...promoBotIdentity() };
       if (pairingCode && pairingExpiresAt > Date.now()) return { connected: false, ...promoBotIdentity(), pairingCode };
       if (pairingCodeRequested) return reply.status(409).send({ reason: "Permintaan pairing sedang berjalan. Cek koneksi kembali." });
-      if (blocked && lastDisconnectCode !== 401) {
+      if (blocked && !authNeedsRelink) {
         return reply.status(409).send({ reason: "Sesi dihentikan karena pembatasan/konflik. Periksa WhatsApp sebelum menautkan kembali." });
       }
       pairingCodeRequested = true;
       try {
-        if (lastDisconnectCode === 401) {
-          await credsSaved;
+        if (blocked && authNeedsRelink) {
+          await stopSocket();
           await (await authProvider(phone)).clearAuth();
+          authNeedsRelink = false;
           blocked = false;
           latestQr = false;
           lastError = undefined;
-          await startPromoWhatsApp();
         }
+        if (!sock) await startPromoWhatsApp();
         for (let tries = 0; !latestQr && tries < 20; tries++) await new Promise(r => setTimeout(r, 250));
         if (!sock || !latestQr) return reply.status(503).send({ reason: "Koneksi pairing belum siap. Coba kembali sebentar lagi." });
-        pairingCode = await sock.requestPairingCode(phone);
+        const pairingSocket = sock;
+        const code = await pairingSocket.requestPairingCode(phone);
         await credsSaved;
-        if (blocked) throw new Error("Pairing session could not be persisted");
+        if (blocked || sock !== pairingSocket || !latestQr) throw new Error("Pairing session changed");
+        pairingCode = code;
         pairingExpiresAt = Date.now() + 60_000;
         return { connected: false, ...promoBotIdentity(), pairingCode };
       } catch {

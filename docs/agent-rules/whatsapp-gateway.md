@@ -1,5 +1,7 @@
 # Aturan agent — WhatsApp gateway, grup, siaran
 
+**3 Desember 2026 — Bot Promo setelah ganti HP:** admin dapat menautkan ulang nomor yang sama melalui Pengaturan Toko setelah WhatsApp menutup sesi dengan 401 atau 500. Hanya aksi pairing admin dengan nomor dan revisi aktif yang mengganti auth promo. Pengiriman yang dijeda karena pembatasan atau hasil ambigu tetap dilindungi.
+
 **2 Desember 2026 — pemulihan koneksi kedua bot:** gateway membaca revisi WhatsApp Web ketika membuka tiap socket, termasuk saat reconnect setelah 405. Jika revisi belum tersedia, tunggu 60 detik sebelum mencoba lagi. Sesi yang masih tertaut digunakan kembali secara otomatis.
 
 **21 November 2026 — keputusan owner (FX-15, implementasi lokal):** kanal jual
