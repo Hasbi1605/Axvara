@@ -1,5 +1,11 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Hardening VPS `wr-proxy`, Caddy & IndoSMM — 3 Desember 2026 (terpasang di VPS)
+
+- **IndoSMM / Node 20 `autoSelectFamily` IPv4-only:** VPS EC2 (`13.228.147.90`) tidak memiliki rute IPv6 default sehingga `autoSelectFamily` 250ms Node 20 memutus TCP IPv4 malam ke `indosmm.id` lalu gagal `ENETUNREACH` di IPv6. `wr-proxy` kini memanggil `setDefaultAutoSelectFamily(false)` di entrypoint serta memakai `--no-network-family-autoselection` pada systemd (`wr-proxy.service`), bind default `127.0.0.1:3001`.
+- **Logging & error body `wr-proxy`:** `readBodyText` melempar `AbortError` timeout pada route baca agar tercatat `504` timeout alih-alih `502`/`200` kosong; `POST /wr/transactions` diperlakukan sebagai baca (`isWriteRequest=false`); `describeNetworkError` pada `psmm.ts`/`psmm-diff.ts` mencatat kode jaringan tanpa message/key/body.
+- **Redaksi log Caddy (`/etc/caddy/Caddyfile`):** `format filter` menghapus `X-Proxy-Token`, `X-Poller-Secret`, `X-Api-Key`, dan `X-Signature` sebelum ditulis ke `/var/log/caddy/wr-proxy.log`; arsip log mentah lama sudah dibersihkan. `journald` VPS dibatasi `SystemMaxUse=200M`. Detail implementasi proxy di `axvara-wr-proxy/AGENTS.md`.
+
 ## Hardening Wave P1 (delivery/sync WR & registry/network SK) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - **WR `order.account_updated` (`src/lib/warung-rebahan/deliver.ts`, H-07):** klaim lease delivery mempertahankan penanda `:account_updated` di `delivery_last_error` (dan pada retry/recovery lease basi) sehingga `deliverWebCredentialViaEmail(..., { resend: true })` benar-benar mengirim email kredensial pengganti.

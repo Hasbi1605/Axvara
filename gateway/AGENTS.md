@@ -53,6 +53,7 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
 - Pairing hanya aksi admin dari Pengaturan Toko; kode jangan masuk log/git.
   401 tidak otomatis berarti ban. 401/403/440/500 berhenti untuk pemeriksaan;
   515 restart normal, error sementara memakai backoff.
+- **Hardening log & link preview (3 Des 2026, lokal → deploy via CI):** `installSignalLogRedactor` (`src/index.ts`) membungkus `console.info`/`console.warn` saat startup agar objek `SessionEntry` dari `libsignal` (`Closing session:`, `Opening session:`, `Removing old closed session:`, `Session already closed`) diganti `"[redacted]"` tanpa membocorkan kunci ke log Heroku. Pengiriman pesan teks (`sendGroupNotification` non-gambar & `POST /send`) menyetel `linkPreview: null` karena paket opsional `link-preview-js` tidak dipasang.
 - Revisi11November2026 lokal: `/send-notification` dipensiunkan410 setelah cek
   token. `/send-promo` menerima `wa:promo:YYYY-MM-DD:morning|evening` hanya dalam
   slot WIB09.00–<12.00/17.00–<20.00. Satu gambar URL tetap

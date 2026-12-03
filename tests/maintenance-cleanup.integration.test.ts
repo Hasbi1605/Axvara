@@ -124,4 +124,80 @@ describe("FX-16 AU-G2-7 pure-log retention", () => {
     await runMaintenanceCleanup(createDatabaseAccess(fixture.db));
     expect(fixture.sql.prepare("SELECT COUNT(*) n FROM telegram_updates").get()?.n).toBe(0);
   });
+
+  it("prunes 14d restock deliveries, stale completed broadcast_dlq:* markers, and zombie unpaid fulfillment_jobs", async () => {
+    fixture.sql.exec(`
+      INSERT INTO broadcast_templates(id,name,title,body) VALUES('t','n','t','b');
+      INSERT INTO broadcast_campaigns(id,fingerprint,template_id,template_revision,snapshot_json,channels_json,status,created_by) VALUES
+        ('restock-done','f1','t',1,'{}','[]','completed','cron:restock'),
+        ('manual-done','f2','t',1,'{}','[]','completed','admin'),
+        ('active-camp','f3','t',1,'{}','[]','queued','cron:restock');
+      INSERT INTO broadcast_deliveries(campaign_id,channel,recipient_id,destination,status,updated_at) VALUES
+        ('restock-done','telegram','u1','101','sent',datetime('now','-15 days')),
+        ('restock-done','telegram','u2','102','sent',datetime('now','-5 days')),
+        ('manual-done','email','u3','a@b.c','sent',datetime('now','-30 days'));
+      INSERT INTO store_settings(key,value,updated_at) VALUES
+        ('broadcast_dlq:old-done','{"campaignId":"restock-done","deliveryIds":[1]}',datetime('now','-2 days')),
+        ('broadcast_dlq:active','{"campaignId":"active-camp","deliveryIds":[2]}',datetime('now','-2 days')),
+        ('broadcast_dlq:fresh','{"campaignId":"restock-done","deliveryIds":[3]}',datetime('now','-2 hours'));
+      INSERT INTO orders(code,customer_name,customer_wa,items,subtotal,payment_method,status,payment_status,fulfillment_status) VALUES
+        ('AXV-ZOMBIE-EXP','B','628000','[]',1000,'qris','kadaluarsa','expired','queued'),
+        ('AXV-ZOMBIE-CAN','B','628000','[]',1000,'qris','dibatalkan','failed','queued'),
+        ('AXV-LIVE-PAID','B','628000','[]',1000,'qris','lunas','paid','queued');
+      INSERT INTO fulfillment_jobs(order_code,status,next_attempt_at) VALUES
+        ('AXV-ZOMBIE-EXP','queued',datetime('now','-10 days')),
+        ('AXV-ZOMBIE-CAN','retry',datetime('now','-10 days')),
+        ('AXV-LIVE-PAID','queued',datetime('now'));
+    `);
+    await cleanup();
+    expect(fixture.sql.prepare("SELECT recipient_id FROM broadcast_deliveries ORDER BY recipient_id").all())
+      .toEqual([{ recipient_id: "u2" }, { recipient_id: "u3" }]);
+    expect(fixture.sql.prepare("SELECT key FROM store_settings WHERE key GLOB 'broadcast_dlq:*' ORDER BY key").all())
+      .toEqual([{ key: "broadcast_dlq:active" }, { key: "broadcast_dlq:fresh" }]);
+    expect(fixture.sql.prepare("SELECT order_code,status,last_error FROM fulfillment_jobs ORDER BY order_code").all())
+      .toEqual([
+        { order_code: "AXV-LIVE-PAID", status: "queued", last_error: null },
+        { order_code: "AXV-ZOMBIE-CAN", status: "failed", last_error: "order_not_paid_cleanup" },
+        { order_code: "AXV-ZOMBIE-EXP", status: "failed", last_error: "order_not_paid_cleanup" },
+      ]);
+  });
+
+  it("migration 0177 settles voided not_required jobs, closes zombie jobs, and clears resolved DLQ markers idempotently", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const sql0177 = fs.readFileSync(
+      path.join(process.cwd(), "drizzle/migrations/0177_cleanup_stale_fulfillment_and_dlq.sql"),
+      "utf8",
+    );
+    fixture.sql.exec(`
+      INSERT INTO broadcast_templates(id,name,title,body) VALUES('t','n','t','b');
+      INSERT INTO broadcast_campaigns(id,fingerprint,template_id,template_revision,snapshot_json,channels_json,status,created_by) VALUES
+        ('done-177','f1','t',1,'{}','[]','completed','cron:restock'),
+        ('live-177','f2','t',1,'{}','[]','queued','cron:restock');
+      INSERT INTO store_settings(key,value,updated_at) VALUES
+        ('broadcast_dlq:k1','{"campaignId":"done-177","deliveryIds":[1]}',datetime('now')),
+        ('broadcast_dlq:k2','{"campaignId":"live-177","deliveryIds":[2]}',datetime('now'));
+      INSERT INTO orders(code,customer_name,customer_wa,items,subtotal,payment_method,status,payment_status,fulfillment_status) VALUES
+        ('AXV-NR-VOID','B','628000','[]',1000,'qris','lunas','paid','not_required'),
+        ('AXV-ZMB-1','B','628000','[]',1000,'qris','kadaluarsa','expired','queued');
+      INSERT INTO wr_order_links(order_code,wr_variant_id,quantity,wr_cost,status,last_error) VALUES
+        ('AXV-NR-VOID','wv1',1,1000,'failed','cancelled_by_admin');
+      INSERT INTO fulfillment_items(order_code,item_index,product_id,qty,fulfillment_mode,status,wr_link_id) VALUES
+        ('AXV-NR-VOID',0,1,1,'manual','queued',(SELECT id FROM wr_order_links WHERE order_code='AXV-NR-VOID'));
+      INSERT INTO fulfillment_jobs(order_code,status,next_attempt_at) VALUES
+        ('AXV-NR-VOID','queued',datetime('now')),
+        ('AXV-ZMB-1','queued',datetime('now'));
+    `);
+    fixture.sql.exec(sql0177);
+    fixture.sql.exec(sql0177); // idempoten
+    expect(fixture.sql.prepare("SELECT status,last_error FROM fulfillment_items WHERE order_code='AXV-NR-VOID'").get())
+      .toEqual({ status: "failed", last_error: "cancelled_by_admin" });
+    expect(fixture.sql.prepare("SELECT order_code,status,last_error,next_attempt_at FROM fulfillment_jobs ORDER BY order_code").all())
+      .toEqual([
+        { order_code: "AXV-NR-VOID", status: "failed", last_error: "order_not_required_cleanup", next_attempt_at: null },
+        { order_code: "AXV-ZMB-1", status: "failed", last_error: "order_not_paid_cleanup", next_attempt_at: null },
+      ]);
+    expect(fixture.sql.prepare("SELECT key FROM store_settings WHERE key GLOB 'broadcast_dlq:*'").all())
+      .toEqual([{ key: "broadcast_dlq:k2" }]);
+  });
 });

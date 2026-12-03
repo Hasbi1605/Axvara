@@ -158,8 +158,11 @@ export async function processJobItems(
     const owned = await writeJobOutcome(jobId, lease, "retry", "retry", database, { error: "credential_send_pending", delay: 10 });
     return { done: false, reason: owned ? "budget_yield" : "not_owned", attempted, finished: false };
   }
-  // A normal checkpoint is not a failed delivery attempt.
-  const owned = await writeJobOutcome(jobId, lease, "queued", null, database);
+  // A normal checkpoint is not a failed delivery attempt. If every remaining
+  // item is still delegated to an external supplier pipeline (pending.length === 0
+  // && attempted === 0), pace retries at 5 minutes instead of spinning every minute.
+  const delay = attempted === 0 && pending.length === 0 ? 5 : 0;
+  const owned = await writeJobOutcome(jobId, lease, "queued", null, database, delay > 0 ? { delay } : {});
   return { done: false, reason: owned ? "budget_yield" : "not_owned", attempted, finished: false };
 }
 

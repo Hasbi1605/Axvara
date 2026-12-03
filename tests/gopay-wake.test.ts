@@ -56,4 +56,12 @@ describe("scheduleGopayWake", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
     await expect(scheduleGopayWake("invoice")).resolves.toBe(true);
   });
+
+  it("GOPAY_POLLER_WAKE_URL='off' melewati panggilan jaringan tanpa menyentuh VPS", async () => {
+    vi.stubEnv("GOPAY_POLLER_WAKE_URL", "off");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await scheduleGopayWake("invoice")).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

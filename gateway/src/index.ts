@@ -21,6 +21,31 @@ import { queueWelcome, drainWelcomes } from "./welcome-inbox.js";
 // (registerWrProxy tidak lagi diimpor — proxy WR pindah ke axvara-wr-proxy)
 
 const logger = pino({ name: "axvara-wa-gateway" });
+
+const SIGNAL_SESSION_LOG_RE = /^(?:Closing session:|Opening session:|Removing old closed session:|Session already closed)(?:\s|$)/;
+const REDACTED_CONSOLE_FN = Symbol("axvara.signalRedactorInstalled");
+
+/** Redaksi objek SessionEntry (berisi privKey/rootKey) yang dicetak libsignal ke console. */
+export function redactSignalConsoleArgs(args: unknown[]): unknown[] {
+  if (args.length < 2 || typeof args[0] !== "string" || !SIGNAL_SESSION_LOG_RE.test(args[0])) {
+    return args;
+  }
+  return [
+    args[0],
+    ...args.slice(1).map((item) => (item !== null && typeof item === "object" ? "[redacted]" : item)),
+  ];
+}
+
+/** Pasang pembungkus console.info/warn (idempoten) agar log libsignal tidak membocorkan kunci Signal. */
+export function installSignalLogRedactor(target: Pick<Console, "info" | "warn"> = console): void {
+  for (const method of ["info", "warn"] as const) {
+    const orig = target[method] as ((...args: unknown[]) => void) & { [REDACTED_CONSOLE_FN]?: boolean };
+    if (orig[REDACTED_CONSOLE_FN]) continue;
+    const wrapped = (...args: unknown[]) => orig.apply(target, redactSignalConsoleArgs(args));
+    (wrapped as unknown as { [REDACTED_CONSOLE_FN]?: boolean })[REDACTED_CONSOLE_FN] = true;
+    target[method] = wrapped as Console[typeof method];
+  }
+}
 const PORT = Number(process.env.PORT || 3001);
 const AXVARA_WEBHOOK_URL = process.env.AXVARA_WEBHOOK_URL || "https://axvara.tech/api/whatsapp/webhook";
 const AXVARA_WEBHOOK_TOKEN = process.env.AXVARA_WEBHOOK_TOKEN || "";
@@ -558,7 +583,10 @@ async function sendGroupNotification(request: FastifyRequest, reply: FastifyRepl
       return reply.status(expiryReason ? 410 : 503).send({ status: false, reason: expiryReason || "notification_gateway_unavailable" });
     }
     // Wrap the socket promise so the session lock releases at admission, not on completion.
-    const send = current.sendMessage(group.id, image ? { image, caption: body.message } : content);
+    const messagePayload = image
+      ? { image, caption: body.message }
+      : ("text" in content ? { ...content, linkPreview: null } : content);
+    const send = current.sendMessage(group.id, messagePayload);
     void send.catch(() => {});
     return { started: true as const, pending: send, current, phone };
     });
@@ -605,7 +633,7 @@ async function sendLegacy(request: FastifyRequest, reply: FastifyReply) {
         if (!session.current()) return { rejection: [503, "whatsapp_not_connected"] } as const;
         if (!allowed()) return { rejection: [403, "target_not_allowed"] } as const;
         const quoted = quotedMessage(target, body.inboxId);
-        const content = { text: body.message! };
+        const content = { text: body.message!, linkPreview: null };
         const pending = session.socket!.sendMessage(target, content, quoted ? { quoted } : undefined);
         void pending.catch(() => {});
         return { pending, quoted: Boolean(quoted) };
@@ -642,6 +670,7 @@ app.all("/wr/*", async (_request, reply) => {
 });
 
 async function main(): Promise<void> {
+  installSignalLogRedactor();
   if (!PUBLIC_BASE_URL) logger.warn("PUBLIC_BASE_URL is not set; incoming image proofs will not be forwarded");
   await initializeDurable(() => { blocked = true; shuttingDown = true; void sock?.end(undefined); void promoBot.stop(); process.exitCode = 1; setTimeout(() => process.exit(1), 1000).unref(); });
   setInterval(flushWelcomes, 5_000).unref();

@@ -179,26 +179,48 @@ type Db = LiteContext["db"];
 
 async function sampleWhatsAppGateway(db: Db, deadline: number) {
   const url = process.env.WHATSAPP_GATEWAY_URL?.trim().replace(/\/+$/, "");
-  if (process.env.WHATSAPP_ENABLED !== "true" || !url || !db.canSpend(2) || Date.now() + 4_000 > deadline) return;
+  if (process.env.WHATSAPP_ENABLED !== "true" || !url || !db.canSpend(2) || Date.now() + 6_000 > deadline) return;
   const { WA_GATEWAY_HEALTH_KEY, saveServiceHealth } = await import("@/lib/service-health");
   try {
     if (await db.queryFirst(`SELECT 1 FROM store_settings WHERE key=? AND updated_at > datetime('now','-5 minutes')`, WA_GATEWAY_HEALTH_KEY)) return;
-    if (Date.now() + 4_000 > deadline) return;
+    if (Date.now() + 6_000 > deadline) return;
     // /health reads session state without taking the notification-group lock.
     // The main session handles welcomes; a configured second session handles promo.
+    let diag: Record<string, unknown> | null = null;
     const sample = await fetch(`${url}/health`, {
-      signal: AbortSignal.timeout(3_000), redirect: "error", cache: "no-store",
+      signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store",
     }).then(async (res) => {
-      if (!res.ok) return "false";
+      if (!res.ok) {
+        diag = { status: res.status };
+        return "false";
+      }
       const health = await res.json().catch(() => null) as {
         connected?: boolean; blocked?: boolean;
         promoBot?: { configured?: boolean; connected?: boolean; blocked?: boolean };
       } | null;
       const promo = health?.promoBot?.configured === true ? health.promoBot : null;
-      if (health?.blocked === true || promo?.blocked === true) return "blocked";
-      if (health?.connected === false || promo?.connected === false) return "false";
-      return health?.connected === true && (!promo || promo.connected === true) ? "true" : "unknown";
-    }).catch(() => "false");
+      let outcome = "unknown";
+      if (health?.blocked === true || promo?.blocked === true) outcome = "blocked";
+      else if (health?.connected === false || promo?.connected === false) outcome = "false";
+      else if (health?.connected === true && (!promo || promo.connected === true)) outcome = "true";
+      if (outcome !== "true") {
+        diag = {
+          status: res.status,
+          connected: health?.connected ?? null,
+          blocked: health?.blocked ?? null,
+          promoConfigured: Boolean(promo),
+          promoConnected: promo?.connected ?? null,
+          promoBlocked: promo?.blocked ?? null,
+        };
+      }
+      return outcome;
+    }).catch((err: unknown) => {
+      diag = { errName: err instanceof Error ? err.name : "fetch_error" };
+      return "false";
+    });
+    if (sample !== "true") {
+      console.warn("[cron-health] whatsapp_unhealthy", { sample, ...(diag ?? {}) });
+    }
     await saveServiceHealth(db, WA_GATEWAY_HEALTH_KEY, sample);
   } catch { console.warn("[cron-health] whatsapp_sample_failed"); }
 }
