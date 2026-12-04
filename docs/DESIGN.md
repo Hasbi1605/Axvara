@@ -1,5 +1,11 @@
 # DESIGN.md — AXVARA Design System
 
+## Halaman masuk dan daftar — 4 Desember 2026 (lokal)
+
+- Untuk `/masuk` dan `/daftar`, poster katalog menggantikan orbit dan tiga kartu langkah pada desain 3 Desember. Maskot berwarna asli berdiri dengan bayangan kontak di bawah kaki. Dinding katalog memakai lima baris ikon Apps dan Pedia serta sampul Games yang memudar di tepi. Baris ganjil bergerak ke kiri bawah dan baris genap ke kanan atas, dengan laju berbeda dan tanpa jeda di sambungan. Animasi bisa dijeda dengan keyboard dan statis pada ponsel atau saat pengguna memilih *reduced motion*.
+- Panel kanan kembali ke desain sebelum poster katalog: sapaan, judul, dan deskripsi di atas kartu Clerk pada kanvas bertitik. Pertahankan tombol Google yang kontras di kedua tema dan pemisah **sesudah** ajakan masuk/daftar, **sebelum** “Secured by Clerk”. Di ponsel poster tetap menjadi banner, tanpa mengulang maskot di atas form.
+- Di kiri dan kanan teks `or`, gunakan garis 1 px dengan warna pemisah tema AXVARA, bukan warna bawaan Clerk yang hampir transparan. Berlaku pada kartu masuk dan daftar di kedua tema.
+
 ## Wallet Telegram dan Console — 4 Desember 2026 (lokal)
 
 - Dalam English, beranda memakai **Premium Apps & Tools** dan **Game Top-ups**. Saldo, riwayat, instruksi isi saldo, serta pesan untuk pindah ke chat pribadi memakai bahasa pilihan. Nominal Wallet yang sama tampil sebagai `Rp25.000` (ID) atau `IDR 25,000` (EN), tanpa konversi kurs. Di Console, label kartu dan kedua identitas pada langkah persetujuan juga mengikuti bahasa.

@@ -1,0 +1,114 @@
+.poster {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  overflow: hidden;
+  min-width: 0;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 38% 58%, #365268, transparent 64%), linear-gradient(135deg, #101a28, #202d40 64%, #151f30);
+  color: #edeff1;
+}
+.mast {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(18px, 4cqw, 38px) 5cqw;
+  font: 500 14px/1.4 var(--font-ax-sans), sans-serif;
+}
+.mast i { margin-inline: .36em; font-style: normal; color: #9caaba; }
+.motion { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: inherit; }
+.motion:hover { background-color: rgb(255 255 255 / 10%); }
+.poster .motion:focus-visible { outline-color: #fff; }
+.art { position: absolute; inset: 0; container-type: size; user-select: none; pointer-events: none; }
+.rack {
+  --gap: 1.5cqw;
+  --tile: max(13.75cqw, 10cqh);
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(to bottom, transparent, black 19%, black 64%, transparent 92%);
+}
+.lanes {
+  position: absolute;
+  top: 45%;
+  left: 50%;
+  width: calc(100% + 34cqh);
+  transform: translate(-50%, -50%) rotate(-14deg);
+  display: grid;
+  gap: var(--gap);
+}
+.rack::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(15 25 39 / 66%), transparent 75%);
+}
+.strip { min-width: 0; }
+.strip[data-strip="Apps"] { margin-inline-start: -7cqw; }
+.strip[data-strip="Games"] { margin-inline-start: -10cqw; }
+.strip[data-strip="Pedia"] { margin-inline-start: -5cqw; }
+.track, .cycle { display: flex; width: max-content; }
+.cycle { gap: var(--gap); padding-inline-end: var(--gap); }
+.tile {
+  flex: none; display: grid; place-items: center;
+  width: var(--tile); aspect-ratio: 1; overflow: hidden;
+  border-radius: clamp(7px, 1.7cqw, 18px); background: #263648;
+  box-shadow: inset 0 0 0 1px rgb(228 239 255 / 11%);
+}
+.tile img { width: 47%; height: 47%; object-fit: contain; }
+.tile .lightMark { filter: brightness(0) invert(1); }
+.strip[data-strip="Games"] .tile { aspect-ratio: 2 / 3; }
+.strip[data-strip="Games"] img { width: 100%; height: 100%; object-fit: cover; opacity: .88; }
+.mascot {
+  position: absolute;
+  isolation: isolate;
+  left: -5cqw;
+  bottom: min(23cqw, 26cqh);
+  width: min(68cqw, 62cqh);
+}
+.mascot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(8px 9px 13px rgb(4 10 18 / 42%));
+}
+.mascot::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 92% 2% -1% 3%;
+  background:
+    radial-gradient(ellipse at 35% 41%, rgb(4 8 14 / 88%), transparent 46%),
+    radial-gradient(ellipse at 64% 41%, rgb(4 8 14 / 88%), transparent 46%),
+    radial-gradient(ellipse, rgb(7 13 21 / 70%), transparent 71%);
+}
+.signature {
+  position: absolute; left: 4cqw; bottom: min(4cqw, 4dvh);
+  color: #e7edf1; font: 600 min(25cqw, 23dvh)/.81 var(--font-ax-display), sans-serif; letter-spacing: -.08em;
+}
+@keyframes pan { to { transform: translate3d(calc(-100% / 3), 0, 0); } }
+@media (min-width: 900px) {
+  .poster { position: sticky; top: 12px; height: calc(100dvh - 24px); }
+}
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .track { animation: pan 64s linear infinite; }
+  .strip:nth-child(even) .track { animation-direction: reverse; }
+  .strip[data-strip="Games"] .track { animation-duration: 54s; }
+  .strip[data-strip="Social"] .track { animation-duration: 76s; animation-delay: -12s; }
+  .strip[data-strip="Tools"] .track { animation-duration: 70s; animation-delay: -8s; }
+  .strip[data-strip="Pedia"] .track { animation-delay: -8s; }
+  .poster[data-paused="true"] .track { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) { .motion { visibility: hidden; } }
+@media (max-width: 899px) {
+  .poster { height: clamp(98px, 26vw, 150px); border-radius: 8px; }
+  .mast { display: none; }
+  .rack { --gap: 5px; --tile: clamp(36px, 11cqw, 86px); inset: 0 0 0 46%; mask-image: linear-gradient(90deg, transparent, black 38%); }
+  .lanes { top: 47%; transform: translate(-50%, -50%) rotate(-10deg); }
+  .rack::after { background: linear-gradient(180deg, transparent 66%, rgb(14 24 38 / 50%)); }
+  .strip[data-strip="Social"], .strip[data-strip="Tools"] { display: none; }
+  .tile { border-radius: 6px; }
+  .mascot { left: 31%; bottom: 3%; width: min(40cqw, 103cqh); }
+  .signature { font-size: 9cqw; bottom: 4cqw; letter-spacing: -.065em; }
+}

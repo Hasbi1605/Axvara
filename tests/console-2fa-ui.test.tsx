@@ -3,15 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
 import DualAuthView from "@/components/console/DualAuthView";
+import authFormStyles from "@/components/console/AuthForm.module.css";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
 import type { AuthAdapter } from "@/lib/console/auth-adapter";
 
 const mockParams = vi.hoisted(() => ({ search: "" }));
 const authState = vi.hoisted(() => ({clerkEnabled:false}));
+const clerkComponents = vi.hoisted(() => ({ signIn: vi.fn(), signUp: vi.fn() }));
 vi.mock("@/components/console/ClerkRuntimeContext",()=>({useBuyerAuth:()=>authState}));
 vi.mock("@clerk/nextjs",()=>({
-  SignIn:(p:{signUpUrl:string})=><a href={p.signUpUrl}>Sign up fixture</a>,
-  SignUp:(p:{fallbackRedirectUrl:string})=><a href={p.fallbackRedirectUrl}>Continue fixture</a>,
+  SignIn:(p:{signUpUrl:string})=>{
+    clerkComponents.signIn(p);
+    return <a href={p.signUpUrl}>Sign up fixture</a>;
+  },
+  SignUp:(p:{fallbackRedirectUrl:string})=>{
+    clerkComponents.signUp(p);
+    return <a href={p.fallbackRedirectUrl}>Continue fixture</a>;
+  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -25,6 +33,8 @@ afterEach(() => {
   sessionStorage.clear();
   mockParams.search = "";
   authState.clerkEnabled=false;
+  clerkComponents.signIn.mockClear();
+  clerkComponents.signUp.mockClear();
 });
 
 function wrap(node: React.ReactNode) {
@@ -158,14 +168,41 @@ describe("console security & clerk session view", () => {
     expect(screen.getByText("Continue fixture").getAttribute("href")).toBe(target);
   });
 
+  it.each([
+    ["masuk", clerkComponents.signIn],
+    ["daftar", clerkComponents.signUp],
+  ] as const)("applies the AXVARA divider style to Clerk on /%s", (mode, component) => {
+    authState.clerkEnabled = true;
+    wrap(<DualAuthView mode={mode} />);
+    expect(component).toHaveBeenCalledWith(expect.objectContaining({
+      appearance: expect.objectContaining({
+        elements: expect.objectContaining({ dividerLine: authFormStyles.dividerLine }),
+      }),
+    }));
+  });
+
   it("renders DualAuthView with AXVARA mascot showcase, referral pill, and unconfigured Clerk fallback", () => {
     mockParams.search = "ref=TERRY26";
     wrap(<DualAuthView mode="daftar" />);
 
     expect(screen.getByRole("heading", { name: "Buat akun AXVARA" })).toBeTruthy();
-    expect(screen.getAllByAltText("Maskot AXVARA")[0].getAttribute("src")).toBe(
-      "/console/axvara-mascot-affiliate.webp",
-    );
+    const poster = screen.getByRole("complementary", {name:"Koleksi AXVARA"});
+    expect(poster.querySelector('img[src="/console/axvara-mascot-affiliate.webp"]')).toBeTruthy();
+    const strips = [...poster.querySelectorAll("[data-strip]")];
+    expect(strips.map(el => el.getAttribute("data-strip"))).toEqual(["Apps", "Social", "Games", "Tools", "Pedia"]);
+    for (const strip of strips) {
+      const cycles = [...strip.firstElementChild!.children].map(cycle =>
+        [...cycle.querySelectorAll("img")].map(img => img.getAttribute("src")),
+      );
+      expect(cycles).toHaveLength(3);
+      expect(new Set(cycles[0]).size).toBe(8);
+      expect(cycles[1]).toEqual(cycles[0]);
+      expect(cycles[2]).toEqual(cycles[0]);
+    }
+    fireEvent.click(screen.getByRole("button", {name:"Jeda animasi koleksi"}));
+    expect(poster.getAttribute("data-paused")).toBe("true");
+    fireEvent.click(screen.getByRole("button", {name:"Putar animasi koleksi"}));
+    expect(poster.getAttribute("data-paused")).toBe("false");
     expect(screen.getByRole("status").textContent).toContain("Kode referral TERRY26 diterapkan otomatis");
     expect(screen.getByText("Autentikasi Clerk belum dikonfigurasi")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Kembali ke toko/ }).getAttribute("href")).toBe("/");

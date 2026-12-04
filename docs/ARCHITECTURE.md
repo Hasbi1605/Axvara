@@ -1,5 +1,9 @@
 # ARCHITECTURE.md — AXVARA
 
+## Poster katalog auth — 4 Desember 2026 (lokal)
+
+`AuthCollection.tsx` dan `AuthCollection.module.css` menggantikan showcase auth historis di bawah. Lima baris dekoratif bergerak pada sumbu X di dalam bidang yang dimiringkan 14 derajat; baris genap memakai `animation-direction: reverse`. Tiga salinan per baris menutup tepi bidang; animasi berpindah satu salinan penuh termasuk jarak setelah kartu terakhir, tanpa JavaScript per frame. Poster desktop tetap terlihat saat formulir digulir. Sampul lokal `public/brand/games/auth/<slug>.webp` adalah turunan `public/brand/games/<slug>-portrait.webp`, lebar 288 px, WebP kualitas 77, tanpa URL eksternal atau optimisasi gambar runtime. Mode jeda, ponsel, dan *reduced motion* tidak mengubah formulir atau sesi Clerk.
+
 ## Wallet lintas kanal (`0178`–`0179`, lokal)
 
 **Locale:** untuk Wallet, bot memilih `telegram_users.locale` sebelum `from.language_code`, dengan default ID. Ini tidak mengubah batas chat pribadi. `lang=id|en` pada undangan `/akun/telegram` hanya petunjuk tampilan: middleware menghapus parameter tersebut, mempertahankan `request`, dan mengisi cookie `axv_locale` hanya bila belum ada pilihan web yang valid. Login/daftar serta Console membaca cookie yang sama sejak render server. Format nominal dan label mutasi Wallet dipakai bersama oleh bot dan Console (`src/lib/i18n/wallet.ts`); nilai ledger tetap dalam IDR.

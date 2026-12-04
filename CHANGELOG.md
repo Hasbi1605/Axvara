@@ -1,5 +1,15 @@
 # CHANGELOG — AXVARA
 
+- 2026-12-04 — Selang-selingkan arah gerak lima baris poster auth: ganjil ke kiri bawah, genap ke kanan atas — `AuthCollection.module.css` — (lokal; 17 tes terkait lulus; Chrome desktop/ponsel: arah, sambungan, jeda, dan reduced motion terverifikasi).
+
+- 2026-12-04 — Kembalikan warna maskot dengan bayangan kontak dan perluas poster auth menjadi lima baris katalog yang meluncur dari kanan atas ke kiri bawah — `AuthCollection`, `public/brand/games/auth/` — (lokal; 17 tes terkait, TypeScript dan ESLint lulus; Chrome 320–1440 px: aset, sambungan animasi, jeda keyboard dan reduced motion lulus).
+
+- 2026-12-04 — Pertegas dua garis 1 px di sekitar teks `or` pada kartu Clerk `/masuk` dan `/daftar` dengan warna pemisah tema AXVARA — `DualAuthView`, `AuthForm.module.css` — (lokal; 17 tes terkait, TypeScript dan ESLint lulus; Chrome pada 390 dan 1440 px di kedua tema, rute dan aset termuat tanpa error).
+
+- 2026-12-04 — Kembalikan panel kanan `/masuk` dan `/daftar` ke sapaan, judul dashboard/registrasi, dan kartu Clerk versi sebelumnya. Poster katalog kiri, kontras Google, serta garis atribusi tetap dipertahankan — `DualAuthView`, `AuthForm.module.css` — (lokal; 15 tes terkait lulus, TypeScript dan ESLint komponen lulus).
+
+- 2026-12-04 — Ganti orbit dan kartu langkah di `/masuk` dan `/daftar` dengan poster katalog AXVARA, satukan judul awal, pertegas tombol Google dan beri pemisah atribusi Clerk — `DualAuthView`, `AuthCollection`, CSS modul auth — (lokal; 15 tes terkait lulus, TypeScript dan lint tanpa error; Chrome desktop/ponsel: kedua tema, fokus, jeda animasi, reduced motion dan tanpa overflow horizontal; tidak mengirim kredensial).
+
 - 2026-12-04 — Lengkapi English untuk menu dan Wallet pembeli: `/wallet`, pesan privat/nonaktif, nominal IDR dan riwayat, serta penautan Telegram melalui login/daftar tanpa menimpa bahasa pilihan web — `src/lib/{telegram,i18n}`, webhook, middleware, Console dan auth — (verifikasi lokal: Vitest 9.597 lulus, 1 todo, 709 file; Next merender login/daftar dalam English, Chromium menguji perpindahan bahasa dan persetujuan identitas dengan data tiruan; TypeScript dan lint tanpa error. Belum dirilis).
 
 - 2026-12-04 — Kelompokkan lima kategori di Apps & Tools Premium dan tambahkan Wallet privat: penautan web → konfirmasi Telegram, saldo dan mutasi D1 bersama, Isi Saldo QRIS/USDT BSC. Belanja produk tetap terbuka untuk tamu. Pembayaran top-up terverifikasi mengkredit saldo tepat sekali tanpa membuat job pengiriman produk — `src/lib/{telegram,wallet,payments}`, `/api/account`, `/akun`, migrasi `0178–0179` — (verifikasi lokal: Vitest 9.593 lulus, 1 todo, 709 file; D1/workerd menguji rollback dan konfirmasi bersamaan, provider tiruan menguji pemulihan tagihan; TypeScript dan lint lulus. Belum dirilis).
