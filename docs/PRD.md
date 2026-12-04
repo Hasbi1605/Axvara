@@ -1962,7 +1962,7 @@ hanya nomor dan grup terverifikasi. Pencarian mengenali AXVARA’S (apostrof
 melengkung) dan AXVARA'S sebagai nama yang sama, dengan trim/NFKC/tanpa membedakan
 kapitalisasi; nama ganda ditolak dan ID grup tersimpan tidak berpindah otomatis.
 Bot yang sudah tersambung cukup Cek koneksi, tanpa pairing ulang.
-Jika perangkat tertaut terlogout setelah ganti HP dan sesi Bot Promo berhenti dengan 401/500, admin dapat meminta kode baru lewat **Hubungkan nomor bot** dengan nomor dan daftar grup yang sama.
+Jika perangkat tertaut terlogout setelah ganti HP (kode 401) atau sesi berhenti setelah beberapa kali error 500 berturut-turut (error 500 sementara dipulihkan otomatis lewat reconnect backoff), admin dapat meminta kode baru lewat **Hubungkan nomor bot** pada Bot Utama maupun Bot Promo dengan nomor dan daftar grup yang sama. Kartu admin juga menampilkan status koneksi dan saklar jadwal secara terpisah (`aktif (tertahan koneksi)` saat dijeda) agar tombol **Nonaktifkan** tetap dapat dipakai.
 Saat revisi WhatsApp Web berubah, kedua bot mengambil revisi terkini ketika membuka koneksi dan memakai kembali sesi tertaut. Gangguan pengambilan revisi dicoba ulang otomatis.
 Saklar existing sekarang mengontrol katalog; enabledAt dipertahankan untuk
 kompatibilitas, bukan pemicu transaksi. Antrean katalog tetap durable saat

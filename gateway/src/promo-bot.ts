@@ -24,6 +24,7 @@ import {
   settleDelivery,
   pauseOutbound,
   requiresManualReconnect,
+  MAX_CONSECUTIVE_500_DISCONNECTS,
   isRestriction,
   groupAllowsBotSend,
 } from "./durable.js";
@@ -87,6 +88,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   let pairingExpiresAt = 0;
   let pairingCodeRequested = false;
   let reconnectCount = 0;
+  let consecutive500 = 0;
   let authNeedsRelink = false;
   let lastDisconnectAt: string | null = null;
   let lastError: string | undefined;
@@ -103,10 +105,18 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   }
 
   function scheduleReconnect(delay: number) {
-    if (shuttingDown || blocked || switching || reconnectTimer) return;
+    if (shuttingDown || blocked || switching || reconnectTimer || !PROMO_BOT_NUMBER) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
-      void startPromoWhatsApp().catch(error => deps.logger.error({ type: error?.name }, "Promo bot reconnect failed"));
+      void startPromoWhatsApp().catch((error) => {
+        deps.logger.error({ type: error?.name }, "Promo bot reconnect failed");
+        if (!shuttingDown && !blocked && !switching && !sock && PROMO_BOT_NUMBER) {
+          reconnectCount += 1;
+          const backoff = Math.min(1000 * 2 ** Math.min(reconnectCount, 6), 60_000);
+          const jitter = Math.floor(Math.random() * 2000);
+          scheduleReconnect(backoff + jitter);
+        }
+      });
     }, delay);
   }
 
@@ -254,6 +264,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         }
         pairingCodeRequested = false;
         reconnectCount = 0;
+        consecutive500 = 0;
+        authNeedsRelink = false;
         lastError = undefined;
         deps.logger.info("Promo bot WhatsApp connected successfully");
       }
@@ -265,10 +277,11 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         pairingExpiresAt = 0;
         // A transport close must not turn an existing safety stop into permission to clear auth.
         if (blocked) return;
-        authNeedsRelink = statusCode === 401 || statusCode === 500;
         lastDisconnectAt = new Date().toISOString();
         if (requiresManualReconnect(statusCode)) {
           blocked = true;
+          authNeedsRelink = statusCode === 401;
+          consecutive500 = 0;
           if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = undefined;
@@ -276,6 +289,22 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           lastError = `Sesi promo berhenti (kode ${statusCode}); perlu pemeriksaan manual.`;
           deps.logger.error({ statusCode }, "Promo bot session stopped; manual inspection required");
           return;
+        }
+        if (statusCode === 500) {
+          consecutive500 += 1;
+          if (consecutive500 >= MAX_CONSECUTIVE_500_DISCONNECTS) {
+            blocked = true;
+            authNeedsRelink = true;
+            if (reconnectTimer) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = undefined;
+            }
+            lastError = "Sesi promo berhenti setelah beberapa kali error 500; perlu pemeriksaan manual.";
+            deps.logger.error({ statusCode, consecutive500 }, "Promo bot session stopped after consecutive 500s; manual inspection required");
+            return;
+          }
+        } else {
+          consecutive500 = 0;
         }
         if (statusCode === 515) {
           deps.logger.info("Promo bot stream restart (515), reconnecting in 1s");
@@ -382,6 +411,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         pairingCodeRequested = false;
         await persistPromoBotNumber(body.newBotNumber, { botNumber: body.botNumber, botRevision: body.botRevision });
         reconnectCount = 0;
+        consecutive500 = 0;
         authNeedsRelink = false;
         lastDisconnectAt = null;
         blocked = false;
@@ -428,6 +458,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         blocked = false;
         configurationFailed = false;
         latestQr = false;
+        consecutive500 = 0;
         authNeedsRelink = false;
         lastError = undefined;
         await startPromoWhatsApp();
@@ -450,6 +481,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           await stopSocket();
           await (await authProvider(phone)).clearAuth();
           authNeedsRelink = false;
+          consecutive500 = 0;
           blocked = false;
           latestQr = false;
           lastError = undefined;

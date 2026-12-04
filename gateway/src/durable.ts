@@ -31,7 +31,8 @@ export function groupAllowsBotSend(
 }
 export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 4 });
 export function fingerprint(target: string, text: string) { return createHash("sha256").update(JSON.stringify([target, text])).digest("hex"); }
-export function requiresManualReconnect(code: number | undefined) { return [401, 403, 440, 500].includes(code ?? 0); }
+export const MAX_CONSECUTIVE_500_DISCONNECTS = 5;
+export function requiresManualReconnect(code: number | undefined) { return [401, 403, 440].includes(code ?? 0); }
 export function isRestriction(error: unknown) {
   const value = error as { output?: { statusCode?: number }; message?: string };
   return [401,403,440,463].includes(value?.output?.statusCode ?? 0) || /\b(restricted|timelock|forbidden|logged.?out|conflict)\b/i.test(String(value?.message || ""));

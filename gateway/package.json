@@ -10,7 +10,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "postinstall": "node scripts/patch-baileys-pairing.js",
+    "postinstall": "node scripts/patch-baileys-pairing.js && node scripts/patch-baileys-status-ack.js",
     "test": "node --import tsx --test tests/*.test.ts",
     "heroku-postbuild": "npm run build"
   },

@@ -389,9 +389,11 @@ test("promo-bot number change CAS, same_as_notification_bot, pair, and groups ca
       method: "POST", url: "/promo-bot/pair", headers: { "x-gateway-token": "secret-token" },
       payload: { botNumber: PROMO_PHONE, botRevision: revision },
     });
-    for (const statusCode of [401, 500]) {
+
+    // 401 immediately blocks and allows explicit admin relink (clearing only promo auth)
+    {
       const old = sockets.get(PROMO_PHONE)!;
-      old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode } } } });
+      old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 401 } } } });
       const status = await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } });
       assert.equal(status.json().blocked, true);
       const clearedBefore = clearedAuthPhones.length;
@@ -404,6 +406,38 @@ test("promo-bot number change CAS, same_as_notification_bot, pair, and groups ca
       assert.equal(paired.json().pairingCode, "ABCD-EFGH");
       assert.equal((await pair()).statusCode, 200);
       assert.deepEqual(fresh.calls.requestPairingCode, [PROMO_PHONE]);
+      assert.deepEqual(clearedAuthPhones.slice(clearedBefore), [PROMO_PHONE]);
+    }
+
+    // Transient 500s do not block, open resets counter, and 5 consecutive 500s allow admin relink
+    {
+      const old = sockets.get(PROMO_PHONE)!;
+      const clearedBefore = clearedAuthPhones.length;
+      for (let i = 0; i < 4; i++) {
+        old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 500 } } } });
+      }
+      let status = (await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } })).json();
+      assert.equal(status.blocked, false);
+      assert.equal(clearedAuthPhones.length, clearedBefore);
+
+      // Open resets consecutive 500 counter
+      old.ev.emit("connection.update", { connection: "open" });
+      for (let i = 0; i < 4; i++) {
+        old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 500 } } } });
+      }
+      status = (await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } })).json();
+      assert.equal(status.blocked, false);
+
+      // 5th consecutive 500 blocks and allows relink via /promo-bot/pair
+      old.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 500 } } } });
+      status = (await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } })).json();
+      assert.equal(status.blocked, true);
+      assert.match(status.error, /error 500/);
+      const paired = await pair();
+      const fresh = sockets.get(PROMO_PHONE)!;
+      assert.notEqual(fresh, old);
+      assert.equal(paired.statusCode, 200);
+      assert.equal(paired.json().pairingCode, "ABCD-EFGH");
       assert.deepEqual(clearedAuthPhones.slice(clearedBefore), [PROMO_PHONE]);
     }
 
@@ -780,5 +814,56 @@ test("promo-bot restriction pauses 24h, group-participants.update invalidates ca
     await controller.stop();
     await app.close();
     db.restore();
+  }
+});
+
+test("promo-bot 403 and 440 disconnects block immediately and deny pairing without clearing auth", async () => {
+  for (const statusCode of [403, 440]) {
+    const db = setupMockDb();
+    db.setRuntime({ phone: PROMO_PHONE, revision: "rev-3" });
+    const sockets = new Map<string, ReturnType<typeof createFakeSocket>>();
+    let cleared = 0;
+
+    const app = Fastify({ logger: false });
+    const controller = registerPromoBot(app, {
+      validGatewayToken: raw => raw === "secret-token",
+      getMainBotNumber: () => BOT_NUMBER,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      readVersion: async () => [2, 3000, 123456],
+      createSocket: (() => {
+        const fake = createFakeSocket(PROMO_PHONE);
+        sockets.set(PROMO_PHONE, fake);
+        return fake.socket as any;
+      }) as any,
+      authProvider: (async () => ({
+        state: { creds: {} as any, keys: {} as any },
+        saveCreds: async () => {},
+        clearAuth: async () => { cleared += 1; },
+      })) as any,
+    });
+
+    try {
+      await controller.start();
+      const fake = sockets.get(PROMO_PHONE)!;
+      fake.ev.emit("connection.update", { connection: "open" });
+      fake.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode } } } });
+
+      const status = (await app.inject({ method: "GET", url: "/promo-bot/status", headers: { "x-gateway-token": "secret-token" } })).json();
+      assert.equal(status.blocked, true);
+      assert.match(status.error, new RegExp(`kode ${statusCode}`));
+
+      const denied = await app.inject({
+        method: "POST",
+        url: "/promo-bot/pair",
+        headers: { "x-gateway-token": "secret-token" },
+        payload: { botNumber: PROMO_PHONE, botRevision: "rev-3" },
+      });
+      assert.equal(denied.statusCode, 409);
+      assert.equal(cleared, 0);
+    } finally {
+      await controller.stop();
+      await app.close();
+      db.restore();
+    }
   }
 });

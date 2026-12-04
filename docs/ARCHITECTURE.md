@@ -5875,9 +5875,9 @@ Gateway token existing untuk GET `/promo-bot/status`, POST `/promo-bot/number`
 `{newBotNumber,botNumber|null,botRevision|null}`, POST `/promo-bot/pair`
 `{botNumber,botRevision}`, GET `/promo-bot/groups?botNumber=&botRevision=`, POST
 `/promo-bot/send-promo` `{target,message,idempotencyKey,botNumber,botRevision}`.
-Setelah sesi promo terputus dengan 401/500, aksi pair admin menutup socket lama, menunggu simpan kredensial dan mengganti auth khusus nomor promo. Konflik 440, larangan 403 serta jeda pengiriman tetap berlaku.
+Setelah sesi promo (atau bot utama) terputus dengan 401 atau 5 kali kode 500 berturut-turut, aksi pair admin menutup socket lama, menunggu simpan kredensial dan mengganti auth khusus nomor terkait. Disconnect 500 sementara mencoba ulang otomatis (reset saat open); konflik 440, larangan 403 serta jeda pembatasan/timeout tetap memblokir dan menolak pair 409.
 Status mencakup configured/connected/blocked/nomor/revisi/lastSendAt/lastAckAt;
-grup id/subject/size/canSend. Pacing60detik per nomor promo, gambar existing sama.
+grup id/subject/size/canSend. Kartu admin (`WhatsAppNotifications` dan `WhatsAppPromoBot`) membedakan status koneksi (`bg-admin-danger` saat dijeda, menampilkan `lastError`) dari saklar D1 (`aktif (tertahan koneksi)`) dan tetap membuka tombol Nonaktifkan saat bot dijeda. Pacing60detik per nomor promo, gambar existing sama.
 Tidak ada env Pages baru; nomor tidak boleh sama dengan bot notifikasi.
 Pairing owner setelah deploy; implementasi bukan bukti deployment/kiriman nyata.
 
@@ -5904,10 +5904,14 @@ dibaca dari `axvara_wa_runtime`, bukan env WA_BOT_NUMBER/WHATSAPP_BOT_NUMBER lam
   Advisory lock runtime tunggal melarang socket ganda lintas nomor; lock default
   lama juga dipertahankan untuk rolling upgrade. Flush credentials serial,
   reconnect timer tunggal/backoff, metadata grup cache5menit + invalidasi event,
-  getMessage dari payload durable. 401/403/440/500 berhenti, 515 restart normal;
-  code401 sendiri bukan bukti ban. Tidak ada pairing code/QR dalam log.
+  getMessage dari payload durable. 401/403/440 berhenti seketika; 500 dicoba
+  ulang backoff hingga 5 kali berturut-turut (reset saat open) sebelum berhenti;
+  515 restart normal; patch `postinstall` `patch-baileys-status-ack.js` membalas
+  ACK stanza `<status>` top-level; `code 401` sendiri bukan bukti ban. Tidak ada
+  pairing code/QR dalam log.
 - Admin-only GET/POST `/api/admin/whatsapp-notifications`: status, pair, enable,
-  disable. Proxy gateway token-only `/notification-status`, `/notification-pair`,
+  disable. Proxy gateway token-only `/notification-status` (kini menyertakan
+  `lastError` saat terputus/dijeda), `/notification-pair`,
   `/send-promo` (foto+caption katalog; revisi11November2026 lokal).
   `/send-notification` lama kini410 setelah pemeriksaan token, tidak mengirim
   transaksi. Pair eksplisit owner; grup pertama nama unik AXVARA'S

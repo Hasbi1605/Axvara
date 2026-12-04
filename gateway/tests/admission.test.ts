@@ -45,7 +45,7 @@ test("status bypasses held outbound sends; legacy pacing and pinned-session ledg
   const sources: Record<string, string> = {
     "./durable.js": `export let BOT_NUMBER=s.BOT_NUMBER; export async function persistBotNumber(...args){await s.persistBotNumber(...args);BOT_NUMBER=s.BOT_NUMBER;}
       export const {botIdentity,matchesBotIdentity,validBotNumber,pool,deliveryClaim,settleDelivery,pauseOutbound,isRestriction,groupAllowsBotSend}=s;
-      export const reloadBotIdentity=()=>{},initializeDurable=()=>{},requiresManualReconnect=()=>{},releaseUnsentDelivery=()=>{},fingerprint=()=>{};`,
+      export const reloadBotIdentity=()=>{},initializeDurable=()=>{},requiresManualReconnect=()=>{},MAX_CONSECUTIVE_500_DISCONNECTS=5,releaseUnsentDelivery=()=>{},fingerprint=()=>{};`,
     "./pg-auth.js": "export const {usePostgresAuthState}=s;",
     "./promo-bot.js": "export const {registerPromoBot}=s;",
     "@whiskeysockets/baileys": "export default s.socket; export const fetchLatestWaWebVersion=s.fetchVersion; export const {Browsers}=s; export const proto={},downloadMediaMessage=()=>{},normalizeMessageContent=()=>{};",

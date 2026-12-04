@@ -51,8 +51,18 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
   wajib admin. Metadata/kode pairing lama dibuang sebelum commit pergantian agar
   recovery commit ambigu tidak memakai izin dari nomor sebelumnya.
 - Pairing hanya aksi admin dari Pengaturan Toko; kode jangan masuk log/git.
-  401 tidak otomatis berarti ban. 401/403/440/500 berhenti untuk pemeriksaan;
-  515 restart normal, error sementara memakai backoff.
+  401 tidak otomatis berarti ban. 401/403/440 berhenti untuk pemeriksaan;
+  500 (termasuk timeout handshake atau unacked stream error sementara) dicoba
+  ulang dengan backoff hingga 5 kali berturut-turut sebelum berhenti dan
+  mengizinkan tautan ulang manual; 515 restart normal.
+- **Patch `CB:status` ACK & paritas status/pair bot utama (4 Des 2026):** `postinstall`
+  menjalankan `scripts/patch-baileys-pairing.js` lalu `scripts/patch-baileys-status-ack.js`
+  untuk membalas ACK atas stanza `<status>` top-level Baileys `7.0.0-rc14`
+  (`WhiskeySockets/Baileys#2858`) agar sesi tidak terputus `Stream Errored (ack)`
+  tiap ~50 menit. `GET /notification-status` kini menyertakan `lastError` saat
+  bot utama terputus/dijeda dan `POST /notification-pair` menyamakan aturan
+  tautan ulang aman (`authNeedsRelink` pada 401 atau 500×5 berturut-turut; 403/440
+  dan penghentian akibat pembatasan/timeout tetap 409).
 - **Hardening log & link preview (3 Des 2026, lokal → deploy via CI):** `installSignalLogRedactor` (`src/index.ts`) membungkus `console.info`/`console.warn` saat startup agar objek `SessionEntry` dari `libsignal` (`Closing session:`, `Opening session:`, `Removing old closed session:`, `Session already closed`) diganti `"[redacted]"` tanpa membocorkan kunci ke log Heroku. Pengiriman pesan teks (`sendGroupNotification` non-gambar & `POST /send`) menyetel `linkPreview: null` karena paket opsional `link-preview-js` tidak dipasang.
 - Revisi11November2026 lokal: `/send-notification` dipensiunkan410 setelah cek
   token. `/send-promo` menerima `wa:promo:YYYY-MM-DD:morning|evening` hanya dalam
@@ -88,7 +98,7 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
   Nomor promo dilarang sama dengan `BOT_NUMBER` utama (`409 same_as_notification_bot`,
   dan menolak start/terblokir jika bot utama beralih ke nomor promo). Endpoint
   bertanda `x-gateway-token`: `GET /promo-bot/status`, `POST /promo-bot/number`
-  (CAS tanpa pairing otomatis), `POST /promo-bot/pair` (aksi admin setelah sesi putus 401/500 mengganti auth nomor promo; pembatasan dan konflik tetap dijeda), `GET /promo-bot/groups`, dan `POST /promo-bot/send-promo` (key
+  (CAS tanpa pairing otomatis), `POST /promo-bot/pair` (aksi admin setelah sesi putus 401 atau 500×5 berturut-turut mengganti auth nomor promo; pembatasan dan konflik tetap dijeda), `GET /promo-bot/groups`, dan `POST /promo-bot/send-promo` (key
   `wa:promo2:YYYY-MM-DD:morning|evening:<groupIdTanpa@g.us>` pada slot WIB
   09.00–<12.00 / 17.00–<20.00, gambar `PROMO_IMAGE_URL`, pacing 60 detik per
   nomor, timeout 25 detik → `unknown` + blokir sesi promo saja). `/health`
