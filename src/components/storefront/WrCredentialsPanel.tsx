@@ -12,6 +12,7 @@ import { CredentialText, ActivationBody, MobileCollapsible, TermsBody } from "@/
 import { WarrantyClaimAccordion } from "@/components/storefront/WarrantyClaim";
 import type { VariantCopy } from "@/lib/product-copy/format";
 import { forgetCheckoutCredentialGrant, orderAccessHeaders, readCheckoutCredentialGrant, readOrderContact } from "@/lib/order-access-client";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { normalizeOrderAccessCode } from "@/lib/order-access-format";
 import type { Locale } from "@/lib/i18n/locale";
 import { orderCopy } from "@/lib/i18n/order-copy";
@@ -27,13 +28,12 @@ type Credential = { label?: string; details: string; completed_at: string | null
 /** Diisi checkout; bertahan selama tab itu terbuka (sessionStorage), jadi muat ulang tetap membuka otomatis. */
 export const checkoutContactKey = (code: string) => `axvara-checkout-contact:${code}`;
 
-const WA_RE = /^(\+62|62|0)8\d{8,13}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isContactValue(raw: string): boolean {
   const value = raw.trim();
   if (!value || value.length > 254) return false;
-  return value.includes("@") ? EMAIL_RE.test(value) : WA_RE.test(value.replace(/[\s-]/g, ""));
+  return value.includes("@") ? EMAIL_RE.test(value) : isValidWaNumber(value);
 }
 
 function normalizePin(raw: string): string {

@@ -2,6 +2,7 @@
 
 import { rememberPediaContact } from "@/lib/pedia/buyer-session";
 import { orderCheckoutPath } from "@/lib/order-access-client";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { detectPediaLink, PEDIA_PLATFORM_LABEL, pediaTargetMatches, type PediaPlatform, type PediaTargetKind } from "@/lib/pedia/link";
@@ -98,7 +99,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   const detected = detectPediaLink(target, product.platform);
   const kindOk = detected && pediaTargetMatches(product.target_kind, detected.targetKind, product);
   const targetOk = !!detected && detected.platform === product.platform && !!kindOk && target.trim().length <= 600;
-  const waOk = /^(\+62|62|0)8\d{8,13}$/.test(wa.trim().replace(/\s|-/g, ""));
+  const waOk = isValidWaNumber(wa);
   const emailOk = z.string().email().max(160).safeParse(email.trim()).success;
   const key = JSON.stringify([product.slug, tierId, qty, target.trim(), wa.trim(), email.trim(), checks, agree, ordersEnabled, comments]);
   const latestKey = useRef(key);

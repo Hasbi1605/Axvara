@@ -61,6 +61,7 @@ export const CUSTOM_EMOJI_MAP: Readonly<Record<string, string>> = {
   "🛒": "5312361253610475399", // FinanceEmoji
   "📦": "5429263077927300012", // IslomjonAnimeEmoji (kotak; dulu logo Nova Poshta)
   "💳": "5472250091332993630", // TONEmoji (kartu hijau + koin animasi, pilihan owner)
+  "👛": "5472250091332993630", // TONEmoji (kartu hijau + koin animasi, pilihan owner — tombol & teks Wallet)
   "🪙": "5377505475015235101", // FinanceEmoji
   "💰": "6267068789146260253", // ZNV CLAN
   "💵": "5409048419211682843", // NewsEmoji

@@ -61,7 +61,7 @@ async function lookup(req: NextRequest) {
     return NextResponse.json({
       error: contactRaw.includes("@")
         ? "Format email tidak valid. Contoh: nama@gmail.com."
-        : "Nomor WA tidak valid. Gunakan format 08... atau +62..., atau isi email checkout.",
+        : "Nomor WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…, atau isi email checkout.",
     }, { status: 400 });
   }
 

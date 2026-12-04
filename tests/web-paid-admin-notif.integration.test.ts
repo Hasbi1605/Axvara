@@ -184,10 +184,12 @@ describe("ringkasan status kirim + origin situs", () => {
   });
 
   it("tombol WA hanya untuk nomor valid (satu URL buruk menggagalkan seluruh pesan)", () => {
-    for (const customerWa of ["", "0812", "12345678901"]) {
+    for (const customerWa of ["", "0812", "1234567", "123456789012345678"]) {
       const kb = webPaidAdminKeyboard({ customerWa, orderCode: CODE, siteUrl: "https://axvara.tech" });
       expect(kb.inline_keyboard.flat().map((b) => b.text)).toEqual(["👁 Lihat pesanan pembeli", "🔧 Buka Pesanan"]);
     }
+    const intlKb = webPaidAdminKeyboard({ customerWa: "60123456789", orderCode: CODE, siteUrl: "https://axvara.tech" });
+    expect(intlKb.inline_keyboard[0][0]).toEqual({ text: "💬 WA Pembeli", url: "https://wa.me/60123456789" });
   });
 
   it("siteOrigin tahan SITE_URL kosong, spasi, tanpa skema, dan garis miring", () => {

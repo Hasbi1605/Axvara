@@ -671,7 +671,7 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
     setOpenGroup(selectedGroup);
   }, [selectedGroup]);
 
-  if (options.length === 0) {
+  if (options.length === 0 && !wallet) {
     return <p role="status" className="rounded-2xl border border-white/10 p-4 text-sm text-white/65">{copy.noOptions}</p>;
   }
 
@@ -695,6 +695,11 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
             onSelect={() => onSelect("wallet")}
             locale={locale}
           />
+        )}
+        {options.length === 0 && (
+          <p role="status" className="rounded-2xl border border-white/10 p-4 text-sm text-white/65">
+            {copy.noOptions}
+          </p>
         )}
         {qris.length > 0 && (
           <div className="grid gap-2">

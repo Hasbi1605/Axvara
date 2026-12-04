@@ -28,26 +28,20 @@ import { deriveNameFromEmail } from "@/lib/utils";
 import { transitionPendingOrder } from "@/lib/db";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { pediaPaymentMethodProblem, resolvePediaMethodSelection } from "@/lib/pedia/payment-methods";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import type { Locale } from "@/lib/i18n/locale";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const schemaFor = (locale: Locale) => z.object({
-  customer_wa: z.string().trim().transform((s) => s.replace(/\s|-/g, ""))
-    .refine((s) => /^(\+62|62|0)8\d{8,13}$/.test(s), pick(locale, "No WA harus 08... atau +62... (10-15 digit)", "WhatsApp number must start with 08... or +62... (10-15 digits)")),
+  customer_wa: z.string().trim().transform((s) => s.replace(/[\s().-]+/g, ""))
+    .refine((s) => isValidWaNumber(s), pick(locale, "No WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…", "Invalid WhatsApp number. Use international format (+62 / +60 / country code) or 08…")),
   customer_email: z.string().trim().email(pick(locale, "Tulis email aktif yang benar sebelum bayar.", "Enter a valid active email before paying.")).max(160),
   quote_token: z.string().trim().min(20, pick(locale, "Quote checkout wajib disertakan", "Checkout quote is required")).max(20000),
   /** Fase B: id metode dari token bertanda tangan. Default QRIS (perilaku lama). */
   payment_method: z.string().trim().max(64).optional().default("qris"),
 });
-
-function normalizeWa(raw: string): string {
-  let wa = raw.replace(/\s|-/g, "");
-  if (wa.startsWith("+62")) wa = wa.slice(1);
-  else if (wa.startsWith("0")) wa = "62" + wa.slice(1);
-  return wa;
-}
 
 /** Durable checkout already exists: retry only its invoice, never debit again. */
 async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknown>, reused: boolean, locale: Locale) {

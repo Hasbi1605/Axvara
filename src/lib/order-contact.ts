@@ -6,13 +6,32 @@ import { constantTimeEqual } from "@/lib/security";
 export type BuyerContact = { kind: "email"; value: string } | { kind: "wa"; value: string };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Nomor WA checkout web/Pedia/Games: 08…/+62…/62… lalu "8" + 8–13 digit
-// (10–15 digit total). Satu aturan untuk SEMUA kanal, termasuk Telegram.
-const WA_NUMBER_RE = /^(\+62|62|0)8\d{8,13}$/;
+// Nomor WA kanonis lintas kanal (semua negara E.164 + lokal Indonesia):
+// - Lokal Indonesia: 08… (10–15 digit) → dinormalisasi ke 628…
+// - Prefiks internasional (+ atau 00): +<kode negara 1–9><7–14 digit> (8–15 digit, mis. +60 Malaysia, +65 SG, +673 BN, +1 US)
+// - Kode negara langsung tanpa "+": <1–9><9–14 digit> (10–15 digit, mis. 60123456789, 628123456789, 6591234567)
+// Menolak typo Indonesia 620…, angka 0 selain 08/00, angka pendek tanpa "+" (<10 digit), serta ID grup WA (>15 digit).
+const WA_LOCAL_ID_RE = /^08\d{8,13}$/;
+const WA_INTL_PREFIXED_RE = /^(?:\+|00)([1-9]\d{7,14})$/;
+const WA_INTL_BARE_RE = /^[1-9]\d{9,14}$/;
 
-/** Validator nomor WA kanonis web (spasi/tanda hubung diabaikan). */
+function compactWaInput(raw: unknown): string {
+  return String(raw ?? "").trim().replace(/[\s().-]+/g, "");
+}
+
+/** Validator nomor WA kanonis lintas kanal (semua negara E.164 + lokal ID 08…). */
 export function isValidWaNumber(raw: unknown): boolean {
-  return WA_NUMBER_RE.test(String(raw ?? "").replace(/[\s-]/g, ""));
+  const compact = compactWaInput(raw);
+  if (!compact) return false;
+  if (WA_LOCAL_ID_RE.test(compact)) return true;
+  const prefixed = WA_INTL_PREFIXED_RE.exec(compact);
+  if (prefixed) {
+    return !prefixed[1].startsWith("620");
+  }
+  if (WA_INTL_BARE_RE.test(compact)) {
+    return !compact.startsWith("620");
+  }
+  return false;
 }
 
 /** Input berisi "@" dianggap email, selain itu No. WA. `null` = format tidak valid. */
@@ -23,14 +42,15 @@ export function parseBuyerContact(raw: unknown): BuyerContact | null {
     const email = text.toLowerCase();
     return email.length <= 254 && EMAIL_RE.test(email) ? { kind: "email", value: email } : null;
   }
-  const compact = text.replace(/[\s-]/g, "");
-  return isValidWaNumber(compact) ? { kind: "wa", value: normalizeWa(compact) } : null;
+  return isValidWaNumber(text) ? { kind: "wa", value: normalizeWa(text) } : null;
 }
 
-/** 08… / +62… / 62… → 62… */
+/** Normalisasi nomor WA ke digit E.164 tanpa "+" (08… → 628…, +60…/0060… → 60…). */
 export function normalizeWa(raw: unknown): string {
-  const digits = String(raw ?? "").replace(/\D/g, "");
-  return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+  const compact = compactWaInput(raw);
+  if (/^00[1-9]\d{7,14}$/.test(compact)) return compact.slice(2);
+  const digits = compact.replace(/\D/g, "");
+  return WA_LOCAL_ID_RE.test(digits) ? `62${digits.slice(1)}` : digits;
 }
 
 /** Email: cocok penuh, tanpa beda huruf besar/kecil. Order tanpa email tidak pernah cocok. */

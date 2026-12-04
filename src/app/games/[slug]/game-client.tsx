@@ -25,6 +25,7 @@ import type { GamesCatalogGame, GamesDetail, GamesDetailProduct } from "@/lib/ga
 import { GAMES_CATEGORY_ORDER, cleanGamesFieldLabel, gamesTypeLabelForLocale, regionCodeFromNickname, regionFlagEmoji, splitNicknameRegion } from "@/lib/games/variant-kind";
 import { parsePayOptions, type PayOption } from "@/lib/payment-ui";
 import { rememberOrderContact } from "@/lib/order-access-client";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { rememberGamesDeviceOrder } from "@/lib/games/order-copy";
 import { SITE, waHubLink } from "@/lib/site";
 
@@ -310,7 +311,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
       scrollTo("game-payment");
       return;
     }
-    if (!/^(\+62|62|0)8\d{8,13}$/.test(wa.replace(/[\s-]/g, "")) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError(t.contactError); scrollTo("game-contact"); return; }
+    if (!isValidWaNumber(wa) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError(t.contactError); scrollTo("game-contact"); return; }
     inFlight.current = true; setBusy(true); setError("");
     const payload = attempted.current ?? { token: quote.token, method, wa: wa.trim(), email: email.trim() }; attempted.current = payload;
     try {
@@ -377,7 +378,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
         </div>)}
       </div></section>
       <section id="game-payment" className={`${stepCard} scroll-mt-24`}><StepHeader n={3} title={t.payment} /><div className="px-4 py-4 sm:px-5">{quote ? <><PaymentMethodPicker options={quote.options} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; setMethod(id); }} locale={locale} disabled={!!attempted.current} wallet={walletSlot} /></> : quoteBusy ? <div role="status" aria-label={t.loading} className="space-y-3 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-white/5" /><div className="h-14 rounded-xl bg-white/5" /><span className="sr-only">{t.loading}</span></div> : <p className="text-sm text-white/60">{!orderingOpen ? t.previewPayment : t.paymentHint}</p>}</div></section>
-      <section id="game-contact" className={stepCard}><StepHeader n={4} title={t.contact} /><div className="px-4 py-4 sm:px-5"><p className="text-xs text-white/55">{t.contactHint}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-white/70">{t.whatsappLabel}<input type="tel" autoComplete="tel" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={wa} onChange={(e) => setWa(e.target.value)} /></label><label className="text-xs font-medium text-white/70">{t.emailLabel}<input type="email" autoComplete="email" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={email} onChange={(e) => setEmail(e.target.value)} /></label></div></div></section>
+      <section id="game-contact" className={stepCard}><StepHeader n={4} title={t.contact} /><div className="px-4 py-4 sm:px-5"><p className="text-xs text-white/55">{t.contactHint}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-white/70">{t.whatsappLabel}<input type="tel" autoComplete="tel" placeholder={locale === "en" ? "+60 / +62 / 08…" : "08… / +62 / +60…"} disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={wa} onChange={(e) => setWa(e.target.value)} /></label><label className="text-xs font-medium text-white/70">{t.emailLabel}<input type="email" autoComplete="email" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={email} onChange={(e) => setEmail(e.target.value)} /></label></div></div></section>
       {error && <div role="alert" className="rounded-xl border border-[#EF4444]/30 p-4 text-sm text-white/80">{error}{!quote && !quoteBusy && <button type="button" onClick={() => { setError(""); setRetry((n) => n + 1); }} className={`ml-3 min-h-11 text-[#00E5FF] ${focus}`}>{t.retry}</button>}</div>}
       {recoveryCode && <Link href={`/games/pesanan/${recoveryCode}`} className="inline-flex min-h-11 items-center text-sm text-[#00E5FF]">{t.recoveryOrder} · {recoveryCode}</Link>}
     </div><aside className={`${stepCard} p-5 lg:sticky lg:top-24 lg:p-6`}>

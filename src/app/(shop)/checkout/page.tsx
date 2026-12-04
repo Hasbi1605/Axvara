@@ -7,6 +7,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Eye, EyeOff, Info, Lock } from "lucide-react";
 import { checkoutContactKey } from "@/components/storefront/WrCredentialsPanel";
 import { orderCheckoutPath, rememberCheckoutCredentialGrant, rememberDeviceForOrder } from "@/lib/order-access-client";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { estimatedUnitPrice, useCart } from "@/stores/cart";
@@ -766,7 +767,7 @@ function CheckoutInner() {
     setFieldErrors({});
     const fe: Record<string,string> = {};
     if (!wa.trim()) fe.wa = "No WA wajib diisi.";
-    else if (!/^(\+62|62|0)8\d{8,13}$/.test(wa.trim().replace(/\s|-/g,""))) fe.wa = "No WA harus format 08… atau +62… (10–15 digit).";
+    else if (!isValidWaNumber(wa)) fe.wa = "No WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…";
     // Email SELALU wajib (revamp 2026-09-23 ala Sekalipay): semua produk
     // Axvara digital — order lunas tanpa email = macet. Minta SEBELUM bayar.
     if (!email.trim()) fe.email = "Tulis email aktif — detail pesanan & produk dikirim ke email ini.";
@@ -1163,7 +1164,7 @@ function CheckoutInner() {
                   enterKeyHint="next"
                   value={wa}
                   onChange={(e) => { setWa(e.target.value); setFieldErrors((f) => ({ ...f, wa: "" })); }}
-                  placeholder="08..."
+                  placeholder={en ? "+60 / +62 / 08…" : "08… atau +62 / +60…"}
                   aria-invalid={!!fieldErrors.wa}
                   aria-describedby={fieldErrors.wa ? "checkout-contact-hint checkout-wa-error" : "checkout-contact-hint"}
                   className={`h-11 w-full rounded-xl border bg-white/[0.06] px-3.5 text-base sm:text-sm text-white placeholder:text-white/30 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#00E5FF]/70 ${fieldErrors.wa ? "border-red-500/50 focus:border-red-400/60" : "border-white/10 focus:border-[#00E5FF]/50"}`}

@@ -27,6 +27,7 @@ import { skGamesRef } from "@/lib/games/sk-dispatch";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { pediaPaymentMethodProblem, resolvePediaMethodSelection } from "@/lib/pedia/payment-methods";
 import { gamesPaymentBlock } from "@/lib/games/lookup";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import type { Locale } from "@/lib/i18n/locale";
 
 export const runtime = "edge";
@@ -36,15 +37,10 @@ const schemaFor = (locale: Locale) => z.object({
   // ponytail: 30k fits the 32k JSON boundary; reuse the compact quote codec if the catalog grows.
   quote_token: z.string().trim().min(20).max(30000),
   payment_method: z.string().trim().max(64).optional().default("qris"),
-  whatsapp: z.string().trim().transform((s) => s.replace(/\s|-/g, ""))
-    .refine((s) => /^(\+62|62|0)8\d{8,13}$/.test(s), pick(locale, "No WA harus 08... atau +62... (10-15 digit)", "WhatsApp number must start with 08... or +62... (10-15 digits)")),
+  whatsapp: z.string().trim().transform((s) => s.replace(/[\s().-]+/g, ""))
+    .refine((s) => isValidWaNumber(s), pick(locale, "No WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…", "Invalid WhatsApp number. Use international format (+62 / +60 / country code) or 08…")),
   email: z.string().trim().email(pick(locale, "Tulis email aktif yang benar sebelum bayar.", "Enter a valid active email before paying.")).max(160),
 });
-
-function normalizeWa(raw: string): string {
-  if (raw.startsWith("+62")) return raw.slice(1);
-  return raw.startsWith("0") ? `62${raw.slice(1)}` : raw;
-}
 
 const ACTIVE_ITEM_STATUSES = "('awaiting_payment','queued','submitting','pending','needs_check')";
 

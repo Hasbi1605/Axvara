@@ -3,6 +3,7 @@
 // outbound calls, and SSRF-safe streaming media download.
 
 import { NextRequest } from "next/server";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import { constantTimeEqual } from "@/lib/security";
 
 export const MAX_BODY_SIZE = 64_000; // 64 KB
@@ -62,11 +63,12 @@ export function normalizeWhatsAppTarget(raw: unknown): string {
   if (target.includes("@")) return target;
   const digits = target.replace(/\D/g, "");
   if (!digits) return target;
-  // Pola DM Indonesia KETAT (10–15 digit, 62…/08…): nomor di luar pola
-  // (grup-ID 18 digit, LID, dsb) dikembalikan APA ADANYA agar gateway yang
-  // menolak — salah normalisasi = salah alamat = bocor ke grup.
-  if (/^62\d{9,13}$/.test(digits)) return `${digits}@s.whatsapp.net`;
-  if (/^0\d{9,13}$/.test(digits)) return `62${digits.slice(1)}@s.whatsapp.net`;
+  // Pola DM WhatsApp internasional E.164 (8–15 digit, lokal ID 08… → 628…):
+  // nomor di luar pola (grup-ID 18 digit, LID, dsb) dikembalikan APA ADANYA
+  // agar gateway yang menolak — salah normalisasi = salah alamat = bocor ke grup.
+  if (!isValidWaNumber(target)) return target;
+  const normalized = normalizeWa(target);
+  if (/^[1-9]\d{7,14}$/.test(normalized)) return `${normalized}@s.whatsapp.net`;
   return target;
 }
 

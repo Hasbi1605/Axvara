@@ -47,7 +47,7 @@ export function GamesNavbar({ games, buyerAccountEnabled = false }: { games: Gam
     {query.trim() && <div className="absolute left-0 right-0 top-full z-50 mt-2 rounded-2xl border border-white/15 bg-[#0F1430] p-2 shadow-xl">{matches.length ? matches.map((game) => <Link prefetch={false} key={game.slug} href={`/games/${game.slug}`} onClick={() => { setQuery(""); setMobileSearch(false); }} className="flex min-h-11 items-center rounded-xl px-3 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF]">{game.name}</Link>) : <p className="px-3 py-3 text-sm text-white/60">{t.noResults}</p>}</div>}
   </div>;
   return <header className="ax-glass-strong ax-glass-lite-mobile sticky top-0 z-50 border-b border-white/10">
-    <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-4 sm:gap-4 sm:px-6 lg:px-8">
+    <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
       <Link prefetch={false} href="/games" className="flex min-w-0 shrink items-center gap-2 sm:gap-3" aria-label={`AXVARA Games ${t.home}`}>
         {/* 2026-11-10 (PM final, owner-delegated): mark Games = analog stick on the
             clean Pedia frame. File: public/brand/games-mark.svg (viewBox 144×128).
@@ -55,7 +55,7 @@ export function GamesNavbar({ games, buyerAccountEnabled = false }: { games: Gam
             (brightness(0) invert(1)) — pola sama persis dengan PediaNavbar. */}
         <GameImage src="/brand/games-mark.svg" name="AXVARA Games" framed={false} className="h-[32px] w-[36px] !bg-transparent" imageClassName="brightness-0 invert object-contain" eager />
         <span className="hidden whitespace-nowrap font-display text-[22px] font-[300] leading-none tracking-[0.16em] text-white md:inline">AXVARA GAMES</span>
-        <span className="max-[343px]:hidden max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden">AXVARA GAMES</span>
+        <span className={`${buyerAccountEnabled ? "max-[429px]:hidden" : "max-[343px]:hidden"} max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden`}>AXVARA GAMES</span>
       </Link>
       <div ref={desktopSearch} className="hidden lg:flex min-w-0 flex-1 max-w-[520px] mx-2">{search()}</div>
       <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2"><ServicesMenu active="games" />

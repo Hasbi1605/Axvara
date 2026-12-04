@@ -39,7 +39,7 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
 
   return (
     <header className="ax-glass-strong sticky top-0 z-50 border-b border-white/10">
-      <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-4 sm:gap-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
         <Link prefetch={false} href="/pedia" className="flex min-w-0 shrink items-center gap-2 sm:gap-3" aria-label={t.homeAria}>
           {/* 2026-10-08 (owner): mark SVG trace dari logo Muse (mirip 91% IoU
              vs PNG, kanvas padat tanpa padding transparan → tampil penuh
@@ -55,7 +55,7 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
           <span className="hidden whitespace-nowrap font-display text-[22px] font-[300] leading-none tracking-[0.16em] text-white md:inline">
             AXVARA PEDIA
           </span>
-          <span className="max-[343px]:hidden max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden">
+          <span className={`${buyerAccountEnabled ? "max-[429px]:hidden" : "max-[343px]:hidden"} max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden`}>
             AXVARA PEDIA
           </span>
         </Link>

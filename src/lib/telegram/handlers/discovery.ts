@@ -1,5 +1,6 @@
 import { MAX_UNIQUE_UNITS_PER_ORDER } from "@/lib/fulfillment/units";
 // src/lib/telegram/handlers/discovery.ts — Handler cari, riwayat, & input teks.
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 //
 // MENGAPA dipisah: penelusuran (my-orders, search prompt/results), konfirmasi
 // beli, serta handler input percakapan (pending qty/search/WA) semuanya berbagi
@@ -481,18 +482,15 @@ export async function handlePendingWaInput(
   // /start. Teks lain diteruskan ke router; tombol menu membersihkan state.
   if (!/^[+\d\s().-]{6,}$/.test(text.trim())) return false;
 
-  // Validate WA number
+  // Validate WA number (international E.164 + local ID 08…)
   const waCtx = await tgCtxFor(from.id);
-  const wa = text.trim().replace(/\s|-/g, "");
-  if (!/^(\+62|62|0)8\d{8,13}$/.test(wa)) {
+  if (!isValidWaNumber(text)) {
     await sendMessage({ chat_id: chatId, text: invalidWhatsAppMessage({ locale: waCtx.locale }), parse_mode: "HTML" });
     return true; // handled, but invalid — keep pending_action
   }
 
-  // Normalize WA to 62...
-  let normalizedWa = wa;
-  if (normalizedWa.startsWith("+62")) normalizedWa = normalizedWa.slice(1);
-  else if (normalizedWa.startsWith("0")) normalizedWa = "62" + normalizedWa.slice(1);
+  // Normalize WA to E.164 digits without "+"
+  const normalizedWa = normalizeWa(text);
 
   const orderCode = action.slice("wa_after_paid:".length).toUpperCase();
   const saved = await execRun(

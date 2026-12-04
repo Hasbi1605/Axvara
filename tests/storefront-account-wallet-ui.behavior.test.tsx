@@ -196,4 +196,23 @@ describe("PaymentMethodPicker unified Saldo AXVARA card (guest / insufficient / 
     fireEvent.change(pinInput, { target: { value: "12a3456" } });
     expect(onPinChange).toHaveBeenCalledWith("123456");
   });
+
+  it("keeps Saldo AXVARA selectable even when external payment rails are unavailable (options=[])", () => {
+    const wallet: WalletPaymentSlot = {
+      status: "ready",
+      balance: 200_000,
+      hasPin: false,
+      pin: "",
+      onPinChange: vi.fn(),
+    };
+    render(<PaymentMethodPicker options={[]} selectedId="wallet" onSelect={vi.fn()} wallet={wallet} />);
+
+    const card = document.querySelector('[data-wallet-card="ready"]');
+    expect(card).toBeTruthy();
+    const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+    expect(radios).toHaveLength(1);
+    expect(radios[0].value).toBe("wallet");
+    expect(radios[0].checked).toBe(true);
+    expect(screen.getByRole("status")).toBeTruthy();
+  });
 });

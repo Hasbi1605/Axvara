@@ -11,6 +11,7 @@ import { queryAll, queryFirst } from "@/lib/db";
 import { createdCheckoutResponse, existingCheckoutResponse, paymentMethodProblem } from "@/lib/orders/checkout/response";
 import { decideEmailNeed, decideMinCap, findStalePriceItem } from "@/lib/orders/checkout/guards";
 import { buyerOrderAccessMatches, requestOrderAccessCode, createBuyerAccessSession, createCheckoutCredentialGrant, requiresOrderAccessCode, newOrderAccessFailure, orderAccessDenied } from "@/lib/order-access";
+import { normalizeWa } from "@/lib/order-contact";
 import { generateOrderCode as generateCode } from "@/lib/security";
 import { createActiveQrisInvoice, MAX_QRIS_REISSUES } from "@/lib/payments/qris";
 import { checkRateLimit, clientIp } from "@/lib/rateLimit";
@@ -206,10 +207,8 @@ export async function POST(req: NextRequest) {
     // The atomic reservation must still verify the signed quote price.
   }
 
-  // Normalize WA to 62
-  let wa = customer_wa.replace(/\s|-/g, "");
-  if (wa.startsWith("+62")) wa = wa.slice(1);
-  else if (wa.startsWith("0")) wa = "62" + wa.slice(1);
+  // Normalize WA to E.164 digits without "+" (08… → 628…, +60… → 60…).
+  const wa = normalizeWa(customer_wa);
 
   // Preflight metode bertanda sebelum mengambil slot atau membuat pesanan.
   const { resolveCheckoutMethod } = await import("@/lib/orders/checkout/methods");

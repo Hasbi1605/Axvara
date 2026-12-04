@@ -10,7 +10,9 @@ vi.mock("@/lib/telegram/api", () => ({
 }));
 
 import { isValidContactPhone } from "@/lib/telegram/handlers/payment-contact";
-import { isValidWaNumber } from "@/lib/order-contact";
+import { isValidWaNumber, normalizeWa, parseBuyerContact } from "@/lib/order-contact";
+import { normalizeWhatsAppTarget } from "@/lib/whatsapp/gateway";
+import { webPaidAdminKeyboard } from "@/lib/telegram/keyboards";
 import { orderPaidMessage } from "@/lib/telegram/messages/status";
 import { WR_QUEUED_MAX_HOURS } from "@/lib/warung-rebahan/delivery-class";
 import { notifyPaymentMaintenance } from "@/lib/telegram/payment-maintenance";
@@ -23,11 +25,33 @@ describe("FX-13 X4-3 — Telegram phone validator shares the web rule", () => {
     expect(isValidContactPhone("12345678901234567890")).toBe(false);
   });
 
-  it("accepts web-format WhatsApp numbers", () => {
-    for (const ok of ["081234567890", "+6281234567890", "6281234567890", "0812-3456-7890"]) {
+  it("accepts web-format Indonesian and international (Malaysia, SG, BN, US, UK) WhatsApp numbers", () => {
+    for (const ok of [
+      "081234567890",
+      "+6281234567890",
+      "6281234567890",
+      "0812-3456-7890",
+      "+60123456789",
+      "+60 11-1234 5678",
+      "60123456789",
+      "0060123456789",
+      "+65 9123 4567",
+      "+673 812 3456",
+      "+1 (415) 555-2671",
+      "+44 7700 900077",
+    ]) {
       expect(isValidWaNumber(ok)).toBe(true);
       expect(isValidContactPhone(ok)).toBe(true);
     }
+    expect(normalizeWa("+60 12-345 6789")).toBe("60123456789");
+    expect(normalizeWa("0060123456789")).toBe("60123456789");
+    expect(parseBuyerContact("+60 12-345 6789")).toEqual({ kind: "wa", value: "60123456789" });
+    expect(normalizeWhatsAppTarget("+60 12-345 6789")).toBe("60123456789@s.whatsapp.net");
+    expect(normalizeWhatsAppTarget("120363024823948293")).toBe("120363024823948293");
+    const adminKb = webPaidAdminKeyboard({ customerWa: "60123456789", orderCode: "AXV-20261204-ABCDEF12", siteUrl: "https://axvara.tech" });
+    expect(adminKb.inline_keyboard[0][0].url).toBe("https://wa.me/60123456789");
+    expect(isValidWaNumber("+6208123456789")).toBe(false);
+    expect(isValidWaNumber("0712345678")).toBe(false);
   });
 });
 

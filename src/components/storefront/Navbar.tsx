@@ -59,7 +59,7 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
 
   return (
     <header data-store-navbar className="sticky top-0 z-50 ax-glass-strong border-b border-white/10">
-      <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 h-[64px] flex items-center gap-2 sm:gap-4">
+      <div className="mx-auto max-w-[1280px] px-3 sm:px-6 lg:px-8 h-[64px] flex items-center gap-2 sm:gap-4">
         <Link prefetch={false} href="/" className="flex min-w-0 items-center gap-2 sm:gap-3 shrink-0 group" aria-label={storeSettings.name}>
           {/* Prism mark — wireframe, precise from chosen reference */}
           {storeSettings.logoUrl ? <span className="flex h-[32px] w-[36px] items-center justify-center">
@@ -75,7 +75,7 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
               <path d="M84.2 78.5 L113.5 104" />
             </svg>
           </span>}
-          <span className="max-[374px]:hidden max-w-[88px] sm:max-w-[180px] truncate font-display font-[300] text-[18px] sm:text-[22px] tracking-[0.1em] sm:tracking-[0.16em] text-white leading-none">{storeSettings.name}</span>
+          <span className={`${buyerAccountEnabled ? "max-[439px]:hidden" : "max-[374px]:hidden"} max-w-[88px] sm:max-w-[180px] truncate font-display font-[300] text-[18px] sm:text-[22px] tracking-[0.1em] sm:tracking-[0.16em] text-white leading-none`}>{storeSettings.name}</span>
           {/* VAULT badge removed */}
         </Link>
 
@@ -95,7 +95,7 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
 
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <ServicesMenu active="market" locale={displayLocale} />
-          <button onClick={() => setMobileSearch((v) => !v)} className="lg:hidden w-11 h-11 rounded-full ax-glass flex items-center justify-center text-white/70" aria-label={t.searchToggle} aria-expanded={mobileSearch}>
+          <button onClick={() => setMobileSearch((v) => !v)} className="lg:hidden shrink-0 w-11 h-11 rounded-full ax-glass flex items-center justify-center text-white/70" aria-label={t.searchToggle} aria-expanded={mobileSearch}>
             {mobileSearch ? <X className="w-4 h-4" /> : <IosIcon name="search" size={16} tint="white" />}
           </button>
           <nav aria-label={displayLocale === "en" ? "Market navigation" : "Navigasi Market"} className="hidden xl:flex items-center gap-1 text-sm text-white/70">
@@ -107,7 +107,7 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
           <AccountNavMenu enabled={buyerAccountEnabled} locale={displayLocale} />
           <button
             onClick={() => setDrawer(true)}
-              className={`relative w-11 h-11 sm:w-auto sm:h-11 sm:px-4 rounded-full bg-[#00E5FF] text-[#080C1E] flex items-center justify-center gap-2 font-semibold text-sm shadow-[0_0_16px_rgba(0,229,255,0.35)] hover:shadow-[0_0_24px_rgba(0,229,255,0.45)] transition ${shake ? "motion-safe:animate-[cartShake_0.55s_cubic-bezier(0.34,1.56,0.64,1)]" : ""}`}
+              className={`relative shrink-0 w-11 h-11 sm:w-auto sm:h-11 sm:px-4 rounded-full bg-[#00E5FF] text-[#080C1E] flex items-center justify-center gap-2 font-semibold text-sm shadow-[0_0_16px_rgba(0,229,255,0.35)] hover:shadow-[0_0_24px_rgba(0,229,255,0.45)] transition ${shake ? "motion-safe:animate-[cartShake_0.55s_cubic-bezier(0.34,1.56,0.64,1)]" : ""}`}
             aria-label={t.cart}
           >
             <IosIcon name="shopping-bag" size={14} tint="black" />

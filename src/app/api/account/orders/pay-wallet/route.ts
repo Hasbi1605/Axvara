@@ -22,6 +22,7 @@ import {
 } from "@/lib/db";
 import { generateOrderCode as generateCode } from "@/lib/security";
 import { createBuyerAccessSession, createCheckoutCredentialGrant } from "@/lib/order-access";
+import { normalizeWa } from "@/lib/order-contact";
 import { clientIp } from "@/lib/rateLimit";
 import { deriveNameFromEmail } from "@/lib/utils";
 import { getWalletSnapshot } from "@/lib/wallet";
@@ -208,9 +209,7 @@ export async function POST(req: NextRequest) {
     // Atomic reservation checks signed price.
   }
 
-  let wa = customer_wa.replace(/\s|-/g, "");
-  if (wa.startsWith("+62")) wa = wa.slice(1);
-  else if (wa.startsWith("0")) wa = "62" + wa.slice(1);
+  const wa = normalizeWa(customer_wa);
 
   const guard = await consumeCheckoutSlot(
     auth.db,

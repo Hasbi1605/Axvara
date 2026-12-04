@@ -10,6 +10,7 @@ import {
   requireClerkBuyerId,
 } from "@/lib/buyer-account/http";
 import { assertOrderAccessConfigured, createBuyerAccessSession } from "@/lib/order-access";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { clientIp } from "@/lib/rateLimit";
 import { verifyPediaQuoteToken } from "@/lib/pedia/quote";
@@ -37,13 +38,13 @@ const schemaFor = (locale: Locale) =>
     customer_wa: z
       .string()
       .trim()
-      .transform((s) => s.replace(/\s|-/g, ""))
+      .transform((s) => s.replace(/[\s().-]+/g, ""))
       .refine(
-        (s) => /^(\+62|62|0)8\d{8,13}$/.test(s),
+        (s) => isValidWaNumber(s),
         pick(
           locale,
-          "No WA harus 08... atau +62... (10-15 digit)",
-          "WhatsApp number must start with 08... or +62... (10-15 digits)",
+          "No WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…",
+          "Invalid WhatsApp number. Use international format (+62 / +60 / country code) or 08…",
         ),
       ),
     customer_email: z
@@ -64,13 +65,6 @@ const schemaFor = (locale: Locale) =>
       .max(20_000),
     pin: z.string().regex(/^\d{6}$/).optional(),
   });
-
-function normalizeWa(raw: string): string {
-  let wa = raw.replace(/\s|-/g, "");
-  if (wa.startsWith("+62")) wa = wa.slice(1);
-  else if (wa.startsWith("0")) wa = "62" + wa.slice(1);
-  return wa;
-}
 
 async function ownedExistingResponse(
   existing: Record<string, unknown>,

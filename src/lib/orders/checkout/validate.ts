@@ -29,6 +29,7 @@ import { queryAll } from "@/lib/db";
 import { aggregateQty } from "@/lib/security";
 import { verifyCheckoutQuoteToken, type CheckoutQuotePayload } from "@/lib/auth";
 import { assertOrderAccessConfigured } from "@/lib/order-access";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { cryptoTickerOfMethodId } from "@/lib/payments/crypto-preflight";
 
 const schema = z.object({
@@ -38,8 +39,11 @@ const schema = z.object({
   customer_wa: z
     .string()
     .trim()
-    .transform((s) => s.replace(/\s|-/g, ""))
-    .refine((s) => /^(\+62|62|0)8\d{8,13}$/.test(s), "No WA harus 08... atau +62... (10-15 digit)"),
+    .transform((s) => s.replace(/[\s().-]+/g, ""))
+    .refine(
+      (s) => isValidWaNumber(s),
+      "No WA tidak valid. Gunakan format internasional (+62 / +60 / kode negara) atau 08…",
+    ),
   // Revamp 2026-09-23: email SELALU wajib (semua produk digital — order
   // tanpa email = macet). Sebelumnya opsional kecuali varian butuh-email.
   customer_email: z.string().trim().email("Tulis email aktif yang benar sebelum bayar.").max(120),

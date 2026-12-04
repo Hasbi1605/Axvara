@@ -12,8 +12,7 @@ import type { Payq1State } from "@/lib/telegram/payment-quote";
 import type { Locale } from "@/lib/i18n/locale";
 
 export function isValidContactPhone(raw: string): boolean {
-  // Kanonis = validator checkout web: WA 08…/+62…/62… (10–15 digit), bukan
-  // angka apa pun 8–20 digit yang web tolak.
+  // Kanonis = validator checkout web: WA internasional E.164 semua negara (+62/+60/…) atau lokal ID 08….
   return isValidWaNumber(raw);
 }
 
@@ -41,8 +40,8 @@ export async function requestPayq1Contact(
   await sendMessage({
     chat_id: chatId,
     text: locale === "en"
-      ? `Reply with an active WhatsApp number (08… / +62…, 10–15 digits, e.g. <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`
-      : `Balas nomor WhatsApp aktif (08… / +62…, 10–15 digit, mis. <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`,
+      ? `Reply with an active WhatsApp number (international format e.g. <code>+60123456789</code> / <code>+6281234567890</code> or <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`
+      : `Balas nomor WhatsApp aktif (format internasional mis. <code>+6281234567890</code> / <code>+60123456789</code> atau <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`,
     parse_mode: "HTML",
   });
   void messageId;
@@ -63,8 +62,8 @@ export async function handlePayq1PhoneInput(
     await sendMessage({
       chat_id: chatId,
       text: ctx.locale === "en"
-        ? "Invalid number format. Reply with 08… / +62… (10–15 digits), or type /batal to cancel."
-        : "Format nomor tidak valid. Balas dengan format 08… atau +62… (10–15 digit), atau ketik /batal untuk batal.",
+        ? "Invalid number format. Reply with an international WhatsApp number (e.g. +60… / +62…) or 08…, or type /batal to cancel."
+        : "Format nomor tidak valid. Balas dengan nomor WhatsApp internasional (mis. +62… / +60…) atau 08…, atau ketik /batal untuk batal.",
       parse_mode: "HTML",
     });
     return true;

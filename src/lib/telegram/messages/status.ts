@@ -187,7 +187,9 @@ export function invalidWhatsAppMessage(opts?: TgLocaleOpts): string {
   const en = opts?.locale === "en";
   return [
     en ? "<b>Invalid WhatsApp number</b>" : "<b>Nomor WhatsApp tidak valid</b>",
-    en ? "Format: 08xxx / +628xxx (e.g. <code>08123456789</code>). /katalog to cancel." : "Format: 08xxx / +628xxx (mis. <code>08123456789</code>). /katalog untuk batal.",
+    en
+      ? "Format: international (+60… / +62…, e.g. <code>+60123456789</code>) or <code>08123456789</code>. /katalog to cancel."
+      : "Format: internasional (+62… / +60…, mis. <code>+60123456789</code>) atau <code>08123456789</code>. /katalog untuk batal.",
   ].join("\n");
 }
 

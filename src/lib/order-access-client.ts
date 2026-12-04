@@ -3,11 +3,11 @@
 
 import { normalizeOrderAccessCode } from "@/lib/order-access-format";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
+import { isValidWaNumber } from "@/lib/order-contact";
 
-const WA_RE = /^(\+62|62|0)8\d{8,13}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Kontak checkout valid: email atau WA Indonesia. PIN/kode akses DITOLAK. */
+/** Kontak checkout valid: email atau WA internasional/Indonesia. PIN/kode akses DITOLAK. */
 export function isValidOrderContact(raw: unknown): boolean {
   if (typeof raw !== "string") return false;
   const value = raw.trim();
@@ -15,7 +15,7 @@ export function isValidOrderContact(raw: unknown): boolean {
   if (normalizeOrderAccessCode(value)) return false;
   return value.includes("@")
     ? EMAIL_RE.test(value)
-    : WA_RE.test(value.replace(/[\s-]/g, ""));
+    : isValidWaNumber(value);
 }
 
 function normalizeContact(raw: unknown): string {
