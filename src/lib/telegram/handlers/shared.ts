@@ -8,7 +8,6 @@
 import { execRun, getD1, isD1Mode, queryFirst } from "@/lib/db";
 import * as tgApi from "@/lib/telegram/api";
 import { homeKeyboard, TELEGRAM_MAX_QTY, type TgPriceCtx } from "@/lib/telegram/keyboards";
-import { readHomeTelegramCategories, type TelegramCategoryRow } from "@/lib/telegram/catalog-snapshot";
 import type { TelegramBestseller } from "@/lib/telegram/messages";
 import { welcomeMessageLocalized } from "@/lib/telegram/messages/preferences";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
@@ -33,6 +32,7 @@ export function runInBackground(work: Promise<unknown>): void {
 }
 
 export type ScreenSourceMeta = {
+  chatType?: string;
   isPhoto?: boolean;
   isCatalogPhoto?: boolean;
   isProtected?: boolean;
@@ -467,13 +467,11 @@ export async function sendTgHome(params: {
   replaceMessageId?: number;
   sourceMeta?: ScreenSourceMeta;
   bestsellers?: TelegramBestseller[];
-  categories?: TelegramCategoryRow[];
   ctx?: TgPriceCtx;
 }): Promise<void> {
   const photoUrl = tgBannerUrl("tg-welcome.jpg", TG_WELCOME_BANNER_VERSION);
   const caption = welcomeMessageLocalized(params.locale, params.firstName);
-  const categories = params.categories ?? (await readHomeTelegramCategories().catch(() => []));
-  const keyboard = homeKeyboard(params.locale, categories);
+  const keyboard = homeKeyboard(params.locale);
 
   const canReplace = Boolean(params.replaceMessageId && !params.sourceMeta?.isProtected);
   const photoRes = await (canReplace

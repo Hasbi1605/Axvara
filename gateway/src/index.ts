@@ -2,14 +2,13 @@ import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { Mutex } from "async-mutex";
 import makeWASocket, {
   Browsers,
-  downloadMediaMessage,
   normalizeMessageContent,
   proto,
   type WASocket,
   type WAMessage,
 } from "@whiskeysockets/baileys";
 import { Boom } from "@hapi/boom";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pino from "pino";
 import { usePostgresAuthState } from "./pg-auth.js";
@@ -25,16 +24,12 @@ const AXVARA_WEBHOOK_URL = process.env.AXVARA_WEBHOOK_URL || "https://axvara.tec
 const AXVARA_WEBHOOK_TOKEN = process.env.AXVARA_WEBHOOK_TOKEN || "";
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
 const TARGET_GROUP_ID = process.env.TARGET_GROUP_ID || "120363412672344593@g.us";
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const MESSAGE_TTL_MS = 20 * 60 * 1000;
-const MEDIA_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 500;
 
 type CachedInbound = { message: WAMessage; expiresAt: number };
-type CachedMedia = { buffer: Buffer; contentType: string; expiresAt: number };
 
 const inboundMessages = new Map<string, CachedInbound>();
-const mediaFiles = new Map<string, CachedMedia>();
 let sock: WASocket | null = null;
 let isConnected = false;
 let pairingCodeRequested = false;
@@ -64,8 +59,19 @@ function flushWelcomes() {
 }
 
 function scheduleReconnect(delay: number) {
-  if (shuttingDown || blocked || reconnectTimer) return;
-  reconnectTimer = setTimeout(() => { reconnectTimer = undefined; void startWhatsApp().catch(error => logger.error({ type: error?.name }, "Reconnect failed")); }, delay);
+  if (shuttingDown || blocked || switching || reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    void startWhatsApp().catch((error) => {
+      logger.error({ type: error?.name }, "Reconnect failed");
+      if (!shuttingDown && !blocked && !switching && !sock) {
+        reconnectCount += 1;
+        const backoff = Math.min(1000 * 2 ** Math.min(reconnectCount, 6), 60_000);
+        const jitter = Math.floor(Math.random() * 2000);
+        scheduleReconnect(backoff + jitter);
+      }
+    });
+  }, delay);
 }
 async function resolveNotificationGroup() {
   if (!sock || !isConnected || sock.user?.id?.split(":")[0]?.split("@")[0] !== BOT_NUMBER) return null;
@@ -113,7 +119,6 @@ function cacheKey(target: string, messageId: string): string {
 function cleanupCaches(): void {
   const now = Date.now();
   for (const [key, value] of inboundMessages) if (value.expiresAt <= now) inboundMessages.delete(key);
-  for (const [key, value] of mediaFiles) if (value.expiresAt <= now) mediaFiles.delete(key);
   while (inboundMessages.size > MAX_CACHED_MESSAGES) {
     const oldest = inboundMessages.keys().next().value;
     if (!oldest) break;
@@ -295,26 +300,14 @@ async function startSocket(): Promise<void> {
 
       rememberInbound(message);
 
+      // FX-15 / H-25: intake bukti gambar grup sudah pensiun — JANGAN unduh
+      // media ke RAM (risiko OOM DoS). Kirim penanda metadata ringan saja agar
+      // webhook tetap membalas arahan sopan untuk caption bukti pembayaran.
       let mediaPayload: { url: string; filename: string; extension: string } | undefined;
-      if (imageMessage && PUBLIC_BASE_URL && sock) {
-        try {
-          const downloaded = await downloadMediaMessage(
-            message,
-            "buffer",
-            {},
-            { logger: logger as any, reuploadRequest: socket.updateMediaMessage },
-          );
-          const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded);
-          const contentType = imageMessage.mimetype || "image/jpeg";
-          if (buffer.byteLength <= MAX_MEDIA_BYTES && ["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
-            const token = randomBytes(24).toString("hex");
-            const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
-            mediaFiles.set(token, { buffer, contentType, expiresAt: Date.now() + MEDIA_TTL_MS });
-            mediaPayload = { url: `${PUBLIC_BASE_URL}/media/${token}`, filename: `bukti-${inboxId}.${extension}`, extension };
-          }
-        } catch (error) {
-          logger.warn({ error, inboxId }, "Unable to cache incoming image");
-        }
+      if (imageMessage) {
+        const contentType = imageMessage.mimetype || "image/jpeg";
+        const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
+        mediaPayload = { url: "wa-media://retired", filename: `image.${extension}`, extension };
       }
 
       try {
@@ -373,11 +366,8 @@ app.get("/health", async () => ({
   memoryRssMb: Math.round(process.memoryUsage().rss / 1e6),
 }));
 
-app.get<{ Params: { token: string } }>("/media/:token", async (request, reply) => {
-  const media = mediaFiles.get(request.params.token);
-  if (!media || media.expiresAt <= Date.now()) return reply.status(404).send({ status: false, reason: "media_not_found" });
-  mediaFiles.delete(request.params.token);
-  return reply.header("Cache-Control", "private, no-store").type(media.contentType).send(media.buffer);
+app.get<{ Params: { token: string } }>("/media/:token", async (_request, reply) => {
+  return reply.status(410).send({ status: false, reason: "media_intake_retired" });
 });
 
 // Antrean outbound legacy satu per satu, jeda 4–8 detik untuk membatasi beban.
@@ -455,10 +445,10 @@ app.post("/notification-number", async (request, reply) => sessionMutex.runExclu
     await stopSocket();
     // Drop permissions/pairing from the old phone before the commit too: its
     // outcome may be ambiguous, and recovery can load a different identity.
-    notificationGroup = null; groupMetadataCache.clear(); inboundMessages.clear(); mediaFiles.clear();
+    notificationGroup = null; groupMetadataCache.clear(); inboundMessages.clear();
     latestQr = false; pairingCode = ""; pairingExpiresAt = 0; pairingCodeRequested = false;
     await persistBotNumber(body.newBotNumber, body);
-    promoBot.onMainBotNumberChanged();
+    await promoBot.onMainBotNumberChanged();
     reconnectCount = 0; lastDisconnectCode = null; lastDisconnectAt = null;
     lastAckAt = null; lastSendAtIso = null; blocked = false; configurationFailed = false;
     switching = false;
@@ -493,7 +483,10 @@ app.post("/notification-pair", async (request, reply) => sessionMutex.runExclusi
       // An explicit admin action may replace only this bot's revoked credentials.
       await credsSaved;
       await (await usePostgresAuthState(BOT_NUMBER)).clearAuth();
-      blocked = false; latestQr = false;
+      blocked = false; latestQr = false; lastDisconnectCode = null;
+      await startWhatsApp();
+    } else if (!sock && !blocked) {
+      latestQr = false;
       await startWhatsApp();
     }
     for (let tries = 0; !latestQr && tries < 20; tries++) await new Promise(r => setTimeout(r, 250));
@@ -639,7 +632,10 @@ async function main(): Promise<void> {
   flushWelcomes();
   await app.listen({ port: PORT, host: "0.0.0.0" });
   logger.info({ port: PORT }, "HTTP server listening");
-  await startWhatsApp();
+  await startWhatsApp().catch((error) => {
+    logger.error({ type: error?.name }, "Initial WhatsApp start failed; scheduling reconnect");
+    scheduleReconnect(5_000);
+  });
   await promoBot.start().catch((error) => {
     logger.error({ error }, "Promo bot startup failed; main bot unaffected");
   });

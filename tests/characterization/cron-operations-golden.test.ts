@@ -137,7 +137,7 @@ const cases: {
   { name: "cleanup removes one stale WA inbox row", query: "?phase=cleanup", seed: () => {
     fx.sql.exec("INSERT INTO whatsapp_inbox_events(external_message_id,created_at) VALUES('old',datetime('now','-8 days')),('keep',datetime('now'))");
   }, expected: {
-    // Bounded Pixel sweeps (inputs + Telegram stashes) add 2 statements to maintenance.
+    // Bounded Pixel sweeps (2) + buyer auth prunes (3) add 5 statements over base maintenance.
     ok: true, ...SKELETON, whatsapp_rows_cleaned: 1, phase: "cleanup", query_budget_used: 21, ...TAIL,
   }, verify: () => {
     expect(setting("maintenance_cleanup_at")).toBeTruthy();

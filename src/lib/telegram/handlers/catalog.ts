@@ -39,7 +39,7 @@ import { productDisplayName } from "@/lib/i18n/product-name";
 import { notifyPaymentMaintenance } from "@/lib/telegram/payment-maintenance";
 import { needsEmailForVariant } from "@/lib/warung-rebahan/delivery-class";
 import { winnerForLoserProduct } from "@/lib/supplier-pairs";
-import { readTelegramCategories } from "@/lib/telegram/catalog-snapshot";
+import { readHomeTelegramCategories } from "@/lib/telegram/catalog-snapshot";
 import {
   clampQty, clearPendingAction, replaceWithPhoto, replaceWithText, runInBackground,
   sendOrReplaceCatalogPhoto, setPendingActionUnlessCreating, type ScreenSourceMeta,
@@ -120,7 +120,7 @@ export async function handleShowCatalogEdit(chatId: number, messageId: number, p
 export async function handleShowCategoriesEdit(chatId: number, messageId: number, page: number, from?: { id: number }, sourceMeta?: ScreenSourceMeta) {
   const [ctx, categories] = await Promise.all([
     tgCtx(from?.id ?? chatId),
-    readTelegramCategories(),
+    readHomeTelegramCategories(),
   ]);
   await sendOrReplaceCatalogPhoto({
     chatId,

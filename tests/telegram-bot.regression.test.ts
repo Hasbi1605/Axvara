@@ -131,10 +131,10 @@ describe("Telegram callback data", () => {
 });
 
 describe("Telegram keyboards", () => {
-  it("home keyboard places categories above View All Catalog, adds green Sosmed Pedia + Top Up Games row below it, and uses flag icons for Language", () => {
+  it("home groups premium apps, keeps guest shopping and exposes Wallet without listing categories", () => {
     const idEmpty = homeKeyboard("id");
     expect(idEmpty.inline_keyboard).toEqual([
-      [{ text: "🛍 Lihat Semua Katalog", callback_data: "catalog:0", style: "success" }],
+      [{ text: "🛍 Apps & Tools Premium", callback_data: "cats:0", style: "success" }],
       [
         { text: "📈 Sosmed Pedia", callback_data: "pdh", style: "success" },
         { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
@@ -143,6 +143,7 @@ describe("Telegram keyboards", () => {
         { text: "📦 Pesanan Saya", callback_data: "myorders", style: "primary" },
         { text: "💬 Bantuan", url: "https://t.me/axvara_support", style: "primary" },
       ],
+      [{ text: "👛 Wallet", callback_data: "wl:home" }],
       [
         { text: "🇮🇩 Bahasa", callback_data: "settings" },
         { text: "🌐 Web", url: "https://axvara.tech" },
@@ -151,15 +152,16 @@ describe("Telegram keyboards", () => {
 
     const enEmpty = homeKeyboard("en");
     expect(enEmpty.inline_keyboard).toEqual([
-      [{ text: "🛍 View All Catalog", callback_data: "catalog:0", style: "success" }],
+      [{ text: "🛍 Premium Apps & Tools", callback_data: "cats:0", style: "success" }],
       [
         { text: "📈 Social Media", callback_data: "pdh", style: "success" },
-        { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
+        { text: "🎮 Game Top-ups", callback_data: "gmh", style: "success" },
       ],
       [
         { text: "📦 My Orders", callback_data: "myorders", style: "primary" },
         { text: "💬 Help", url: "https://t.me/axvara_support", style: "primary" },
       ],
+      [{ text: "👛 Wallet", callback_data: "wl:home" }],
       [
         { text: "🇬🇧 Language", callback_data: "settings" },
         { text: "🌐 Web", url: "https://axvara.tech" },
@@ -173,60 +175,8 @@ describe("Telegram keyboards", () => {
       { id: 5, name: "Desain & Video", slug: "desain-video" },
       { id: 6, name: "Developer & Tools", slug: "developer-tools" },
     ];
-    const idWithCats = homeKeyboard("id", cats);
-    expect(idWithCats.inline_keyboard).toEqual([
-      [
-        { text: "🤖 AI & Chatbot", callback_data: "cat:1:0" },
-        { text: "🎬 Streaming & Hiburan", callback_data: "cat:2:0" },
-      ],
-      [
-        { text: "💼 Produktivitas & Office", callback_data: "cat:3:0" },
-        { text: "🎨 Desain & Video", callback_data: "cat:5:0" },
-      ],
-      [{ text: "🛠️ Developer & Tools", callback_data: "cat:6:0" }],
-      [{ text: "🛍 Lihat Semua Katalog", callback_data: "catalog:0", style: "success" }],
-      [
-        { text: "📈 Sosmed Pedia", callback_data: "pdh", style: "success" },
-        { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
-      ],
-      [
-        { text: "📦 Pesanan Saya", callback_data: "myorders", style: "primary" },
-        { text: "💬 Bantuan", url: "https://t.me/axvara_support", style: "primary" },
-      ],
-      [
-        { text: "🇮🇩 Bahasa", callback_data: "settings" },
-        { text: "🌐 Web", url: "https://axvara.tech" },
-      ],
-    ]);
-
-    const enWithCats = homeKeyboard("en", [
-      ...cats,
-      { id: 4, name: "Bundle Hemat", slug: "bundle-hemat" },
-      { id: 7, name: "Extra Cat", slug: "extra-cat" },
-    ]);
-    // Capped at 6 categories (3 rows) + View All Catalog + Sosmed/Games row + 2 utility rows = 7 rows total.
-    expect(enWithCats.inline_keyboard).toHaveLength(7);
-    expect(enWithCats.inline_keyboard.slice(0, 3)).toEqual([
-      [
-        { text: "🤖 AI & Chatbot", callback_data: "cat:1:0" },
-        { text: "🎬 Streaming & Entertainment", callback_data: "cat:2:0" },
-      ],
-      [
-        { text: "💼 Productivity & Office", callback_data: "cat:3:0" },
-        { text: "🎨 Design & Video", callback_data: "cat:5:0" },
-      ],
-      [
-        { text: "🛠️ Developer & Tools", callback_data: "cat:6:0" },
-        { text: "📦 Value Bundles", callback_data: "cat:4:0" },
-      ],
-    ]);
-    expect(enWithCats.inline_keyboard[3]).toEqual([
-      { text: "🛍 View All Catalog", callback_data: "catalog:0", style: "success" },
-    ]);
-    expect(enWithCats.inline_keyboard[4]).toEqual([
-      { text: "📈 Social Media", callback_data: "pdh", style: "success" },
-      { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
-    ]);
+    expect(categoriesKeyboard(cats).inline_keyboard.flat().filter(b=>b.callback_data?.startsWith("cat:")).map(b=>b.callback_data))
+      .toEqual(["cat:1:0","cat:2:0","cat:3:0","cat:5:0","cat:6:0"]);
 
     const snr = searchNoResultsKeyboard({ locale: "id" });
     const helpBtn = snr.inline_keyboard.flat().find((b) => b.text.includes("Bantuan"));

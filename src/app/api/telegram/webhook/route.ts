@@ -14,6 +14,8 @@ import { z } from "zod";
 import { queryFirst, execRun, isD1Mode } from "@/lib/db";
 import { sendMessage, answerCallbackQuery } from "@/lib/telegram/api";
 import { errorMessage } from "@/lib/telegram/messages";
+import { telegramSenderLocale } from "@/lib/telegram/preferences";
+import { privateWalletMessage } from "@/lib/i18n/wallet";
 import { isTransientWebhookError } from "@/lib/telegram/webhook-errors";
 import { constantTimeEqual } from "@/lib/security";
 import { markDone, runInBackground } from "@/lib/telegram/handlers/shared";
@@ -26,11 +28,12 @@ export const runtime = "edge";
 const MAX_BODY_SIZE = 64_000; // 64KB max
 
 // Zod schema for minimal Telegram update validation
+const senderSchema = z.object({ id: z.number(), first_name: z.string(), last_name: z.string().optional(), username: z.string().optional(), language_code: z.string().optional() });
 const TelegramUpdateSchema = z.object({
   update_id: z.number(),
   message: z.object({
     message_id: z.number(),
-    from: z.object({ id: z.number(), first_name: z.string(), last_name: z.string().optional(), username: z.string().optional() }).optional(),
+    from: senderSchema.optional(),
     chat: z.object({ id: z.number(), type: z.string() }),
     text: z.string().optional(),
     caption: z.string().optional(),
@@ -45,10 +48,10 @@ const TelegramUpdateSchema = z.object({
   }).passthrough().optional(),
   callback_query: z.object({
     id: z.string(),
-    from: z.object({ id: z.number(), first_name: z.string(), last_name: z.string().optional(), username: z.string().optional() }),
+    from: senderSchema,
     message: z.object({
       message_id: z.number(),
-      chat: z.object({ id: z.number() }),
+      chat: z.object({ id: z.number(), type: z.string().optional() }),
       text: z.string().optional(),
       caption: z.string().optional(),
       photo: z.array(z.object({ file_id: z.string() }).passthrough()).optional(),
@@ -99,17 +102,6 @@ function isProtectedCallbackMessage(msg: Record<string, unknown> | undefined): b
     }
   }
   return false;
-}
-
-/** Saved Telegram language of this user; unknown/unreadable -> "id" (default). */
-async function savedLocaleFor(userId: number | undefined): Promise<"id" | "en"> {
-  if (userId == null) return "id";
-  try {
-    const { readTgPreferences } = await import("@/lib/telegram/preferences");
-    return (await readTgPreferences(String(userId))).locale === "en" ? "en" : "id";
-  } catch {
-    return "id";
-  }
 }
 
 export async function POST(request: NextRequest) {
@@ -228,7 +220,7 @@ export async function POST(request: NextRequest) {
   // sign (review R7). Telegram group/supergroup/channel ids are negative;
   // a callback from a negative chat must follow the group path even though
   // there is no message.chat.type field to read.
-  const chatType = update.message?.chat.type ?? (typeof chatId === "number" && chatId < 0 ? "supergroup" : "private");
+  const chatType = update.message?.chat.type ?? update.callback_query?.message?.chat.type ?? (typeof chatId === "number" && chatId < 0 ? "supergroup" : "private");
   const isPrivateChat = chatType === "private";
 
   // Early non-alert callback ack immediately after dedup claim succeeds (before D1 user upsert/handlers).
@@ -284,7 +276,7 @@ export async function POST(request: NextRequest) {
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
           await sendMessage({
             chat_id: chatId,
-            text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await savedLocaleFor(from?.id) }),
+            text: cq.data.startsWith("wl:") ? privateWalletMessage(await telegramSenderLocale(from)) : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
             parse_mode: "HTML",
           });
         }
@@ -293,13 +285,14 @@ export async function POST(request: NextRequest) {
       }
       if (update.message?.text) {
         const groupText = update.message.text.trim().toLowerCase().split(/\s+/)[0].split("@")[0];
+        const walletIntent = groupText === "/saldo" || groupText === "/wallet" || (groupText === "/start" && /^wallet(?:_|$)/.test(msgTextRaw.split(/\s+/)[1] ?? ""));
         const purchaseIntents = ["/start", "/katalog", "/games", "/pedia", "/cari", "/search", "/orders", "/riwayat", "/pesanan", "/bantuan", "/help", "/garansi", "/bahasa", "/currency", "/settings"];
-        if (purchaseIntents.includes(groupText) || !groupText.startsWith("/")) {
+        if (walletIntent || purchaseIntents.includes(groupText) || !groupText.startsWith("/")) {
           const { SITE } = await import("@/lib/site");
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
           await sendMessage({
             chat_id: chatId,
-            text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await savedLocaleFor(from?.id) }),
+            text: walletIntent ? privateWalletMessage(await telegramSenderLocale(from)) : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
             parse_mode: "HTML",
           });
           await markDone(updateId);
@@ -332,6 +325,7 @@ export async function POST(request: NextRequest) {
       }
 
       const sourceMeta = {
+        chatType: cq.message?.chat.type,
         isPhoto: Boolean(cq.message?.photo && cq.message.photo.length > 0),
         isCatalogPhoto: isCatalogCallbackMessage(cq.message as Record<string, unknown> | undefined),
         isProtected: isProtectedCallbackMessage(cq.message as Record<string, unknown> | undefined),
@@ -339,7 +333,7 @@ export async function POST(request: NextRequest) {
       };
 
       if (cq.data === "soldout") {
-        await answerCallbackQuery(cq.id, (await savedLocaleFor(cq.from?.id)) === "en" ? "This variant is sold out." : "Varian ini sedang habis.", true);
+        await answerCallbackQuery(cq.id, (await telegramSenderLocale(cq.from)) === "en" ? "This variant is sold out." : "Varian ini sedang habis.", true);
       } else if (typeof cq.data === "string" && (cq.data === "lang:id" || cq.data === "lang:en" || cq.data.startsWith("lang:") || cq.data.startsWith("cur:") || cq.data.startsWith("fsub:"))) {
         await handleCallback(cq.data, cqChatId, messageId, cq.from, cq.id, sourceMeta);
       } else {
@@ -386,7 +380,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (chatId) {
-      try { await sendMessage({ chat_id: chatId, text: errorMessage(), parse_mode: "HTML" }); } catch { /* ok */ }
+      try { await sendMessage({ chat_id: chatId, text: errorMessage({ locale: await telegramSenderLocale(from) }), parse_mode: "HTML" }); } catch { /* ok */ }
     }
     if (transient) {
       return NextResponse.json({ ok: false, status: "error_retryable" }, { status: 500 });

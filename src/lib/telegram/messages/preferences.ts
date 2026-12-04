@@ -65,7 +65,7 @@ export function welcomeMessageLocalized(
       "⚡ Instant delivery · ✅ Live stock · 💬 24/7 support",
       `🛡 Warranty · 🔐 Secure payment · ${brandHtml("qriscode", "💳")} QRIS, VA, e-wallet, crypto`,
       "",
-      "<i>Pick a category below or type a product name</i> ⬇️",
+      "<i>Pick a menu below or type a product name</i> ⬇️",
     ].join("\n");
   }
   return [
@@ -75,7 +75,7 @@ export function welcomeMessageLocalized(
     "⚡ Kirim instan · ✅ Stok real-time · 💬 Support 24/7",
     `🛡 Bergaransi · 🔐 Pembayaran aman · ${brandHtml("qriscode", "💳")} QRIS, VA, e-wallet, crypto`,
     "",
-    "<i>Pilih kategori di bawah atau ketik nama produk</i> ⬇️",
+    "<i>Pilih menu di bawah atau ketik nama produk</i> ⬇️",
   ].join("\n");
 }
 

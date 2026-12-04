@@ -169,7 +169,7 @@ export function alreadyPendingMessage(orderCode: string, opts?: TgLocaleOpts): s
 
 export function errorMessage(opts?: TgLocaleOpts): string {
   if (opts?.locale === "en") {
-    return "<b>⚠️ Something went wrong</b>\nTry again or contact /bantuan.";
+    return "<b>⚠️ Something went wrong</b>\nTry again or send /help.";
   }
   return "<b>⚠️ Terjadi kesalahan</b>\nCoba lagi atau hubungi /bantuan.";
 }

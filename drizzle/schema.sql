@@ -2768,3 +2768,162 @@ CREATE INDEX IF NOT EXISTS idx_tpgd_group ON telegram_promo_group_deliveries(gro
 
 INSERT OR IGNORE INTO store_settings (key, value) VALUES
   ('telegram_group_promo_config', '{"enabled":true,"slots":{"morning":true,"games":true,"pedia":true,"evening":true},"minGapSec":60}');
+
+CREATE TABLE IF NOT EXISTS buyer_users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  whatsapp TEXT NOT NULL DEFAULT '',
+  referral_code TEXT NOT NULL UNIQUE,
+  referred_by_code TEXT,
+  pin_hash TEXT,
+  pin_failed_attempts INTEGER NOT NULL DEFAULT 0,
+  pin_locked_until TEXT,
+  notif_prefs_json TEXT NOT NULL DEFAULT '{"orders":true,"topup":true,"affiliate":true}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_buyer_users_email ON buyer_users(email);
+CREATE INDEX IF NOT EXISTS idx_buyer_users_referral ON buyer_users(referral_code);
+CREATE INDEX IF NOT EXISTS idx_buyer_users_referred_by ON buyer_users(referred_by_code);
+
+-- Durable buyer wallet. D1 is the sole balance source of truth.
+-- Buyer and Telegram identities are separate until an explicit link challenge
+-- is consumed from a private Telegram chat.
+CREATE TABLE IF NOT EXISTS wallet_accounts (
+  id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+  buyer_id TEXT UNIQUE REFERENCES buyer_users(id) ON DELETE RESTRICT,
+  telegram_user_id TEXT UNIQUE REFERENCES telegram_users(user_id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (buyer_id IS NOT NULL OR telegram_user_id IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
+  wallet_account_id TEXT NOT NULL REFERENCES wallet_accounts(id),
+  wallet_kind TEXT NOT NULL CHECK (wallet_kind IN ('shopping','affiliate')),
+  amount INTEGER NOT NULL CHECK (typeof(amount)='integer' AND amount != 0 AND amount BETWEEN -9007199254740991 AND 9007199254740991),
+  balance_after INTEGER NOT NULL CHECK (typeof(balance_after)='integer' AND balance_after BETWEEN 0 AND 9007199254740991),
+  reason TEXT NOT NULL,
+  reference TEXT,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_ledger_account_id ON wallet_ledger(wallet_account_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_wallet_ledger_pocket_id ON wallet_ledger(wallet_account_id, wallet_kind, id DESC);
+CREATE INDEX IF NOT EXISTS idx_wallet_ledger_reference
+  ON wallet_ledger(reference);
+
+-- Abort the entire posting on duplicate, even if retried after the funds were
+-- spent. The caller can then compare the committed receipt, not re-run effects.
+CREATE TRIGGER IF NOT EXISTS wallet_ledger_before_insert BEFORE INSERT ON wallet_ledger BEGIN
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM wallet_ledger WHERE idempotency_key=NEW.idempotency_key)
+      THEN RAISE(ABORT, 'wallet_duplicate_key')
+    WHEN NEW.id != -1 AND NEW.id <= COALESCE((SELECT MAX(id) FROM wallet_ledger), 0)
+      THEN RAISE(ABORT, 'wallet_ledger_immutable')
+    WHEN NEW.balance_after != NEW.amount + COALESCE((SELECT balance_after FROM wallet_ledger
+      WHERE wallet_account_id=NEW.wallet_account_id AND wallet_kind=NEW.wallet_kind ORDER BY id DESC LIMIT 1), 0)
+      THEN RAISE(ABORT, 'wallet_balance_mismatch')
+    WHEN NEW.balance_after < 0 THEN RAISE(ABORT, 'wallet_insufficient_funds')
+  END;
+END;
+CREATE TRIGGER IF NOT EXISTS wallet_ledger_no_update BEFORE UPDATE ON wallet_ledger BEGIN
+  SELECT RAISE(ABORT, 'wallet_ledger_immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS wallet_ledger_no_delete BEFORE DELETE ON wallet_ledger BEGIN
+  SELECT RAISE(ABORT, 'wallet_ledger_immutable');
+END;
+
+-- One invitation per private Telegram identity; a replacement invalidates the old one.
+CREATE TABLE IF NOT EXISTS wallet_link_requests (
+  telegram_user_id TEXT PRIMARY KEY NOT NULL REFERENCES telegram_users(user_id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wallet_link_challenges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  buyer_id TEXT NOT NULL REFERENCES buyer_users(id) ON DELETE CASCADE,
+  telegram_user_id TEXT NOT NULL REFERENCES telegram_users(user_id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_link_challenge_active
+  ON wallet_link_challenges(buyer_id, telegram_user_id, expires_at, used_at);
+CREATE INDEX IF NOT EXISTS idx_wallet_challenges_telegram ON wallet_link_challenges(telegram_user_id);
+
+-- Link and consume together. Never replace a linked identity or merge two
+-- existing wallets, even if both currently show zero funds.
+CREATE TRIGGER IF NOT EXISTS wallet_link_complete AFTER UPDATE OF used_at ON wallet_link_challenges
+WHEN OLD.used_at IS NULL AND NEW.used_at IS NOT NULL BEGIN
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM wallet_accounts WHERE
+    (buyer_id=NEW.buyer_id AND telegram_user_id IS NOT NULL) OR
+    (telegram_user_id=NEW.telegram_user_id AND buyer_id IS NOT NULL)) OR
+    (SELECT COUNT(*) FROM wallet_accounts WHERE buyer_id=NEW.buyer_id OR telegram_user_id=NEW.telegram_user_id)>1
+    THEN RAISE(ABORT,'wallet_link_conflict') END;
+  UPDATE wallet_accounts SET buyer_id=NEW.buyer_id,telegram_user_id=NEW.telegram_user_id
+    WHERE buyer_id=NEW.buyer_id OR telegram_user_id=NEW.telegram_user_id;
+  INSERT INTO wallet_accounts (buyer_id,telegram_user_id) SELECT NEW.buyer_id,NEW.telegram_user_id
+    WHERE NOT EXISTS (SELECT 1 FROM wallet_accounts WHERE buyer_id=NEW.buyer_id);
+END;
+
+CREATE TABLE IF NOT EXISTS wallet_withdrawals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  wallet_account_id TEXT NOT NULL REFERENCES wallet_accounts(id),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  channel TEXT NOT NULL,
+  account_number TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','paid','rejected','cancelled')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_account
+  ON wallet_withdrawals(wallet_account_id, created_at DESC);
+-- A pending top-up is a payment order, not merchandise. Bind its owner and
+-- face value before calling a provider. Reused callbacks keep the same intent.
+CREATE TABLE IF NOT EXISTS wallet_topups (
+  order_code TEXT PRIMARY KEY NOT NULL REFERENCES orders(code) ON DELETE RESTRICT,
+  wallet_account_id TEXT NOT NULL REFERENCES wallet_accounts(id) ON DELETE RESTRICT,
+  amount INTEGER NOT NULL CHECK (amount IN (10000,25000,50000,100000,250000,500000)),
+  method TEXT NOT NULL CHECK (method IN ('qris','crypto')),
+  intent TEXT NOT NULL,
+  UNIQUE(wallet_account_id,intent)
+);
+CREATE TRIGGER IF NOT EXISTS wallet_topup_no_rebind BEFORE UPDATE ON wallet_topups BEGIN
+  SELECT RAISE(ABORT,'wallet_topup_immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS wallet_topup_no_delete BEFORE DELETE ON wallet_topups BEGIN
+  SELECT RAISE(ABORT,'wallet_topup_immutable');
+END;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_one_pending_topup ON orders(telegram_user_id)
+  WHERE order_kind='wallet_topup' AND status='pending';
+
+-- Runs within the existing verified payment batch. A manual flip with no paid
+-- provider transaction or missing owner aborts rather than creating funds.
+CREATE TRIGGER IF NOT EXISTS wallet_settle_topup AFTER UPDATE OF payment_status ON orders
+WHEN NEW.order_kind='wallet_topup' AND NEW.payment_status='paid' AND OLD.payment_status!='paid' BEGIN
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM operation_guards WHERE operation_id GLOB NEW.code||':payment:paid:*:event')
+    THEN RAISE(ABORT,'wallet_topup_not_verified') END;
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM wallet_topups w
+    JOIN wallet_accounts a ON a.id=w.wallet_account_id JOIN payment_transactions p ON p.order_code=w.order_code
+    WHERE w.order_code=NEW.code AND a.buyer_id IS NOT NULL AND a.telegram_user_id=NEW.telegram_user_id
+    AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid' AND
+    ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider='nowpayments')))
+    THEN RAISE(ABORT,'wallet_topup_not_verified') END;
+  INSERT INTO wallet_ledger(wallet_account_id,wallet_kind,amount,balance_after,reason,reference,idempotency_key)
+    SELECT w.wallet_account_id,'shopping',w.amount, w.amount+COALESCE((SELECT balance_after FROM wallet_ledger
+      WHERE wallet_account_id=w.wallet_account_id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1),0),
+      'topup_'||w.method,w.order_code,'wallet:topup:'||w.order_code FROM wallet_topups w WHERE w.order_code=NEW.code;
+END;
+
+-- Also covers recovery/repair jobs that look for paid orders without jobs.
+CREATE TRIGGER IF NOT EXISTS wallet_skip_merch_fulfillment BEFORE INSERT ON fulfillment_jobs
+WHEN EXISTS (SELECT 1 FROM wallet_topups WHERE order_code=NEW.order_code) BEGIN
+  SELECT RAISE(IGNORE);
+END;

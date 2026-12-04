@@ -1,5 +1,9 @@
 # Aturan agent — Pembayaran (GoPay, KlikQRIS, NOWPayments, maintenance)
 
+## Isi Saldo dari Wallet Telegram — 4 Desember 2026 (lokal)
+
+Wallet bukan syarat untuk belanja sebagai tamu. Buat top-up hanya sesudah penautan privat, sebelum POST provider ikat `order_kind='wallet_topup'` dengan pemilik D1 dan nominal pokok IDR. Rail bot: QRIS aktif atau NOWPayments USDT BSC, bukan Sekalipay gateway atau Stars. Gunakan tagihan yang sama untuk replay. Kredit terjadi bersama transisi paid yang memverifikasi event; jangan menambah saldo dari browser, konfirmasi manual tanpa event, atau job fulfillment. Jangan jadikan top-up sebagai order pengiriman barang. Pengujian dengan fixture lokal, bukan panggilan live.
+
 ## Keputusan owner & hardening pembayaran Wave P0 — 1 Desember 2026 (lokal → publikasi via CI)
 
 - **Sekalipay gateway `buyer_cancel` (Opsi B — keputusan owner):** pembeli VA/e-wallet tetap diizinkan membatalkan pesanan selama status belum lunas/belum ada penanda pemeriksaan (`last_error`/`paid_at`), konsisten dengan UX QRIS. Jangan memblokir tombol Batal hanya karena `gateway_fee_consented_at` sudah terisi; bila pembayaran susulan tetap masuk setelah batal, jalur rekonsiliasi/callback yang ada menahannya aman di `sekalipay_gateway_late_manual_review`.

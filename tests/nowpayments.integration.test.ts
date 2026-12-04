@@ -47,6 +47,35 @@ vi.mock("@/lib/pedia/dispatch", () => ({ processPediaPaidOrders: mocks.pedia }))
 vi.mock("@/lib/auth", async (original) => ({ ...(await original<object>()), requireAdmin: vi.fn(async () => ({ email: "fixture@example.test" })) }));
 
 const A = "AXV-20261103-AAAAAAA1";
+it("a finished USDT BSC top-up credits whole IDR, not coin units or the provider surcharge", async()=>{
+  const {getOrCreateWalletTopup}=await import("@/lib/wallet/topups");
+  const {readBuyerWallet}=await import("@/lib/wallet/link");
+  const {createDatabaseAccess}=await import("@/lib/db-access");
+  fixture.sql.exec(`INSERT INTO telegram_users(user_id,chat_id) VALUES ('111','111');
+    INSERT INTO buyer_users(id,email,name,referral_code,created_at,updated_at) VALUES('buyer','qa@example.test','QA','qa',datetime('now'),datetime('now'));
+    INSERT INTO wallet_accounts(buyer_id,telegram_user_id) VALUES('buyer','111');`);
+  const now=new Date().toISOString();
+  fixture.sql.prepare(`INSERT OR REPLACE INTO crypto_market_snapshot(id,fx_rate_text,fx_source,fx_effective_at,coins_json,coins_refreshed_at)
+    VALUES(1,'16000','nowpayments-estimate',?,'[{"ticker":"usdtbsc","min_usd_text":"1"}]',?)`).run(now,now);
+  const original=globalThis.fetch;let code="";
+  vi.stubGlobal("__np_estimate_from","usd");
+  vi.stubGlobal("fetch",vi.fn(async(url:string|URL|Request,init?:RequestInit)=>{
+    if(String(url).endsWith("/v1/payment") && init?.method==="POST") {
+      posts++;const body=JSON.parse(String(init.body));code=body.order_id;
+      expect(body).toMatchObject({price_amount:"15.87",price_currency:"usd",pay_currency:"usdtbsc",is_fixed_rate:false});
+      return Response.json(invoice(code,"test-123",{price_currency:"usd",price_amount:"15.87",is_fixed_rate:false,is_fee_paid_by_user:false}));
+    }
+    if(String(url).endsWith("/payment/test-123")) return Response.json(statusRow(code,"test-123",{price_amount:"15.87",price_currency:"usd"}));
+    return original(url,init);
+  }));
+  const db=createDatabaseAccess(fixture.db),tg={kind:"telegram",id:"111",chatId:"111"} as const;
+  const bill=await getOrCreateWalletTopup(db,tg,250000,"crypto","1122334455667788");
+  expect(bill).toMatchObject({code,amount:250000,tx_status:"pending",pay_currency:"usdtbsc"});
+  expect((await readBuyerWallet(db,"buyer")).shopping).toBe(0);
+  expect(await reconcileNowpaymentsPayment(bill.code)).toBe("paid");expect(await reconcileNowpaymentsPayment(bill.code)).toBe("already_paid");
+  expect(await readBuyerWallet(db,"buyer")).toMatchObject({shopping:250000,affiliate:0,history:[{reference:code,amount:250000}]});
+  expect(posts).toBe(1);expect(mocks.ensure).not.toHaveBeenCalled();
+});
 let fixture: ReturnType<typeof createD1Fixture>;
 let remote: Map<string, Record<string, unknown>>;
 let posts: number;

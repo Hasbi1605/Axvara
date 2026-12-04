@@ -91,7 +91,11 @@ pdp-mobile-375.png
 .storebat-credentials*
 .mirai-credentials*
 
+# IrvanKede SMM reseller credentials (local only, 2026-12-02)
+.irvankede-credentials*
+
 # tg-userbot (Telegram userbot service)
 tg-userbot/node_modules
 *.session
 session.string
+.clerk/

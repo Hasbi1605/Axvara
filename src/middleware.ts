@@ -1,13 +1,88 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, type NextFetchEvent, type NextMiddleware, type NextRequest } from "next/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
+import { isSecureForRequest } from "@/lib/auth";
+import { LOCALE_COOKIE, preferenceCookie } from "@/lib/i18n/locale";
+import {
+  buildReferralCookie,
+  getClerkFrontendApiOrigin,
+  getClerkPublishableKey,
+  isBuyerAccountEnabled,
+  isClerkConfigured,
+  safeBuyerRedirectPath,
+  sanitizeReferralCode,
+} from "@/lib/buyer-account/config";
 
 const PEDIA_HOST = (process.env.PEDIA_HOST || "pedia.axvara.tech").toLowerCase();
 const GAMES_HOST = (process.env.GAMES_HOST || "games.axvara.tech").toLowerCase();
 
-export async function middleware(req: NextRequest) {
-  return securityHeaders(await routeRequest(req), req);
+let cachedClerkMiddleware: NextMiddleware | null = null;
+
+function getBuyerClerkMiddleware(): NextMiddleware {
+  if (!cachedClerkMiddleware) {
+    cachedClerkMiddleware = clerkMiddleware(
+      async (auth, request) => {
+        const p = request.nextUrl.pathname;
+        if (
+          p.startsWith("/api/") &&
+          ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)
+        ) {
+          const origin = request.headers.get("origin");
+          const h = request.headers.get("host");
+          if (origin && h) {
+            try {
+              if (new URL(origin).host !== h) {
+                return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
+              }
+            } catch {
+              return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+            }
+          }
+          const fetchSite = request.headers.get("sec-fetch-site");
+          if (fetchSite && !["same-origin", "none"].includes(fetchSite)) {
+            return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
+          }
+        }
+
+        if (p === "/akun" || p.startsWith("/akun/")) {
+          const { userId } = await auth();
+          if (!userId) {
+            const loginUrl = request.nextUrl.clone();
+            const reqHost = request.headers.get("host");
+            if (reqHost) loginUrl.host = reqHost;
+            loginUrl.pathname = "/masuk";
+            loginUrl.search = "";
+            loginUrl.searchParams.set(
+              "redirect_url",
+              safeBuyerRedirectPath(`${p}${request.nextUrl.search}`),
+            );
+            return NextResponse.redirect(loginUrl, 307);
+          }
+        }
+
+        const res = NextResponse.next();
+        if (p === "/daftar" || p.startsWith("/daftar/")) {
+          const ref = sanitizeReferralCode(request.nextUrl.searchParams.get("ref"));
+          if (ref) {
+            res.headers.set("Set-Cookie", buildReferralCookie(ref, isSecureForRequest(request)));
+          }
+        }
+        return res;
+      },
+      () => ({
+        publishableKey: getClerkPublishableKey(),
+        signInUrl: "/masuk",
+        signUpUrl: "/daftar",
+      }),
+    );
+  }
+  return cachedClerkMiddleware;
 }
 
-async function routeRequest(req: NextRequest) {
+export async function middleware(req: NextRequest, event?: NextFetchEvent) {
+  return securityHeaders(await routeRequest(req, event), req);
+}
+
+async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
   const host = (req.headers.get("host") || "").toLowerCase().split(":")[0] || "";
   const path = req.nextUrl.pathname;
   if (process.env.NODE_ENV === "production" && (path === "/admin" || path.startsWith("/admin/")) && host !== "axvara.tech") {
@@ -23,6 +98,78 @@ async function routeRequest(req: NextRequest) {
   // Paid plan: Free-tier D1 daily-quota probe removed from middleware hot path.
   // Keep /maintenance outside Pedia/Games subdomain rewrites.
   if (path === "/maintenance") return NextResponse.next();
+
+  // Buyer Console & Clerk auth fail-closed gate (before subdomain rewrites).
+  const isAccountApi = path === "/api/account" || path.startsWith("/api/account/");
+  const isAccountAuthPage =
+    path === "/masuk" ||
+    path.startsWith("/masuk/") ||
+    path === "/daftar" ||
+    path.startsWith("/daftar/");
+  const isAccountConsolePage = path === "/akun" || path.startsWith("/akun/");
+  if (isAccountApi || isAccountAuthPage || isAccountConsolePage) {
+    if (!isBuyerAccountEnabled()) {
+      return isAccountApi
+        ? NextResponse.json({ error: "not_found" }, { status: 404 })
+        : new NextResponse("Not Found", { status: 404 });
+    }
+    // A fresh browser starts in the bot's language, including the login redirect.
+    // An explicit web preference wins. The hint is never part of account approval.
+    if ((process.env.NODE_ENV !== "production" || isClerkConfigured()) && req.method === "GET" && path === "/akun/telegram" && req.nextUrl.searchParams.has("lang")) {
+      const clean = req.nextUrl.clone();
+      const hint = clean.searchParams.get("lang");
+      clean.searchParams.delete("lang");
+      const res = NextResponse.redirect(clean, 307);
+      res.headers.set("Cache-Control", "no-store");
+      const saved = req.cookies.get(LOCALE_COOKIE)?.value;
+      if ((hint === "id" || hint === "en") && saved !== "id" && saved !== "en") {
+        res.headers.append("Set-Cookie", preferenceCookie(LOCALE_COOKIE, hint, isSecureForRequest(req)));
+      }
+      return res;
+    }
+    if (!isClerkConfigured()) {
+      if (process.env.NODE_ENV === "production") {
+        return isAccountApi
+          ? NextResponse.json({ error: "service_unavailable" }, { status: 503 })
+          : new NextResponse("Service Unavailable", { status: 503 });
+      }
+      if (isAccountApi) {
+        return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (isAccountConsolePage) {
+        const loginUrl = req.nextUrl.clone();
+        const reqHost = req.headers.get("host");
+        if (reqHost) loginUrl.host = reqHost;
+        loginUrl.pathname = "/masuk";
+        loginUrl.search = "";
+        loginUrl.searchParams.set(
+          "redirect_url",
+          safeBuyerRedirectPath(`${path}${req.nextUrl.search}`),
+        );
+        return NextResponse.redirect(loginUrl, 307);
+      }
+      return NextResponse.next();
+    }
+    const syntheticEvent =
+      event ?? ({ waitUntil: () => {} } as unknown as NextFetchEvent);
+    const mwRes = await getBuyerClerkMiddleware()(req, syntheticEvent);
+    if (mwRes) {
+      const rewrite = mwRes.headers.get("x-middleware-rewrite");
+      if (rewrite && !mwRes.headers.has("location")) {
+        try {
+          const target = new URL(rewrite, req.url);
+          if (target.pathname === path && target.search === req.nextUrl.search) {
+            mwRes.headers.delete("x-middleware-rewrite");
+            mwRes.headers.set("x-middleware-next", "1");
+          }
+        } catch {
+          /* keep original header */
+        }
+      }
+      return mwRes;
+    }
+    return NextResponse.next();
+  }
 
   const gamesPath = path === "/games" || path.startsWith("/games/");
   if (host !== GAMES_HOST && gamesPath && host !== "localhost" && !host.startsWith("127.")) {
@@ -88,10 +235,22 @@ function securityHeaders(res: Response, req: NextRequest) {
   // allowlist server. Izinkan HANYA path produk tersebut di CSP publik;
   // host/path lain tetap diblokir dan CSP admin tidak diubah.
   const YOUTUBE_FRAME = "frame-src https://www.youtube-nocookie.com;";
-  const isAdmin = req.nextUrl.pathname.startsWith("/admin") || req.nextUrl.pathname.startsWith("/api/admin");
+  const pathname = req.nextUrl.pathname;
+  const isAdmin = pathname.startsWith("/admin") || pathname.startsWith("/api/admin");
+  const isBuyerClerkRoute =
+    pathname === "/masuk" ||
+    pathname.startsWith("/masuk/") ||
+    pathname === "/daftar" ||
+    pathname.startsWith("/daftar/") ||
+    pathname === "/akun" ||
+    pathname.startsWith("/akun/");
+  const clerkOrigin = isBuyerClerkRoute ? getClerkFrontendApiOrigin() : null;
+  const clerkHostToken = clerkOrigin ? ` ${clerkOrigin}` : "";
   const csp = isAdmin
     ? `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval}; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com data:; font-src 'self' data:; connect-src 'self'; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
-    : `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
+    : isBuyerClerkRoute
+      ? `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com${clerkHostToken} https://challenges.cloudflare.com https://*.protect.clerk.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos https://img.clerk.com data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com${clerkHostToken} https://*.protect.clerk.com:* https://clerk-telemetry.com; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.protect.clerk.com${clerkHostToken}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'${clerkHostToken}`
+      : `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
 
   if (!res.headers.has("Content-Security-Policy")) res.headers.set("Content-Security-Policy", csp);
   res.headers.set("X-Frame-Options", "DENY");

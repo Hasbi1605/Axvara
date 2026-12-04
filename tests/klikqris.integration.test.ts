@@ -73,7 +73,47 @@ async function hook(overrides:Record<string,unknown>={},code=A){
 }
 const posts=()=>fetchMock.mock.calls.filter(([url])=>String(url).endsWith("/create")).length;
 
+it("only a linked buyer can top up: repeated taps share one invoice, verified payment credits the IDR face value once in both channels", async()=>{
+ const {getOrCreateWalletTopup,getPendingWalletTopup}=await import("@/lib/wallet/topups");
+ const {issueWalletLinkRequest,authorizeWalletLink,consumeWalletLink,readBuyerWallet,readLinkedTelegramWallet}=await import("@/lib/wallet/link");
+ const {transitionPendingPaymentToPaid}=await import("@/lib/db/orders-transition");
+ const db=createDatabaseAccess(fixture.db),tg={kind:"telegram",id:"111",chatId:"111"} as const;
+ const buy=()=>getOrCreateWalletTopup(db,tg,25000,"qris","0123456789abcdef");
+ fixture.sql.exec(`INSERT INTO telegram_users(user_id,chat_id) VALUES ('111','111');
+ INSERT INTO buyer_users(id,email,name,referral_code,created_at,updated_at) VALUES('buyer','qa@example.test','QA','qa',datetime('now'),datetime('now'))`);
+ await expect(buy()).rejects.toThrow("wallet_not_linked");expect(posts()).toBe(0);
+ await consumeWalletLink(db,tg,await authorizeWalletLink(db,await issueWalletLinkRequest(db,tg),"buyer"));
+ const [first,second]=await Promise.all([buy(),buy()]);expect(first.code).toBe(second.code);expect(posts()).toBe(1);
+ expect(await getPendingWalletTopup(db,tg)).toMatchObject({code:first.code,amount:25000,payable_amount:25089,tx_status:"pending"});
+ expect(await readBuyerWallet(db,"buyer")).toMatchObject({shopping:0,history:[]});
+ expect(await transitionPendingPaymentToPaid(first.code)).toBe(false); // no verified provider event
+ paid(first.code);fixture.control.fail=sql=>sql.startsWith("UPDATE dana_webhook_events") && sql.includes("status='matched'");
+ await expect(reconcileKlikQrisPayment(first.code)).rejects.toThrow();fixture.control.fail=null;
+ expect(tx(first.code).status).toBe("pending");expect((await readBuyerWallet(db,"buyer")).history).toEqual([]);
+ expect(await reconcileKlikQrisPayment(first.code)).toBe("paid");expect(await reconcileKlikQrisPayment(first.code)).toBe("already_paid");
+ expect(await getPendingWalletTopup(db,tg)).toBeNull();expect((await buy()).payment_status).toBe("paid");expect(posts()).toBe(1);
+ const view=await readBuyerWallet(db,"buyer");expect(view).toMatchObject({shopping:25000,affiliate:0,history:[{reference:first.code,amount:25000}]});
+ expect(await readLinkedTelegramWallet(db,tg)).toEqual(view);expect(fixture.sql.prepare("SELECT * FROM fulfillment_jobs").all()).toEqual([]);
+ expect(mocks.ensure).not.toHaveBeenCalled();expect(mocks.skCreate).not.toHaveBeenCalled();
+ await checkout(A);paid(A);expect(await reconcileKlikQrisPayment(A)).toBe("paid");expect(await readBuyerWallet(db,"buyer")).toEqual(view);
+});
+
 describe("Paid background payment recovery",()=>{
+ it("recovers an ambiguous Wallet invoice via owner-only GET, then settles once without a second create",async()=>{
+   const {getOrCreateWalletTopup,refreshWalletTopup}=await import("@/lib/wallet/topups");
+   const db=createDatabaseAccess(fixture.db),tg={kind:"telegram",id:"111",chatId:"111"} as const;
+   fixture.sql.exec(`INSERT INTO telegram_users(user_id,chat_id) VALUES('111','111');
+     INSERT INTO buyer_users(id,email,name,referral_code,created_at,updated_at) VALUES('buyer','qa@example.test','QA','qa',datetime('now'),datetime('now'));
+     INSERT INTO wallet_accounts(buyer_id,telegram_user_id) VALUES('buyer','111')`);
+   failCreateAfterSave=true;const buy=()=>getOrCreateWalletTopup(db,tg,10000,"qris","0123456789abcdef");
+   const bill=await buy();expect(bill.tx_status).toBe("initializing");expect((await buy()).code).toBe(bill.code);
+   expect(await refreshWalletTopup(db,{kind:"telegram",id:"222",chatId:"222"},bill.code)).toBeNull();
+   expect(fetchMock).toHaveBeenCalledTimes(1);failCreateAfterSave=false;
+   expect(await refreshWalletTopup(db,tg,bill.code)).toMatchObject({tx_status:"pending",payable_amount:10089});
+   paid(bill.code);fixture.sql.exec("UPDATE payment_transactions SET last_checked_at=datetime('now','-1 minute')");
+   expect((await refreshWalletTopup(db,tg,bill.code))?.payment_status).toBe("paid");expect(posts()).toBe(1);
+   expect(fixture.sql.prepare("SELECT amount FROM wallet_ledger").all()).toEqual([{amount:10000}]);
+ });
  it("active shared reconcile enqueues only its paid winner, not callback/poller replay",async()=>{
   await checkout();paid();mocks.pages=true;mocks.queue.mockClear();
   fixture.sql.prepare("INSERT INTO store_settings(key,value) VALUES('queue_fulfillment_mode','active')").run();

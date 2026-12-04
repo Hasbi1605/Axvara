@@ -24,7 +24,6 @@ import {
   readTgPreferences, saveTgLocaleChoice, saveTgLocaleOnly, isValidTgLocale,
 } from "@/lib/telegram/preferences";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
-import { readHomeTelegramCategories } from "@/lib/telegram/catalog-snapshot";
 import { clearPendingAction, replaceWithText, sendTgHome, setPendingActionUnlessCreating, type ScreenSourceMeta } from "./shared";
 import {
   handleShowCatalogEdit, handleShowCategoriesEdit, handleShowProducts,
@@ -66,11 +65,16 @@ export async function handleCallback(
   data: string,
   chatId: number,
   messageId: number,
-  from: { id: number; first_name: string; username?: string },
+  from: { id: number; first_name: string; username?: string; language_code?: string },
   callbackId?: string,
   sourceMeta?: ScreenSourceMeta,
 ) {
   const { action, params } = parseCallback(data);
+  if (action === "wl") {
+    const { handleWalletScreen } = await import("./wallet");
+    await handleWalletScreen(params,chatId,from,sourceMeta?.chatType,messageId,sourceMeta);
+    return;
+  }
   const answer = async (text?: string, alert = false) => {
     if (callbackId) await answerCallbackQuery(callbackId, text, alert);
   };
@@ -238,15 +242,12 @@ export async function handleCallback(
           sourceMeta,
         });
       } else {
-        const [{ welcomeMessageLocalized }, categories] = await Promise.all([
-          import("@/lib/telegram/messages/preferences"),
-          readHomeTelegramCategories().catch(() => []),
-        ]);
+        const { welcomeMessageLocalized } = await import("@/lib/telegram/messages/preferences");
         await safeEditOrSend({
           chat_id: chatId, message_id: messageId,
           text: welcomeMessageLocalized(savedLocale, from.first_name),
           parse_mode: "HTML",
-          reply_markup: homeKeyboard(savedLocale, categories),
+          reply_markup: homeKeyboard(savedLocale),
         });
       }
       if (payload) {
@@ -392,10 +393,9 @@ export async function handleCallback(
           await clearPendingAction(from);
         }
       }
-      const [{ welcomeMessageLocalized: homeWelcome }, homeCtx, categories] = await Promise.all([
+      const [{ welcomeMessageLocalized: homeWelcome }, homeCtx] = await Promise.all([
         import("@/lib/telegram/messages/preferences"),
         tgCtxFor(from.id),
-        readHomeTelegramCategories().catch(() => []),
       ]);
       if (sourceMeta?.isPhoto || sourceMeta?.isProtected || !messageId) {
         await sendTgHome({
@@ -405,7 +405,6 @@ export async function handleCallback(
           userId: from.id,
           replaceMessageId: messageId,
           sourceMeta,
-          categories,
           ctx: homeCtx,
         });
         break;
@@ -414,7 +413,7 @@ export async function handleCallback(
         chat_id: chatId, message_id: messageId,
         text: homeWelcome(homeCtx.locale, from.first_name),
         parse_mode: "HTML",
-        reply_markup: homeKeyboard(homeCtx.locale, categories),
+        reply_markup: homeKeyboard(homeCtx.locale),
       }, sourceMeta);
       break;
     }

@@ -1,4 +1,5 @@
 import { MARKET_INVOICE } from "@/lib/refund/calculate";
+import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
 import { MAX_UNIQUE_UNITS_PER_ORDER } from "@/lib/fulfillment/units";
 // src/lib/telegram/keyboards.ts — Premium UX inline keyboards
 // Patterns: ≤3 buttons per row, verbs on buttons, consistent back/home placement,
@@ -290,7 +291,6 @@ export function canonicalMenuLabel(text: string): string {
 
 export type TelegramCategoryItem = { id: number; name: string; slug?: string | null };
 
-const HOME_MAX_CATEGORIES = 6;
 
 // Category icon mapping — taksonomi 6 kategori (migrasi 0046).
 // Kunci slug & nama lama dipertahankan agar fixture/data pra-migrasi tetap berikon.
@@ -361,23 +361,20 @@ function buildCategoryGridRows(
 
 export function homeKeyboard(
   locale: "id" | "en" = "id",
-  categories: TelegramCategoryItem[] = [],
-  _ctx?: TgPriceCtx,
 ): InlineKeyboardMarkup {
   const en = locale === "en";
-  const categoryRows = buildCategoryGridRows(categories.slice(0, HOME_MAX_CATEGORIES), locale);
   return {
     inline_keyboard: [
-      ...categoryRows,
-      [{ text: en ? "🛍 View All Catalog" : "🛍 Lihat Semua Katalog", callback_data: cb.catalog(), style: "success" }],
+      [{ text: en ? "🛍 Premium Apps & Tools" : "🛍 Apps & Tools Premium", callback_data: cb.categories(), style: "success" }],
       [
         { text: en ? "📈 Social Media" : "📈 Sosmed Pedia", callback_data: cb.pediaHome(), style: "success" },
-        { text: "🎮 Top Up Games", callback_data: cb.gamesHome(), style: "success" },
+        { text: en ? "🎮 Game Top-ups" : "🎮 Top Up Games", callback_data: cb.gamesHome(), style: "success" },
       ],
       [
         { text: en ? "📦 My Orders" : "📦 Pesanan Saya", callback_data: cb.myOrders(), style: "primary" },
         { text: en ? "💬 Help" : "💬 Bantuan", url: TG_SUPPORT_URL, style: "primary" },
       ],
+      ...(isBuyerAccountEnabled() ? [[{ text: "👛 Wallet", callback_data: "wl:home" }]] : []),
       [
         { text: en ? "🇬🇧 Language" : "🇮🇩 Bahasa", callback_data: cb.settings() },
         { text: "🌐 Web", url: SITE.webUrl },

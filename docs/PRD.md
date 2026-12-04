@@ -1,5 +1,26 @@
 # PRD — AXVARA
 
+## Wallet Telegram dan Console — 4 Desember 2026 (lokal, belum dirilis)
+
+**Bahasa pembeli:** menu dan Wallet tersedia dalam Bahasa Indonesia dan English, termasuk saat Wallet nonaktif, undangan kedaluwarsa, dan perintah berasal dari grup. `/saldo` dan `/wallet` membuka fitur yang sama. Saat pembeli pertama kali membuka undangan di browser, login dan penautan mengikuti bahasa bot kecuali sudah ada pilihan bahasa web. Mengganti bahasa tidak mengubah mata uang atau nilai saldo Wallet.
+
+Saldo Belanja dan Saldo Affiliate dicatat dalam rupiah bulat. Permintaan ulang untuk transaksi yang sama tidak menambah atau memotong saldo lagi. Bila dua pembayaran bersamaan melampaui saldo, hanya pembayaran yang dananya cukup boleh tercatat. Identitas Clerk dan Telegram tetap terpisah meskipun kontaknya sama.
+
+- **Belanja sebagai tamu tetap tersedia.** Dari beranda Telegram, **Apps & Tools Premium** membuka kategori produk. Sosmed Pedia, Top Up Games dan Pesanan Saya tidak memerlukan penautan Wallet.
+- **Penautan hanya untuk menyimpan uang.** Di chat pribadi, pilih **Wallet → Hubungkan akun**, masuk atau daftar di web, periksa email AXVARA dan identitas Telegram, lalu konfirmasi kembali di chat asal. Membuka tautan saja tidak cukup. Tidak ada penggabungan dua dompet atau penggantian identitas otomatis.
+- **Isi Saldo** dilakukan di bot, tanpa login web lagi. Pilih nominal Rp10.000, Rp25.000, Rp50.000, Rp100.000, Rp250.000 atau Rp500.000; bayar lewat QRIS atau Crypto (USDT di BSC, sesuai ketersediaan). Aset yang masuk selalu rupiah di Saldo Belanja. Biaya/kode unik bukan saldo; tagihan pending, kedaluwarsa, atau pembelian produk biasa tidak mengkredit Wallet.
+- **Satu mutasi, dua tampilan.** Bot dan `/akun/saldo` membaca dua saldo dan 20 mutasi terakhir dari D1 yang sama. `/akun/topup` mengarahkan ke bot dan tidak menyediakan tombol untuk menyatakan pembayaran lunas. Pembayaran produk dari saldo, refund ke saldo, pemindahan Affiliate, dan penarikan belum terintegrasi. Flag produksi tetap `BUYER_ACCOUNT_ENABLED=false`.
+
+## Pratinjau lokal akun pembeli — 3 Desember 2026
+
+Catatan historis: simulasi saldo, metode top-up web dan penautan Telegram di bawah ini bukan kontrak Wallet aktif; lihat bagian 4 Desember di atas.
+
+- Pembeli dapat memilih tema terang atau gelap dan bahasa Indonesia atau Inggris sejak halaman masuk (`/masuk`, `/daftar`) maupun seluruh tujuh halaman akun (`/akun`, `/akun/pesanan`, `/akun/saldo`, `/akun/topup`, `/akun/affiliate`, `/akun/keamanan`, `/akun/pengaturan`). Kedua pilihan bertahan saat memuat ulang. Menu profil memberi akses ke pengaturan, keamanan, dan keluar.
+- Pembeli yang pernah checkout sebagai tamu dapat menautkan pesanan dari halaman Pengaturan (memasukkan nomor invoice `AXV/AXG/AXP` dan email/WhatsApp checkout) dan memeriksa syarat penghapusan akun (Saldo Belanja Rp0, Saldo Affiliate Rp0, tanpa pesanan aktif) serta mengeluarkan sesi perangkat lain.
+- Daftar pesanan mendukung 11 status transaksi penuh (`menunggu_bayar`, `pembayaran_diperiksa`, `diproses`, `terkirim`, `sebagian`, `perlu_bantuan`, `gagal`, `dibatalkan`, `kedaluwarsa`, `refund_diproses`, `dikembalikan`), pencarian invoice/produk dari topbar, filter status/lini, kartu mobile, detail resi per status (termasuk pembatalan pesanan belum dibayar, salin invoice, dan tautan refund ke mutasi).
+- Top up mengisi Saldo Belanja dengan empat grup metode dari katalog Market (QRIS, 10 Virtual Account, 5 E-Wallet, dan 10 aset Crypto pada 23 jaringan) yang awalnya tertutup dan otomatis menghapus pilihan tersembunyi saat grup ditutup atau ditukar. Biaya layanan dihitung untuk seluruh nominal valid (`Rp10.000–Rp100.000.000`), invoice aktif menampilkan QR SVG lokal (QRIS/Crypto), nomor VA atau instruksi e-wallet beserta hitung mundur 15 menit, cek status pembayaran hingga lunas (langsung menambah Saldo Belanja dan riwayat mutasi), serta pembatalan atau kedaluwarsa. Dari halaman Saldo & Mutasi, pemindahan dari Affiliate ke Belanja, formulir penarikan Saldo Affiliate lengkap (pemilihan bank/e-wallet, nomor tujuan, konfirmasi PIN 6 digit, resi proses, serta saran pemindahan instan jika saldo di bawah Rp50.000), dan rincian tiap mutasi tersedia interaktif.
+- Autentikasi akun pembeli pada `/masuk`, `/daftar`, dan `/akun*` kini ditangani oleh **Clerk Free** (Google OAuth, Email OTP, Password + pemeriksaan kata sandi bocor HIBP, Client Trust / autentikator 2FA & Passkey, lockout otomatis brute-force, serta lencana asli **"Secured by Clerk"**), sedangkan profil toko, atribut referral (`?ref=` via cookie `axvara_ref`), preferensi notifikasi, dan **PIN Transaksi 6 angka** (PBKDF2 100k iterasi + lockout 5 kali gagal selama 15 menit) disimpan di D1 (`buyer_users`). Checkout tamu tetap tersedia tanpa login; daftar pesanan, dua saldo, top up, dan statistik/referral di dalam `/akun` masih berstatus pratinjau lokal hingga backend order/ledger nyata dihubungkan (implementasi lokal, belum dideploy/dipublikasikan ke produksi).
+
 ## Identitas produk supplier setelah perubahan katalog — 30 November 2026 (rilis via CI)
 
 - Mengganti atau menggunakan ulang URL produk tidak mengubah induk varian TUNVN. Order baru dari varian TUNVN otomatis dengan SKU, mapping atau modal tidak valid ditolak sebelum pembayaran; pesanan historis tidak diproses ulang.

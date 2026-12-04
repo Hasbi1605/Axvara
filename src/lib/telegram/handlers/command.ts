@@ -17,7 +17,6 @@ import {
   MENU_LABEL_WARRANTY, MENU_LABEL_HELP, MENU_LABEL_HELP_LEGACY,
   MENU_LABEL_SETTINGS, MENU_LABEL_SETTINGS_GLOBE_LEGACY, MENU_LABEL_SETTINGS_LEGACY, MENU_LABEL_EN,
 } from "@/lib/telegram/keyboards";
-import { readHomeTelegramCategories } from "@/lib/telegram/catalog-snapshot";
 import { welcomeMessage, helpMessage, warrantyFullMessage } from "@/lib/telegram/messages";
 import {
   languageChooserMessage, welcomeMessageLocalized, settingsMessage,
@@ -92,7 +91,7 @@ export async function handleCommand(
   text: string,
   chatId: number,
   chatType: string,
-  from?: { id: number; first_name: string; username?: string },
+  from?: { id: number; first_name: string; username?: string; language_code?: string },
   photoFileId?: string,
   messageId?: number,
 ) {
@@ -100,6 +99,12 @@ export async function handleCommand(
   // dulu agar pencocokan label menu di bawah tetap persis.
   const trimmed = canonicalMenuLabel(text.trim());
   const cmd = trimmed.toLowerCase().split(/\s+/)[0]?.split("@")[0] ?? "";
+  const start = cmd === "/start" ? trimmed.split(/\s+/)[1] : undefined;
+  if (cmd === "/saldo" || cmd === "/wallet" || start === "wallet" || start?.startsWith("wallet_")) {
+    const { handleWalletScreen } = await import("./wallet");
+    await handleWalletScreen(start?.startsWith("wallet_") ? ["review",start.slice(7)] : ["home"],chatId,from,chatType);
+    return;
+  }
 
   // Cancel conversational input explicitly, before leaf slash-command filters.
   // Durable `creating` intents are NEVER cleared here — R2 clears them only
@@ -196,15 +201,12 @@ export async function handleCommand(
       if (want && isValidTgLocale(want)) {
         const { saveTgLocaleOnly } = await import("@/lib/telegram/preferences");
         await saveTgLocaleOnly(String(from.id), want);
-        const [{ tgPrefText }, categories] = await Promise.all([
-          import("@/lib/telegram/messages/preferences"),
-          readHomeTelegramCategories().catch(() => []),
-        ]);
+        const { tgPrefText } = await import("@/lib/telegram/messages/preferences");
         await sendMessage({
           chat_id: chatId,
           text: tgPrefText(want, "language_saved"),
           parse_mode: "HTML",
-          reply_markup: homeKeyboard(want, categories),
+          reply_markup: homeKeyboard(want),
         });
         return;
       }
@@ -480,16 +482,13 @@ export async function handleCommand(
   if (await maybeBlockForceSubCommand(chatId, chatType, from)) return;
 
   // Unknown command or single-character message: show welcome in saved locale.
-  const [fallbackCtx, categories] = await Promise.all([
-    tgCtxFor(from?.id ?? chatId).catch(() => ({ locale: "id" as const, displayCurrency: null, fx: null })),
-    readHomeTelegramCategories().catch(() => []),
-  ]);
+  const fallbackCtx = await tgCtxFor(from?.id ?? chatId).catch(() => ({ locale: "id" as const, displayCurrency: null, fx: null }));
   await sendMessage({
     chat_id: chatId,
     text: fallbackCtx.locale === "en"
       ? welcomeMessageLocalized(fallbackCtx.locale, from?.first_name ?? "there")
       : welcomeMessage(from?.first_name ?? "Pengguna"),
     parse_mode: "HTML",
-    reply_markup: homeKeyboard(fallbackCtx.locale, categories),
+    reply_markup: homeKeyboard(fallbackCtx.locale),
   });
 }

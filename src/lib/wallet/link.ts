@@ -1,0 +1,108 @@
+import type { WalletIdentity, WalletKind } from "./index";
+import type { DatabaseAccess } from "@/lib/db-access";
+
+type Db = Pick<DatabaseAccess, "d1">;
+export type TelegramPrincipal = Extract<WalletIdentity, { kind: "telegram" }>;
+export type WalletEntry = { id: number; amount: number; balance_after: number; wallet_kind: WalletKind; reason: string; reference: string | null; created_at: string };
+export type WalletView = { shopping: number; affiliate: number; linked: boolean; history: WalletEntry[] };
+
+function dbFor(db: Db) {
+  if (!db.d1) throw Error("wallet_database_unavailable");
+  return db.d1;
+}
+function privateId(tg: TelegramPrincipal) {
+  if (tg?.kind !== "telegram" || typeof tg.id !== "string" || !/^[1-9]\d{0,15}$/.test(tg.id) ||
+    tg.id !== tg.chatId || !Number.isSafeInteger(Number(tg.id))) throw Error("wallet_invalid_identity");
+  return tg.id;
+}
+const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+const newToken = () => hex(crypto.getRandomValues(new Uint8Array(24)));
+async function digest(token: string, stage: "request" | "confirm") {
+  if (typeof token !== "string" || !/^[0-9a-f]{48}$/.test(token)) throw Error("wallet_link_invalid");
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`wallet:${stage}:${token}`))));
+}
+
+export async function issueWalletLinkRequest(db: Db, tg: TelegramPrincipal) {
+  const d1 = dbFor(db), id = privateId(tg), token = newToken();
+  const hash = await digest(token, "request");
+  const [, result] = await d1.batch([
+    d1.prepare("DELETE FROM wallet_link_challenges WHERE telegram_user_id=? AND used_at IS NULL").bind(id),
+    d1.prepare(`INSERT INTO wallet_link_requests (telegram_user_id,token_hash,expires_at)
+      SELECT ?,?,datetime('now','+15 minutes') WHERE NOT EXISTS
+      (SELECT 1 FROM wallet_accounts WHERE telegram_user_id=? AND buyer_id IS NOT NULL)
+      ON CONFLICT(telegram_user_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at`)
+      .bind(id,hash,id),
+  ]);
+  if (result.meta.changes !== 1) throw Error("wallet_link_conflict");
+  return token;
+}
+
+export async function previewWalletLink(db: Db, request: string) {
+  const row = await dbFor(db).prepare(`SELECT u.user_id AS id,u.username FROM wallet_link_requests r
+    JOIN telegram_users u ON u.user_id=r.telegram_user_id WHERE r.token_hash=? AND r.expires_at>datetime('now')`)
+    .bind(await digest(request,"request")).first() as { id: string; username: string | null } | null;
+  if (!row) throw Error("wallet_link_invalid");
+  return row;
+}
+
+// The web owner comes ONLY from the authenticated session. An invitation is
+// replaced by a different secret; the web response alone cannot link a wallet.
+export async function authorizeWalletLink(db: Db, request: string, buyerId: string) {
+  const d1 = dbFor(db), hash = await digest(request,"request"), token = newToken();
+  const confirmHash = await digest(token,"confirm");
+  const [result] = await d1.batch([
+    d1.prepare(`INSERT INTO wallet_link_challenges (token_hash,buyer_id,telegram_user_id,expires_at)
+      SELECT ?,?,r.telegram_user_id,datetime('now','+10 minutes') FROM wallet_link_requests r
+      WHERE r.token_hash=? AND r.expires_at>datetime('now') AND NOT EXISTS
+      (SELECT 1 FROM wallet_accounts WHERE buyer_id=? AND telegram_user_id IS NOT NULL)`)
+      .bind(confirmHash,buyerId,hash,buyerId),
+    d1.prepare(`DELETE FROM wallet_link_requests WHERE token_hash=? AND EXISTS
+      (SELECT 1 FROM wallet_link_challenges WHERE token_hash=?)`).bind(hash,confirmHash),
+  ]);
+  if (result.meta.changes !== 1) throw Error("wallet_link_invalid");
+  return token;
+}
+
+export async function getWalletLinkHint(db: Db, tg: TelegramPrincipal, token: string) {
+  const row = await dbFor(db).prepare(`SELECT b.email FROM wallet_link_challenges c JOIN buyer_users b ON b.id=c.buyer_id
+    WHERE c.token_hash=? AND c.telegram_user_id=? AND c.used_at IS NULL AND c.expires_at>datetime('now')`)
+    .bind(await digest(token,"confirm"),privateId(tg)).first() as { email: string } | null;
+  if (!row) throw Error("wallet_link_invalid");
+  const [local,domain] = row.email.split("@");
+  return domain ? `${local.slice(0,2)}•••@${domain}` : "•••";
+}
+
+export async function consumeWalletLink(db: Db, tg: TelegramPrincipal, token: string) {
+  // The trigger completes the one-to-one binding in this same SQL statement;
+  // a conflict rolls back used_at and never reassigns/merges existing wallets.
+  const result = await dbFor(db).prepare(`UPDATE wallet_link_challenges SET used_at=datetime('now')
+    WHERE token_hash=? AND telegram_user_id=? AND used_at IS NULL AND expires_at>datetime('now') RETURNING id`)
+    .bind(await digest(token,"confirm"),privateId(tg)).first();
+  // meta.changes includes trigger side effects on workerd, unlike node:sqlite.
+  if (!result) throw Error("wallet_link_invalid");
+}
+
+async function view(db: Db, kind: "buyer" | "telegram", id: string): Promise<WalletView | null> {
+  // A single SQL snapshot for both pockets and rows. An empty known buyer has
+  // zero; an unlinked Telegram principal sees NO balance, not a fabricated zero.
+  const principal = kind === "telegram" ? `SELECT * FROM wallet_accounts WHERE telegram_user_id=? AND buyer_id IS NOT NULL` :
+    `SELECT a.id,a.telegram_user_id FROM buyer_users b LEFT JOIN wallet_accounts a ON a.buyer_id=b.id WHERE b.id=?`;
+  const { results } = await dbFor(db).prepare(`WITH account AS (${principal}) SELECT
+    a.telegram_user_id IS NOT NULL AS linked,
+    coalesce((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=a.id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1),0) shopping,
+    coalesce((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=a.id AND wallet_kind='affiliate' ORDER BY id DESC LIMIT 1),0) affiliate,
+    l.id,l.amount,l.balance_after,l.wallet_kind,l.reason,l.reference,l.created_at
+    FROM account a LEFT JOIN wallet_ledger l ON l.wallet_account_id=a.id ORDER BY l.id DESC LIMIT 20`).bind(id).all();
+  const rows = results as (WalletEntry & { shopping:number; affiliate:number; linked:number })[];
+  if (!rows[0]) return null;
+  const { shopping,affiliate,linked } = rows[0];
+  if (![shopping,affiliate].every(n => Number.isSafeInteger(n) && n>=0)) throw Error("wallet_invalid_balance");
+  return { shopping,affiliate,linked: Boolean(linked),history: rows.filter(r => r.id!=null).map(({id,amount,balance_after,wallet_kind,reason,reference,created_at}) =>
+    ({id,amount,balance_after,wallet_kind,reason,reference,created_at})) };
+}
+export const readLinkedTelegramWallet = (db: Db, tg: TelegramPrincipal) => view(db,"telegram",privateId(tg));
+export async function readBuyerWallet(db: Db, buyerId: string) {
+  const result = await view(db,"buyer",buyerId);
+  if (!result) throw Error("wallet_unknown_owner");
+  return result;
+}

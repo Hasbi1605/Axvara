@@ -25,7 +25,7 @@ describe("atomic paid+job commit (no crash window)", () => {
     const db = read("src/lib/db/orders-transition.ts");
     const fn = db.slice(db.indexOf("export async function transitionPendingPaymentToPaid"));
     expect(fn).toContain("INSERT OR IGNORE INTO fulfillment_jobs");
-    expect(fn).toContain("WHERE EXISTS(SELECT 1 FROM orders WHERE code=?)");
+    expect(fn).toContain("WHERE EXISTS(SELECT 1 FROM orders WHERE code=? AND order_kind!='wallet_topup')");
   });
 
   it("webhook and retry resolve routing before the atomic batch", () => {

@@ -79,6 +79,10 @@ export const RATE_LIMITS = {
   "games:wake": 6,
   "games:nickname_poll": 10,
   "games:nickname_poll_device": 5,
+  // Akun pembeli Console (src/app/api/account/*):
+  "account:session": 60,
+  "account:security_write": 15,
+  "account:profile_write": 20,
 } as const;
 
 export type RateLimitScope = keyof typeof RATE_LIMITS;

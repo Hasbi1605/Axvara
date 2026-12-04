@@ -1,9 +1,19 @@
 // TG1 onboarding/preferences: locale + display currency store.
 // Scope: /start language gate + independent /currency|settings control.
 import type { DisplayCurrency, Locale } from "@/lib/i18n/locale";
+import { normalizeLocale } from "@/lib/i18n/locale";
 import { execRun, isD1Mode, queryFirst } from "@/lib/db";
 
 export type TgPreferences = { locale: Locale | null; currency: DisplayCurrency | null };
+
+/** The explicit language wins; the sender's Telegram language is a display hint, never an identity. */
+export async function telegramSenderLocale(from?: { id: number; language_code?: string }): Promise<Locale> {
+  if (from && Number.isSafeInteger(from.id) && from.id > 0) {
+    const prefs = await readTgPreferences(String(from.id)).catch(() => null);
+    if (prefs?.locale) return prefs.locale;
+  }
+  return normalizeLocale(from?.language_code);
+}
 
 export function isValidTgLocale(value: unknown): value is Locale {
   return value === "id" || value === "en";

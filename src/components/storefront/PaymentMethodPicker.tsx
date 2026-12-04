@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Collapse } from "@/components/ui/Collapse";
 import { ChevronDown } from "lucide-react";
 import { isAvailableGateway, payCopy, type CryptoOption, type GatewayOption, type PayLocale, type PayOption, type QrisOption } from "@/lib/payment-ui";
 import { gatewayShortName, methodLogo, methodMonogram } from "@/lib/payments/method-logos";
@@ -45,25 +46,6 @@ function RadioDot({ checked }: { checked: boolean }) {
   return <span aria-hidden className={`h-5 w-5 shrink-0 rounded-full border-2 flex items-center justify-center ${checked ? "border-[#00E5FF] bg-[#00E5FF]" : "border-white/20"}`}>{checked && <span className="h-2 w-2 rounded-full bg-[#080C1E]" />}</span>;
 }
 
-/**
- * Buka/tutup mulus (grid-template-rows 0fr -> 1fr + opacity, 220ms ease-out; buka dan tutup beranimasi bersamaan saat exclusive-open bertukar).
- * Isi TETAP terpasang selama animasi tutup; saat tertutup `inert` + `aria-hidden` + `visibility:hidden` (setelah transisi) sehingga tidak
- * bisa difokus dan tidak dibacakan. React 18 belum mengenal prop `inert`, jadi atributnya diatur lewat ref.
- */
-const COLLAPSE_MOTION = "transition-[grid-template-rows,opacity,visibility] duration-[220ms] ease-out motion-reduce:transition-none";
-function Collapse({ open, id, children }: { open: boolean; id?: string; children: React.ReactNode }) {
-  // Atribut `inert` diatur lewat ref: React 18 membuang prop tak dikenal ber-nilai kosong pada build produksi.
-  const setInert = (el: HTMLDivElement | null) => {
-    if (!el) return;
-    if (open) el.removeAttribute("inert");
-    else el.setAttribute("inert", "");
-  };
-  return (
-    <div ref={setInert} id={id} data-collapse={open ? "open" : "closed"} aria-hidden={open ? undefined : true} className={`grid ${COLLAPSE_MOTION} ${open ? "grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0"}`}>
-      <div className="min-h-0 overflow-hidden">{children}</div>
-    </div>
-  );
-}
 const CHEVRON_MOTION = "transition-transform duration-[220ms] ease-out motion-reduce:transition-none";
 
 const glyphOf = (option: PayOption) => (option.kind === "crypto" ? "wallet-48.png" : "bank-building-48.png");

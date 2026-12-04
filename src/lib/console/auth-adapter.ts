@@ -1,0 +1,155 @@
+import type { BuyerNotifPrefs, BuyerSessionPublic } from "@/lib/buyer-account/store";
+
+export type AccountUser = {
+  id: string;
+  email: string;
+  name: string;
+  whatsapp: string;
+  referralCode: string;
+  referredByCode?: string | null;
+  hasGoogle: boolean;
+  hasPassword: boolean;
+  hasPin: boolean;
+  totpEnabled: boolean;
+  imageUrl?: string;
+  notifPrefs: BuyerNotifPrefs;
+};
+
+export type AuthResult =
+  | { kind: "unavailable" }
+  | { kind: "error"; reason?: string; message?: string }
+  | { kind: "authenticated"; user?: AccountUser };
+
+export type AccountSession = BuyerSessionPublic;
+
+export type AuthAdapter = {
+  updatePin: (newPin: string, currentPin?: string) => Promise<AuthResult>;
+  loadSession: () => Promise<
+    | { kind: "authenticated"; user: AccountUser; currentSessionId: string }
+    | { kind: "unauthenticated" }
+    | { kind: "unavailable" }
+  >;
+  loadSessions: () => Promise<
+    { kind: "unavailable" } | { kind: "sessions"; sessions: AccountSession[] }
+  >;
+  revokeSession: (id: string) => Promise<AccountSession[]>;
+  revokeOtherSessions: () => Promise<AccountSession[]>;
+  updateProfile: (patch: {
+    name?: string;
+    whatsapp?: string;
+    notifPrefs?: Partial<BuyerNotifPrefs>;
+  }) => Promise<
+    | { kind: "ok"; user: AccountUser }
+    | { kind: "error"; message?: string }
+    | { kind: "unavailable" }
+  >;
+};
+
+async function jsonPost(
+  url: string,
+  body?: unknown,
+  method: "POST" | "PATCH" | "DELETE" = "POST",
+) {
+  const res = await fetch(url, {
+    method,
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  return { res, data };
+}
+
+export const accountAdapter: AuthAdapter = {
+  updatePin: async (newPin, currentPin) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/pin", {
+        newPin,
+        ...(currentPin ? { currentPin } : {}),
+      });
+      if (
+        res.status === 503 ||
+        res.status === 404 ||
+        (res.status === 401 && data?.error === "unauthorized")
+      ) {
+        return { kind: "unavailable" };
+      }
+      if (!res.ok) {
+        return {
+          kind: "error",
+          reason:
+            typeof data?.reason === "string"
+              ? data.reason
+              : res.status === 429
+                ? "locked"
+                : "invalid",
+        };
+      }
+      return { kind: "authenticated" };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+
+  loadSession: async () => {
+    try {
+      const res = await fetch("/api/account/session", { credentials: "same-origin" });
+      if (res.status === 401) return { kind: "unauthenticated" };
+      if (!res.ok) return { kind: "unavailable" };
+      const data = (await res.json().catch(() => null)) as {
+        user?: AccountUser;
+        currentSessionId?: string;
+      } | null;
+      if (!data?.user) return { kind: "unauthenticated" };
+      return {
+        kind: "authenticated",
+        user: data.user,
+        currentSessionId: data.currentSessionId ?? "",
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+
+  loadSessions: async () => {
+    try {
+      const res = await fetch("/api/account/sessions", { credentials: "same-origin" });
+      if (!res.ok) return { kind: "unavailable" };
+      const data = (await res.json().catch(() => null)) as { sessions?: AccountSession[] } | null;
+      if (!Array.isArray(data?.sessions)) return { kind: "unavailable" };
+      return { kind: "sessions", sessions: data.sessions };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+
+  revokeSession: async (id) => {
+    const { res, data } = await jsonPost("/api/account/sessions", { sessionId: id }, "DELETE");
+    if (!res.ok || !Array.isArray(data?.sessions)) throw new Error("revoke_failed");
+    return data.sessions as AccountSession[];
+  },
+
+  revokeOtherSessions: async () => {
+    const { res, data } = await jsonPost("/api/account/sessions", { revokeOthers: true }, "DELETE");
+    if (!res.ok || !Array.isArray(data?.sessions)) throw new Error("revoke_failed");
+    return data.sessions as AccountSession[];
+  },
+
+  updateProfile: async (patch) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/profile", patch, "PATCH");
+      if (res.status === 503 || res.status === 404 || res.status === 401) {
+        return { kind: "unavailable" };
+      }
+      if (!res.ok || !data?.user) {
+        return {
+          kind: "error",
+          message: typeof data?.error === "string" ? data.error : undefined,
+        };
+      }
+      return { kind: "ok", user: data.user as AccountUser };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+};

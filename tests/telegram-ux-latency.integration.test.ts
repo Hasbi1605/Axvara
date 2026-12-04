@@ -91,6 +91,73 @@ afterEach(() => {
 });
 
 describe("W-A latency & waitUntil", () => {
+  it("uses the sender's language for private-chat Wallet redirects without exposing the action or confirmation token",async()=>{
+    fx.sql.prepare("UPDATE telegram_users SET locale=NULL WHERE user_id=?").run(String(buyer.id));
+    const from={...buyer,language_code:"en-GB"};
+    const group={id:-100123,type:"supergroup"};
+    const secret="a".repeat(48);
+    const update=async(id:number,fields:Record<string,unknown>)=>{
+      const response=await POST(req({update_id:id,...fields}));
+      expect(await response.json()).toMatchObject({status:"group_redirected"});
+      return tg.sendMessage.mock.calls.at(-1)?.[0]?.text;
+    };
+    expect(await update(9200,{message:{message_id:1,chat:group,from,date:1,text:`/start wallet_${secret}`}}))
+      .toBe("Open a private chat with the bot and send /wallet.");
+    expect(await update(9201,{callback_query:{id:"wg",message:{message_id:1,chat:group},from,data:`wl:ok:${secret}`}}))
+      .toBe("Open a private chat with the bot and send /wallet.");
+    fx.sql.prepare("UPDATE telegram_users SET locale='id' WHERE user_id=?").run(String(buyer.id));
+    expect(await update(9202,{message:{message_id:2,chat:group,from,date:1,text:"/wallet"}})).toBe("Buka Wallet di chat pribadi bot dengan /saldo.");
+    expect(fx.sql.prepare("SELECT * FROM wallet_accounts").all()).toEqual([]);
+    expect(fx.sql.prepare("SELECT * FROM wallet_link_requests").all()).toEqual([]);
+  });
+
+  it("keeps English through private linking, the IDR amount picker, invalid invites and the disabled gate",async()=>{
+    fx.sql.prepare("UPDATE telegram_users SET locale='en' WHERE user_id=?").run(String(buyer.id));
+    const from={...buyer,language_code:"id"},last=()=>tg.safeEditOrSend.mock.calls.at(-1)?.[0];
+    const click=(data:string)=>handleCallback(data,buyer.id,44,from,undefined,{chatType:"private"});
+    await handleCommand("/wallet",buyer.id,"private",from);
+    expect(last()?.text).toContain("You can still shop as a guest.");
+    await click("wl:link");
+    const url = new URL(last()!.text.split("\n").at(-1)!);
+    expect(url.searchParams.get("lang")).toBe("en");
+    fx.sql.exec(`INSERT INTO buyer_users(id,email,name,referral_code,created_at,updated_at) VALUES('buyer','qa@example.test','QA','qa',datetime('now'),datetime('now'))`);
+    const {authorizeWalletLink}=await import("@/lib/wallet/link");
+    const confirm=await authorizeWalletLink({d1:fx.db},url.searchParams.get("request")!,"buyer");
+    await handleCommand(`/start wallet_${confirm}`,buyer.id,"private",from);
+    expect(last()?.text).toContain("Confirm only if both accounts are yours.");
+    await click(`wl:ok:${confirm}`);expect(last()?.text).toContain("Shopping Balance: IDR 0");
+    await click("wl:history");expect(last()?.text).toContain("No transactions yet.");
+    await click("wl:amounts");expect(JSON.stringify(last()?.reply_markup)).toContain("IDR 25,000");
+    await click("wl:method:25000");expect(last()?.text).toContain("Choose a payment method.");
+    await handleCommand(`/start wallet_${confirm}`,buyer.id,"private",from);expect(last()?.text).toContain("Invalid or expired link");
+    vi.stubEnv("BUYER_ACCOUNT_ENABLED","false");await click("wl:amounts");
+    expect(last()?.text).toBe("Wallet is unavailable. Send /start to return to the menu.");
+    expect(fx.sql.prepare("SELECT * FROM wallet_topups").all()).toEqual([]);
+  });
+  it("keeps wallet actions private, requires two confirmations, then offers only QRIS or Crypto in chat", async()=>{
+    const last=()=>tg.safeEditOrSend.mock.calls.at(-1)?.[0];
+    const click=(data:string)=>handleCallback(data,buyer.id,44,buyer,undefined,{chatType:"private"});
+    await handleCommand("/saldo",buyer.id,"private",buyer);
+    expect(last()?.text).toContain("Hubungkan akun");expect(last()?.text).not.toContain("Rp0");
+    await handleCallback("wl:link",buyer.id,44,buyer,undefined,{chatType:"group"});
+    expect(last()?.text).not.toContain("?request=");
+    await click("wl:link");
+    const request=/localhost:\d+\/akun\/telegram\?request=([0-9a-f]{48})/.exec(last()?.text || "")?.[1];expect(request).toBeTruthy();
+    fx.sql.exec(`INSERT INTO buyer_users(id,email,name,referral_code,created_at,updated_at) VALUES('buyer','qa@example.test','QA','qa',datetime('now'),datetime('now'))`);
+    const {authorizeWalletLink}=await import("@/lib/wallet/link");
+    const confirm=await authorizeWalletLink({d1:fx.db},request!,"buyer");
+    await handleCommand(`/start wallet_${confirm}`,buyer.id,"private",buyer);expect(last()?.text).toContain("qa•••@example.test");
+    expect(fx.sql.prepare("SELECT * FROM wallet_accounts").all()).toEqual([]);
+    await click(`wl:ok:${confirm}`);expect(last()?.text).toContain("Saldo Belanja: Rp0");
+    await handleCommand("/start wallet",buyer.id,"private",buyer);expect(last()?.text).toContain("Saldo Affiliate: Rp0");
+    await click("wl:history");expect(last()?.text).toContain("Belum ada transaksi");
+    await click("wl:amounts");expect(JSON.stringify(last()?.reply_markup)).toContain("wl:method:25000");
+    await click("wl:method:25000");const kb=last()?.reply_markup as {inline_keyboard:{text:string;callback_data:string}[][]};
+    expect(kb.inline_keyboard[0].map(b=>b.text)).toEqual(["QRIS","Crypto · USDT (BSC)"]);
+    vi.stubEnv("BUYER_ACCOUNT_ENABLED","false");await click(kb.inline_keyboard[0][0].callback_data);
+    expect(last()?.text).toContain("belum tersedia");expect(homeKeyboard().inline_keyboard.flat().some(b=>b.callback_data==="wl:home")).toBe(false);
+    expect(fx.sql.prepare("SELECT * FROM wallet_topups").all()).toEqual([]);
+  });
   it("reduces D1 statements and awaits only 1 screen edit on setQty callback (measures before/after)", async () => {
     const waitUntilTasks: Promise<unknown>[] = [];
     (globalThis as Record<symbol, unknown>)[CF_CTX_SYM] = {
@@ -342,12 +409,12 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     const photoCall = tg.sendPhoto.mock.calls[0]?.[0];
     expect(photoCall?.photo).toContain("/banners/tg-welcome.jpg");
     expect(photoCall?.caption).toBe(
-      "🙂 <b>Halo, Tester!</b>\n<i>Aplikasi &amp; tools premium — dikirim otomatis 24 jam.</i>\n\n⚡ Kirim instan · ✅ Stok real-time · 💬 Support 24/7\n🛡 Bergaransi · 🔐 Pembayaran aman · 💳 QRIS, VA, e-wallet, crypto\n\n<i>Pilih kategori di bawah atau ketik nama produk</i> ⬇️",
+      "🙂 <b>Halo, Tester!</b>\n<i>Aplikasi &amp; tools premium — dikirim otomatis 24 jam.</i>\n\n⚡ Kirim instan · ✅ Stok real-time · 💬 Support 24/7\n🛡 Bergaransi · 🔐 Pembayaran aman · 💳 QRIS, VA, e-wallet, crypto\n\n<i>Pilih menu di bawah atau ketik nama produk</i> ⬇️",
     );
     expect(photoCall?.caption).not.toContain("Paling laris");
     const welcomeKb = photoCall?.reply_markup as { inline_keyboard: { text: string; callback_data?: string; url?: string; style?: string }[][] };
     expect(welcomeKb.inline_keyboard).toEqual([
-      [{ text: "🛍 Lihat Semua Katalog", callback_data: "catalog:0", style: "success" }],
+      [{ text: "🛍 Apps & Tools Premium", callback_data: "cats:0", style: "success" }],
       [
         { text: "📈 Sosmed Pedia", callback_data: "pdh", style: "success" },
         { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
@@ -356,6 +423,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
         { text: "📦 Pesanan Saya", callback_data: "myorders", style: "primary" },
         { text: "💬 Bantuan", url: "https://t.me/axvara_support", style: "primary" },
       ],
+      [{ text: "👛 Wallet", callback_data: "wl:home" }],
       [
         { text: "🇮🇩 Bahasa", callback_data: "settings" },
         { text: "🌐 Web", url: "https://axvara.tech" },
@@ -398,7 +466,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     await flushWaitUntil(waitUntilTasks.splice(0));
     expect(tg.sendPhoto).toHaveBeenCalledTimes(1);
     expect(tg.sendPhoto.mock.calls[0]?.[0]?.caption).toBe(
-      "🙂 <b>Hi, Tester!</b>\n<i>Premium apps &amp; tools — delivered automatically, 24/7.</i>\n\n⚡ Instant delivery · ✅ Live stock · 💬 24/7 support\n🛡 Warranty · 🔐 Secure payment · 💳 QRIS, VA, e-wallet, crypto\n\n<i>Pick a category below or type a product name</i> ⬇️",
+      "🙂 <b>Hi, Tester!</b>\n<i>Premium apps &amp; tools — delivered automatically, 24/7.</i>\n\n⚡ Instant delivery · ✅ Live stock · 💬 24/7 support\n🛡 Warranty · 🔐 Secure payment · 💳 QRIS, VA, e-wallet, crypto\n\n<i>Pick a menu below or type a product name</i> ⬇️",
     );
     expect(tg.deleteMessage).toHaveBeenCalledWith(buyer.id, 77);
     expect(tg.sendMessage).not.toHaveBeenCalled();
@@ -471,7 +539,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     expect(ik.inline_keyboard.flat().find((b) => b.callback_data === "cancel:AXV-1")?.style).toBe("danger");
 
     const hk = homeKeyboard("id");
-    expect(hk.inline_keyboard[0][0]).toMatchObject({ text: "🛍 Lihat Semua Katalog", callback_data: "catalog:0", style: "success" });
+    expect(hk.inline_keyboard[0][0]).toMatchObject({ text: "🛍 Apps & Tools Premium", callback_data: "cats:0", style: "success" });
     expect(hk.inline_keyboard[1]).toEqual([
       { text: "📈 Sosmed Pedia", callback_data: "pdh", style: "success" },
       { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
@@ -490,7 +558,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     expect(methodDetails).toEqual(["QRIS: semua e-wallet &amp; m-banking."]);
   });
 
-  it("renders non-empty categories directly on /start above View All Catalog, auto-translates in EN, and transitions cat:* via editMessageMedia", async () => {
+  it("moves the five non-empty categories behind Apps & Tools Premium and preserves translated navigation", async () => {
     // Seed purchasable Telegram products in 5 categories (leave id=4 Bundle Hemat empty).
     fx.sql.prepare("UPDATE products SET category_id=1 WHERE id=1").run();
     const extraProducts: [number, number, string, string][] = [
@@ -514,30 +582,8 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     const idKb = tg.sendPhoto.mock.calls.at(-1)?.[0]?.reply_markup as {
       inline_keyboard: { text: string; callback_data?: string; url?: string; style?: string }[][];
     };
-    expect(idKb.inline_keyboard).toEqual([
-      [
-        { text: "🤖 AI & Chatbot", callback_data: "cat:1:0" },
-        { text: "🎬 Streaming & Hiburan", callback_data: "cat:2:0" },
-      ],
-      [
-        { text: "💼 Produktivitas & Office", callback_data: "cat:3:0" },
-        { text: "🎨 Desain & Video", callback_data: "cat:5:0" },
-      ],
-      [{ text: "🛠️ Developer & Tools", callback_data: "cat:6:0" }],
-      [{ text: "🛍 Lihat Semua Katalog", callback_data: "catalog:0", style: "success" }],
-      [
-        { text: "📈 Sosmed Pedia", callback_data: "pdh", style: "success" },
-        { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
-      ],
-      [
-        { text: "📦 Pesanan Saya", callback_data: "myorders", style: "primary" },
-        { text: "💬 Bantuan", url: "https://t.me/axvara_support", style: "primary" },
-      ],
-      [
-        { text: "🇮🇩 Bahasa", callback_data: "settings" },
-        { text: "🌐 Web", url: "https://axvara.tech" },
-      ],
-    ]);
+    expect(idKb.inline_keyboard[0]).toEqual([{text:"🛍 Apps & Tools Premium",callback_data:"cats:0",style:"success"}]);
+    expect(idKb.inline_keyboard.flat().some(b=>b.callback_data?.startsWith("cat:"))).toBe(false);
 
     // 2. Switch to English via callback: home keyboard updates with translated categories & 🇬🇧 Language.
     tg.safeEditOrSend.mockClear();
@@ -546,26 +592,11 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     const enEditKb = tg.safeEditOrSend.mock.calls.at(-1)?.[0]?.reply_markup as {
       inline_keyboard: { text: string; callback_data?: string; url?: string; style?: string }[][];
     };
-    expect(enEditKb.inline_keyboard.slice(0, 5)).toEqual([
-      [
-        { text: "🤖 AI & Chatbot", callback_data: "cat:1:0" },
-        { text: "🎬 Streaming & Entertainment", callback_data: "cat:2:0" },
-      ],
-      [
-        { text: "💼 Productivity & Office", callback_data: "cat:3:0" },
-        { text: "🎨 Design & Video", callback_data: "cat:5:0" },
-      ],
-      [{ text: "🛠️ Developer & Tools", callback_data: "cat:6:0" }],
-      [{ text: "🛍 View All Catalog", callback_data: "catalog:0", style: "success" }],
-      [
-        { text: "📈 Social Media", callback_data: "pdh", style: "success" },
-        { text: "🎮 Top Up Games", callback_data: "gmh", style: "success" },
-      ],
-    ]);
-    expect(enEditKb.inline_keyboard[6]).toEqual([
-      { text: "🇬🇧 Language", callback_data: "settings" },
-      { text: "🌐 Web", url: "https://axvara.tech" },
-    ]);
+    expect(enEditKb.inline_keyboard.at(-1)?.[0].text).toBe("🇬🇧 Language");
+    await handleCallback("cats:0", buyer.id, 55, buyer, undefined, {isPhoto:true});
+    const catKb = tg.editMessageMedia.mock.calls.at(-1)?.[0]?.reply_markup;
+    expect(catKb?.inline_keyboard.flat().filter(b=>b.callback_data?.startsWith("cat:")).map(b=>b.text))
+      .toEqual(["🤖 AI & Chatbot", "🎬 Streaming & Entertainment", "💼 Productivity & Office", "🎨 Design & Video", "🛠️ Developer & Tools"]);
 
     // 3. Tapping a category directly from the welcome photo uses editMessageMedia to swap to catalog photo with localized EN category heading.
     tg.editMessageMedia.mockClear();
@@ -587,7 +618,7 @@ describe("W-A UX: persistent 2x2 menu, typo search, qty presets, colors, copy, w
     expect(tg.editMessageMedia).toHaveBeenCalledTimes(1);
     expect(tg.editMessageCaption).not.toHaveBeenCalled();
     const mediaCall = tg.editMessageMedia.mock.calls[0]?.[0];
-    expect(mediaCall?.media.media).toContain("/banners/tg-catalog.jpg?v=");
+    expect(mediaCall?.media.media).toBe("AgAC-mock-edited-id"); // cached by the Apps & Tools category screen
     expect(mediaCall?.media.caption).toContain("<b>Streaming &amp; Entertainment</b>");
   });
 });

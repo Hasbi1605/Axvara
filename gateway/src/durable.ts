@@ -29,7 +29,16 @@ export function groupAllowsBotSend(
     return matches && (!group.announce || ["admin", "superadmin"].includes(member.admin || ""));
   });
 }
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 4 });
+export const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 4,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+});
+pool.on("error", (err) => {
+  console.error("[durable-pg] idle pool client error:", err instanceof Error ? err.message : String(err));
+});
 export function fingerprint(target: string, text: string) { return createHash("sha256").update(JSON.stringify([target, text])).digest("hex"); }
 export function requiresManualReconnect(code: number | undefined) { return [401, 403, 440, 500].includes(code ?? 0); }
 export function isRestriction(error: unknown) {
@@ -37,46 +46,77 @@ export function isRestriction(error: unknown) {
   return [401,403,440,463].includes(value?.output?.statusCode ?? 0) || /\b(restricted|timelock|forbidden|logged.?out|conflict)\b/i.test(String(value?.message || ""));
 }
 
+const LEASE_HEARTBEAT_MS = 30_000;
+
 /** One runtime lock across all numbers; original phone lock protects rolling upgrades. */
-export async function initializeDurable(onLost: () => void) {
+export async function initializeDurable(onLost: () => void, options: { heartbeatMs?: number } = {}) {
   if (!process.env.DATABASE_URL) throw new Error("Postgres is required for durable WhatsApp sessions");
   const lease = await pool.connect();
-  const runtimeLock = await lease.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", ["axvara-wa:runtime"]);
-  if (!runtimeLock.rows[0].locked) { lease.release(); throw new Error("Another gateway owns this runtime"); }
-  const lock = await lease.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", ["axvara-wa:" + DEFAULT_BOT_NUMBER]);
-  if (!lock.rows[0].locked) { lease.release(); throw new Error("Another gateway owns this phone session"); }
-  lease.on("error", onLost);
-  await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_delivery (
+  let lostTriggered = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const triggerLost = () => {
+    if (lostTriggered) return;
+    lostTriggered = true;
+    if (heartbeat) { clearInterval(heartbeat); heartbeat = undefined; }
+    onLost();
+  };
+  try {
+    const runtimeLock = await lease.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", ["axvara-wa:runtime"]);
+    if (!runtimeLock.rows[0].locked) { lease.release(); throw new Error("Another gateway owns this runtime"); }
+    const lock = await lease.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", ["axvara-wa:" + DEFAULT_BOT_NUMBER]);
+    if (!lock.rows[0].locked) {
+      // Destroy connection so Postgres immediately releases the acquired runtimeLock.
+      lease.release(true);
+      throw new Error("Another gateway owns this phone session");
+    }
+    lease.on("error", triggerLost);
+    lease.on("end", triggerLost);
+    const intervalMs = options.heartbeatMs ?? LEASE_HEARTBEAT_MS;
+    if (intervalMs > 0) {
+      heartbeat = setInterval(() => {
+        void lease.query("SELECT 1").catch(triggerLost);
+      }, intervalMs);
+      heartbeat.unref();
+    }
+    await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_delivery (
     key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('queued','sending','sent','unknown')),
     message_id TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
-  await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_control (
+    await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_control (
     phone TEXT PRIMARY KEY, next_send_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     paused_until TIMESTAMPTZ, group_id TEXT, last_ack_at TIMESTAMPTZ, last_sent_at TIMESTAMPTZ
   )`);
-  await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_welcome_inbox (
+    await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_welcome_inbox (
     key TEXT PRIMARY KEY, payload JSONB NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(), attempts INTEGER NOT NULL DEFAULT 0
   )`);
-  await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_runtime (
+    await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_runtime (
     id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT NOT NULL, revision TEXT NOT NULL,
     group_id TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
-  await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_promo_runtime (
+    await lease.query(`CREATE TABLE IF NOT EXISTS axvara_wa_promo_runtime (
     id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, revision TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
-  await lease.query("INSERT INTO axvara_wa_promo_runtime(id,phone,revision) VALUES(1,NULL,NULL) ON CONFLICT DO NOTHING");
-  await lease.query(`INSERT INTO axvara_wa_runtime(id,phone,revision,group_id)
+    await lease.query("INSERT INTO axvara_wa_promo_runtime(id,phone,revision) VALUES(1,NULL,NULL) ON CONFLICT DO NOTHING");
+    await lease.query(`INSERT INTO axvara_wa_runtime(id,phone,revision,group_id)
     VALUES(1,$1,'initial',(SELECT group_id FROM axvara_wa_control WHERE phone=$1)) ON CONFLICT DO NOTHING`, [DEFAULT_BOT_NUMBER]);
-  const runtime = (await lease.query("SELECT phone,revision FROM axvara_wa_runtime WHERE id=1")).rows[0];
-  if (!validBotNumber(runtime?.phone) || !runtime.revision) throw new Error("Invalid WhatsApp runtime settings");
-  BOT_NUMBER = runtime.phone; BOT_REVISION = runtime.revision;
-  await lease.query("INSERT INTO axvara_wa_control(phone) VALUES($1) ON CONFLICT DO NOTHING", [BOT_NUMBER]);
-  // With the exclusive session lock held, any interrupted sender is now genuinely ambiguous.
-  await lease.query("UPDATE axvara_wa_delivery SET status='unknown',updated_at=now() WHERE status='sending'");
-  return lease;
+    const runtime = (await lease.query("SELECT phone,revision FROM axvara_wa_runtime WHERE id=1")).rows[0];
+    if (!validBotNumber(runtime?.phone) || !runtime.revision) throw new Error("Invalid WhatsApp runtime settings");
+    BOT_NUMBER = runtime.phone; BOT_REVISION = runtime.revision;
+    await lease.query("INSERT INTO axvara_wa_control(phone) VALUES($1) ON CONFLICT DO NOTHING", [BOT_NUMBER]);
+    // With the exclusive session lock held, any interrupted sender is now genuinely ambiguous.
+    await lease.query("UPDATE axvara_wa_delivery SET status='unknown',updated_at=now() WHERE status='sending'");
+    return lease;
+  } catch (err) {
+    if (heartbeat) { clearInterval(heartbeat); heartbeat = undefined; }
+    // Ensure a failed initialization never leaks a locked connection back to the pool.
+    if (!(err instanceof Error && (err.message === "Another gateway owns this runtime" || err.message === "Another gateway owns this phone session"))) {
+      try { lease.release(true); } catch { /* already released */ }
+    }
+    throw err;
+  }
 }
 
 export async function deliveryClaim(key: string, target: string, text: string, phone = BOT_NUMBER) {

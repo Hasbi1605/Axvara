@@ -12,6 +12,7 @@ export async function schedulePaidFulfillment(
   execute?: () => Promise<unknown>,
   database?: DatabaseAccess,
 ): Promise<void> {
+  if (orderKind === "wallet_topup") return; // The paid D1 transaction already delivered the balance.
   const normalized = orderKind === "pedia" || orderKind === "games" ? orderKind : "apps";
   const metered = database?.d1 && unwrapD1(database.d1) !== database.d1;
   // Payment cron already committed the durable outbox. Never start an
@@ -49,7 +50,7 @@ export async function fulfillPaidOrder(orderCode: string, orderKind: unknown, de
     return;
   }
   const order = await queryFirst("SELECT * FROM orders WHERE code=? AND status='lunas' AND payment_status='paid'", orderCode);
-  if (!order) return;
+  if (!order || order.order_kind === "wallet_topup") return;
   const { createTunvnOrderLinks,processTunvnOrders } = await import("@/lib/tunvn/orders");
   if (!remaining()) return;
   await createTunvnOrderLinks(orderCode);

@@ -322,11 +322,15 @@ export async function transitionPendingPaymentToPaid(
         `INSERT INTO operation_guards (operation_id,valid)
          SELECT ?, CASE WHEN
            EXISTS(SELECT 1 FROM orders WHERE code=? AND status='pending' AND payment_status IN ('unpaid','pending')
-             AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))
+             AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+             AND (order_kind!='wallet_topup' OR EXISTS (SELECT 1 FROM dana_webhook_events e
+               JOIN payment_transactions p ON p.order_code=orders.code AND p.provider=e.provider
+                WHERE e.id=? AND ${options?.eventMode === "received_text" ? "p.provider='nowpayments' AND e.order_code=orders.code" : `((p.provider='gopay' AND (e.order_code IS NULL OR e.order_code=orders.code)) OR
+                  (p.provider='klikqris' AND e.order_code=orders.code AND e.event_key='klikqris:'||p.provider_order_id||':paid'))`})))
             AND EXISTS(SELECT 1 FROM payment_transactions WHERE order_code=? AND status IN ('initializing','pending'))
             AND ${options?.paymentMethod === "sekalipay_gateway" ? "EXISTS" : "NOT EXISTS"}(SELECT 1 FROM payment_transactions WHERE order_code=? AND provider='sekalipay_gateway')
          THEN 1 ELSE 0 END`,
-      ).bind(guardId, orderCode, orderCode, orderCode),
+      ).bind(guardId, orderCode, event?.id ?? null, orderCode, orderCode),
       d1.prepare(
         `UPDATE payment_transactions
          SET status='paid', paid_at=COALESCE(paid_at,?,datetime('now')),
@@ -406,7 +410,7 @@ export async function transitionPendingPaymentToPaid(
           `INSERT OR IGNORE INTO fulfillment_jobs
             (order_code, variant_id, inventory_id, sales_channel, status, attempt_count, next_attempt_at)
            SELECT ?,?,?,?, 'queued', 0, datetime('now')
-           WHERE EXISTS(SELECT 1 FROM orders WHERE code=?)`,
+           WHERE EXISTS(SELECT 1 FROM orders WHERE code=? AND order_kind!='wallet_topup')`,
         ).bind(
           orderCode,
           fulfillment.variantId,
