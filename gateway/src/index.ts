@@ -1,35 +1,66 @@
+import { readWhatsAppWebVersion, VERSION_RETRY_MS } from "./wa-web-version.js";
 import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { Mutex } from "async-mutex";
 import makeWASocket, {
   Browsers,
+  downloadMediaMessage,
   normalizeMessageContent,
   proto,
   type WASocket,
   type WAMessage,
 } from "@whiskeysockets/baileys";
 import { Boom } from "@hapi/boom";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pino from "pino";
 import { usePostgresAuthState } from "./pg-auth.js";
-import { BOT_NUMBER, botIdentity, matchesBotIdentity, validBotNumber, persistBotNumber, reloadBotIdentity, pool, initializeDurable, deliveryClaim, settleDelivery, releaseUnsentDelivery, pauseOutbound, requiresManualReconnect, isRestriction, groupAllowsBotSend } from "./durable.js";
+import { BOT_NUMBER, botIdentity, matchesBotIdentity, validBotNumber, persistBotNumber, reloadBotIdentity, pool, initializeDurable, deliveryClaim, settleDelivery, releaseUnsentDelivery, pauseOutbound, requiresManualReconnect, MAX_CONSECUTIVE_500_DISCONNECTS, isRestriction, groupAllowsBotSend } from "./durable.js";
 import { isNotificationGroupName, selectNotificationGroup, notificationGroupStatus, validNotificationKey, notificationContent, currentPromoKey, loadPromoImage } from "./group-target.js";
 import { registerPromoBot } from "./promo-bot.js";
 import { queueWelcome, drainWelcomes } from "./welcome-inbox.js";
 // (registerWrProxy tidak lagi diimpor — proxy WR pindah ke axvara-wr-proxy)
 
 const logger = pino({ name: "axvara-wa-gateway" });
+
+const SIGNAL_SESSION_LOG_RE = /^(?:Closing session:|Opening session:|Removing old closed session:|Session already closed)(?:\s|$)/;
+const REDACTED_CONSOLE_FN = Symbol("axvara.signalRedactorInstalled");
+
+/** Redaksi objek SessionEntry (berisi privKey/rootKey) yang dicetak libsignal ke console. */
+export function redactSignalConsoleArgs(args: unknown[]): unknown[] {
+  if (args.length < 2 || typeof args[0] !== "string" || !SIGNAL_SESSION_LOG_RE.test(args[0])) {
+    return args;
+  }
+  return [
+    args[0],
+    ...args.slice(1).map((item) => (item !== null && typeof item === "object" ? "[redacted]" : item)),
+  ];
+}
+
+/** Pasang pembungkus console.info/warn (idempoten) agar log libsignal tidak membocorkan kunci Signal. */
+export function installSignalLogRedactor(target: Pick<Console, "info" | "warn"> = console): void {
+  for (const method of ["info", "warn"] as const) {
+    const orig = target[method] as ((...args: unknown[]) => void) & { [REDACTED_CONSOLE_FN]?: boolean };
+    if (orig[REDACTED_CONSOLE_FN]) continue;
+    const wrapped = (...args: unknown[]) => orig.apply(target, redactSignalConsoleArgs(args));
+    (wrapped as unknown as { [REDACTED_CONSOLE_FN]?: boolean })[REDACTED_CONSOLE_FN] = true;
+    target[method] = wrapped as Console[typeof method];
+  }
+}
 const PORT = Number(process.env.PORT || 3001);
 const AXVARA_WEBHOOK_URL = process.env.AXVARA_WEBHOOK_URL || "https://axvara.tech/api/whatsapp/webhook";
 const AXVARA_WEBHOOK_TOKEN = process.env.AXVARA_WEBHOOK_TOKEN || "";
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
 const TARGET_GROUP_ID = process.env.TARGET_GROUP_ID || "120363412672344593@g.us";
+const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const MESSAGE_TTL_MS = 20 * 60 * 1000;
+const MEDIA_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 500;
 
 type CachedInbound = { message: WAMessage; expiresAt: number };
+type CachedMedia = { buffer: Buffer; contentType: string; expiresAt: number };
 
 const inboundMessages = new Map<string, CachedInbound>();
+const mediaFiles = new Map<string, CachedMedia>();
 let sock: WASocket | null = null;
 let isConnected = false;
 let pairingCodeRequested = false;
@@ -44,6 +75,9 @@ let notificationGroup: { id: string; subject: string } | null = null;
 let lastAckAt: string | null = null;
 let lastSendAtIso: string | null = null;
 let blocked = false;
+let authNeedsRelink = false;
+let consecutive500 = 0;
+let lastError: string | undefined;
 let switching = false;
 let configurationFailed = false;
 const sessionMutex = new Mutex();
@@ -119,6 +153,7 @@ function cacheKey(target: string, messageId: string): string {
 function cleanupCaches(): void {
   const now = Date.now();
   for (const [key, value] of inboundMessages) if (value.expiresAt <= now) inboundMessages.delete(key);
+  for (const [key, value] of mediaFiles) if (value.expiresAt <= now) mediaFiles.delete(key);
   while (inboundMessages.size > MAX_CACHED_MESSAGES) {
     const oldest = inboundMessages.keys().next().value;
     if (!oldest) break;
@@ -167,11 +202,19 @@ function startWhatsApp(): Promise<void> {
 }
 async function startSocket(): Promise<void> {
   await credsSaved;
-  const { state, saveCreds } = await usePostgresAuthState(BOT_NUMBER);
   const phone = BOT_NUMBER;
+  const { state, saveCreds } = await usePostgresAuthState(phone);
   await stopSocket();
-  if (switching || shuttingDown) return;
+  const version = await readWhatsAppWebVersion();
+  if (switching || shuttingDown || blocked || BOT_NUMBER !== phone) return;
+  if (!version) {
+    logger.warn("WhatsApp Web version unavailable; retrying in 60s");
+    scheduleReconnect(VERSION_RETRY_MS);
+    return;
+  }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
   const socket = makeWASocket({
+    version,
     auth: state,
     getMessage: async key => {
       const cached = inboundMessages.get(cacheKey(key.remoteJid || "", key.id || ""));
@@ -204,7 +247,7 @@ async function startSocket(): Promise<void> {
   const current = () => sock === socket && BOT_NUMBER === phone && !switching && !shuttingDown;
   socket.ev.on("creds.update", () => {
     if (!current()) return;
-    credsSaved = credsSaved.then(saveCreds).catch(() => { if (current()) { blocked = true; void socket.end(undefined); } logger.error("Unable to persist session; stopped"); });
+    credsSaved = credsSaved.then(saveCreds).catch(() => { if (current()) { blocked = true; lastError = "Gagal menyimpan kredensial sesi bot."; void socket.end(undefined); } logger.error("Unable to persist session; stopped"); });
   });
   socket.ev.on("groups.update", updates => { if (!current()) return; for (const group of updates) if (group.id) { groupMetadataCache.delete(group.id); if (notificationGroup?.id === group.id) notificationGroup = null; } });
   socket.ev.on("group-participants.update", async update => {
@@ -241,23 +284,47 @@ async function startSocket(): Promise<void> {
     if (connection === "open") {
       isConnected = true;
       latestQr = false; pairingCode = "";
-      if (socket.user?.id?.split(":")[0]?.split("@")[0] !== phone) { blocked = true; isConnected = false; void socket.end(undefined); return; }
+      if (socket.user?.id?.split(":")[0]?.split("@")[0] !== phone) { blocked = true; isConnected = false; lastError = "Nomor WhatsApp terhubung tidak cocok dengan nomor bot."; void socket.end(undefined); return; }
       pairingCodeRequested = false;
       reconnectCount = 0;
+      consecutive500 = 0;
+      authNeedsRelink = false;
+      lastError = undefined;
       logger.info("WhatsApp connected successfully");
     }
     if (connection === "close") {
       isConnected = false;
+      latestQr = false;
+      pairingCode = "";
+      pairingExpiresAt = 0;
+      // A transport close must not turn an existing safety stop into permission to clear auth.
+      if (blocked) return;
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
       lastDisconnectCode = typeof statusCode === "number" ? statusCode : null;
       lastDisconnectAt = new Date().toISOString();
-      // Logged-out, forbidden, conflict, atau bad session perlu pemeriksaan
-      // owner; 401 sendiri tidak membuktikan nomor diblokir.
+      // Logged-out, forbidden, atau conflict perlu pemeriksaan owner;
+      // 401 sendiri tidak membuktikan nomor diblokir.
       if (requiresManualReconnect(statusCode)) {
         blocked = true;
+        authNeedsRelink = statusCode === 401;
+        consecutive500 = 0;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
+        lastError = `Sesi bot berhenti (kode ${statusCode}); perlu pemeriksaan manual.`;
         logger.error({ statusCode }, "WhatsApp session stopped; manual inspection required");
         return;
+      }
+      if (statusCode === 500) {
+        consecutive500 += 1;
+        if (consecutive500 >= MAX_CONSECUTIVE_500_DISCONNECTS) {
+          blocked = true;
+          authNeedsRelink = true;
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
+          lastError = "Sesi bot berhenti setelah beberapa kali error 500; perlu pemeriksaan manual.";
+          logger.error({ statusCode, consecutive500 }, "WhatsApp session stopped after consecutive 500s; manual inspection required");
+          return;
+        }
+      } else {
+        consecutive500 = 0;
       }
       // 515 = restart stream normal pasca-handshake → reconnect cepat 1 dtk.
       if (statusCode === 515) {
@@ -300,14 +367,26 @@ async function startSocket(): Promise<void> {
 
       rememberInbound(message);
 
-      // FX-15 / H-25: intake bukti gambar grup sudah pensiun — JANGAN unduh
-      // media ke RAM (risiko OOM DoS). Kirim penanda metadata ringan saja agar
-      // webhook tetap membalas arahan sopan untuk caption bukti pembayaran.
       let mediaPayload: { url: string; filename: string; extension: string } | undefined;
-      if (imageMessage) {
-        const contentType = imageMessage.mimetype || "image/jpeg";
-        const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
-        mediaPayload = { url: "wa-media://retired", filename: `image.${extension}`, extension };
+      if (imageMessage && PUBLIC_BASE_URL && sock) {
+        try {
+          const downloaded = await downloadMediaMessage(
+            message,
+            "buffer",
+            {},
+            { logger: logger as any, reuploadRequest: socket.updateMediaMessage },
+          );
+          const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded);
+          const contentType = imageMessage.mimetype || "image/jpeg";
+          if (buffer.byteLength <= MAX_MEDIA_BYTES && ["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+            const token = randomBytes(24).toString("hex");
+            const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
+            mediaFiles.set(token, { buffer, contentType, expiresAt: Date.now() + MEDIA_TTL_MS });
+            mediaPayload = { url: `${PUBLIC_BASE_URL}/media/${token}`, filename: `bukti-${inboxId}.${extension}`, extension };
+          }
+        } catch (error) {
+          logger.warn({ error, inboxId }, "Unable to cache incoming image");
+        }
       }
 
       try {
@@ -366,8 +445,11 @@ app.get("/health", async () => ({
   memoryRssMb: Math.round(process.memoryUsage().rss / 1e6),
 }));
 
-app.get<{ Params: { token: string } }>("/media/:token", async (_request, reply) => {
-  return reply.status(410).send({ status: false, reason: "media_intake_retired" });
+app.get<{ Params: { token: string } }>("/media/:token", async (request, reply) => {
+  const media = mediaFiles.get(request.params.token);
+  if (!media || media.expiresAt <= Date.now()) return reply.status(404).send({ status: false, reason: "media_not_found" });
+  mediaFiles.delete(request.params.token);
+  return reply.header("Cache-Control", "private, no-store").type(media.contentType).send(media.buffer);
 });
 
 // Antrean outbound legacy satu per satu, jeda 4–8 detik untuk membatasi beban.
@@ -427,7 +509,7 @@ app.get("/notification-status", async (request, reply) => sessionMutex.runExclus
   const control = (await pool.query("SELECT paused_until,last_sent_at,last_ack_at FROM axvara_wa_control WHERE phone=$1", [BOT_NUMBER])).rows[0];
   // groupName is the verified configured target; groupSubject preserves the
   // actual WhatsApp title. Pages validates the canonical name before enabling.
-  return { connected: isConnected, ...botIdentity(), ...notificationGroupStatus(group), error,
+  return { connected: isConnected, ...botIdentity(), ...notificationGroupStatus(group), error: error || lastError,
     blocked: blocked || Boolean(control?.paused_until && new Date(control.paused_until).getTime() > Date.now()),
     lastSendAt: control?.last_sent_at, lastAckAt: control?.last_ack_at };
 }));
@@ -445,11 +527,12 @@ app.post("/notification-number", async (request, reply) => sessionMutex.runExclu
     await stopSocket();
     // Drop permissions/pairing from the old phone before the commit too: its
     // outcome may be ambiguous, and recovery can load a different identity.
-    notificationGroup = null; groupMetadataCache.clear(); inboundMessages.clear();
+    notificationGroup = null; groupMetadataCache.clear(); inboundMessages.clear(); mediaFiles.clear();
     latestQr = false; pairingCode = ""; pairingExpiresAt = 0; pairingCodeRequested = false;
     await persistBotNumber(body.newBotNumber, body);
-    await promoBot.onMainBotNumberChanged();
+    promoBot.onMainBotNumberChanged();
     reconnectCount = 0; lastDisconnectCode = null; lastDisconnectAt = null;
+    authNeedsRelink = false; consecutive500 = 0; lastError = undefined;
     lastAckAt = null; lastSendAtIso = null; blocked = false; configurationFailed = false;
     switching = false;
     // Start the selected session. Pairing still requires a separate owner action.
@@ -457,6 +540,7 @@ app.post("/notification-number", async (request, reply) => sessionMutex.runExclu
     return { connected: isConnected, ...botIdentity() };
   } catch {
     blocked = true; configurationFailed = true;
+    lastError = "Tidak dapat mengganti nomor bot.";
     await stopSocket();
     notificationGroup = null; groupMetadataCache.clear(); latestQr = false; pairingCode = "";
     await reloadBotIdentity().catch(() => {});
@@ -471,29 +555,34 @@ app.post("/notification-pair", async (request, reply) => sessionMutex.runExclusi
     await reloadBotIdentity();
     if (!matchesBotIdentity((request.body || {}) as { botNumber?: string; botRevision?: string })) return reply.status(409).send({ reason: "bot_configuration_changed" });
     blocked = false; configurationFailed = false; latestQr = false; lastDisconnectCode = null;
+    authNeedsRelink = false; consecutive500 = 0; lastError = undefined;
     await startWhatsApp();
   }
   if (isConnected) return { connected: true, ...botIdentity() };
   if (pairingCode && pairingExpiresAt > Date.now()) return { connected: false, ...botIdentity(), pairingCode };
   if (pairingCodeRequested) return reply.status(409).send({ reason: "Permintaan pairing sedang berjalan. Cek koneksi kembali." });
-  if (blocked && lastDisconnectCode !== 401) return reply.status(409).send({ reason: "Sesi dihentikan karena pembatasan/konflik. Periksa WhatsApp sebelum menautkan kembali." });
+  if (blocked && !authNeedsRelink) return reply.status(409).send({ reason: "Sesi dihentikan karena pembatasan/konflik. Periksa WhatsApp sebelum menautkan kembali." });
   pairingCodeRequested = true;
   try {
-    if (lastDisconnectCode === 401) {
-      // An explicit admin action may replace only this bot's revoked credentials.
-      await credsSaved;
+    if (blocked && authNeedsRelink) {
+      // An explicit admin action may replace only this bot's revoked/exhausted credentials.
+      await stopSocket();
       await (await usePostgresAuthState(BOT_NUMBER)).clearAuth();
-      blocked = false; latestQr = false; lastDisconnectCode = null;
-      await startWhatsApp();
-    } else if (!sock && !blocked) {
+      authNeedsRelink = false;
+      consecutive500 = 0;
+      blocked = false;
       latestQr = false;
-      await startWhatsApp();
+      lastDisconnectCode = null;
+      lastError = undefined;
     }
+    if (!sock) await startWhatsApp();
     for (let tries = 0; !latestQr && tries < 20; tries++) await new Promise(r => setTimeout(r, 250));
     if (!sock || !latestQr) return reply.status(503).send({ reason: "Koneksi pairing belum siap. Coba kembali sebentar lagi." });
-    pairingCode = await sock.requestPairingCode(BOT_NUMBER);
+    const pairingSocket = sock;
+    const code = await pairingSocket.requestPairingCode(BOT_NUMBER);
     await credsSaved;
-    if (blocked) throw new Error("Pairing session could not be persisted");
+    if (blocked || sock !== pairingSocket || !latestQr) throw new Error("Pairing session changed");
+    pairingCode = code;
     pairingExpiresAt = Date.now()+60_000;
     return { connected: false, ...botIdentity(), pairingCode };
   } catch { return reply.status(503).send({ reason: "Tidak dapat membuat kode pairing. Periksa WhatsApp nomor bot." }); }
@@ -542,7 +631,10 @@ async function sendGroupNotification(request: FastifyRequest, reply: FastifyRepl
       return reply.status(expiryReason ? 410 : 503).send({ status: false, reason: expiryReason || "notification_gateway_unavailable" });
     }
     // Wrap the socket promise so the session lock releases at admission, not on completion.
-    const send = current.sendMessage(group.id, image ? { image, caption: body.message } : content);
+    const messagePayload = image
+      ? { image, caption: body.message }
+      : ("text" in content ? { ...content, linkPreview: null } : content);
+    const send = current.sendMessage(group.id, messagePayload);
     void send.catch(() => {});
     return { started: true as const, pending: send, current, phone };
     });
@@ -561,7 +653,15 @@ async function sendGroupNotification(request: FastifyRequest, reply: FastifyRepl
     } catch (error) {
       await settleDelivery(body.idempotencyKey!, undefined, phone);
       await pauseOutbound(isRestriction(error) ? 24*60 : 15, phone);
-      if (session.current() && (isRestriction(error) || (error instanceof Error && error.message === "send_timeout"))) { blocked = true; void current.end(undefined); }
+      if (session.current() && isRestriction(error)) {
+        blocked = true;
+        lastError = "Sesi bot dibatasi atau terputus saat mengirim.";
+        void current.end(undefined);
+      } else if (session.current() && error instanceof Error && error.message === "send_timeout") {
+        blocked = true;
+        lastError = "Pengiriman timeout; periksa status sebelum mencoba lagi.";
+        void current.end(undefined);
+      }
       return reply.status(409).send({ status: false, outcomeUnknown: true, reason: "delivery_outcome_unknown" });
     } finally { if (timer) clearTimeout(timer); }
   } catch { return reply.status(503).send({ status: false, reason: "notification_gateway_unavailable" }); }
@@ -589,7 +689,7 @@ async function sendLegacy(request: FastifyRequest, reply: FastifyReply) {
         if (!session.current()) return { rejection: [503, "whatsapp_not_connected"] } as const;
         if (!allowed()) return { rejection: [403, "target_not_allowed"] } as const;
         const quoted = quotedMessage(target, body.inboxId);
-        const content = { text: body.message! };
+        const content = { text: body.message!, linkPreview: null };
         const pending = session.socket!.sendMessage(target, content, quoted ? { quoted } : undefined);
         void pending.catch(() => {});
         return { pending, quoted: Boolean(quoted) };
@@ -626,16 +726,14 @@ app.all("/wr/*", async (_request, reply) => {
 });
 
 async function main(): Promise<void> {
+  installSignalLogRedactor();
   if (!PUBLIC_BASE_URL) logger.warn("PUBLIC_BASE_URL is not set; incoming image proofs will not be forwarded");
   await initializeDurable(() => { blocked = true; shuttingDown = true; void sock?.end(undefined); void promoBot.stop(); process.exitCode = 1; setTimeout(() => process.exit(1), 1000).unref(); });
   setInterval(flushWelcomes, 5_000).unref();
   flushWelcomes();
   await app.listen({ port: PORT, host: "0.0.0.0" });
   logger.info({ port: PORT }, "HTTP server listening");
-  await startWhatsApp().catch((error) => {
-    logger.error({ type: error?.name }, "Initial WhatsApp start failed; scheduling reconnect");
-    scheduleReconnect(5_000);
-  });
+  await startWhatsApp();
   await promoBot.start().catch((error) => {
     logger.error({ error }, "Promo bot startup failed; main bot unaffected");
   });

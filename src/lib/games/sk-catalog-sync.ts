@@ -401,9 +401,10 @@ export async function syncGamesSkCatalog(
   }
 
   const existingRows = await db.queryAll(
-    `SELECT buyer_sku_code, sk_product_id, game_slug, supplier_active, sell_price, stock,
-            product_name, min_order, unlimited_stock, description, image_url,
-            required_fields_json, validation_json
+    `SELECT buyer_sku_code, sk_variant_id, sk_sku, sk_product_id, sk_product_name,
+            game_slug, game_brand, product_type, product_type_name, product_name,
+            cost, sell_price, stock, min_order, unlimited_stock, supplier_active,
+            description, image_url, required_fields_json, validation_json
        FROM games_products WHERE supplier='sekalipay'`,
   );
   const knownSlugs = new Map<number, string>();
@@ -442,41 +443,61 @@ export async function syncGamesSkCatalog(
     { settings, gamePercent, variantMarkup },
   );
   let catalogChanged = false;
+  const changedRows: GamesSkDbRow[] = [];
   const builtSkus = new Set<string>();
   for (const row of built.rows) {
     builtSkus.add(row.sku);
     const prev = existingBySku.get(row.sku);
-    if (!prev
-      || Number(prev.supplier_active) !== row.active
+    if (!prev) {
+      catalogChanged = true;
+      changedRows.push(row);
+      continue;
+    }
+    const prevImage = prev.image_url == null ? null : String(prev.image_url);
+    const effectiveImage = row.image ?? prevImage;
+    const visibleChanged = Number(prev.supplier_active) !== row.active
       || Number(prev.sell_price) !== row.sell
       || Number(prev.stock) !== row.stock
       || String(prev.product_name ?? "") !== row.name
       || Number(prev.min_order) !== row.minOrder
       || Number(prev.unlimited_stock) !== 0
       || String(prev.description ?? "") !== row.desc
-      || String(prev.image_url ?? "") !== (row.image ?? String(prev.image_url ?? ""))
+      || prevImage !== effectiveImage
       || String(prev.required_fields_json ?? "") !== row.fieldsJson
-      || String(prev.validation_json ?? "") !== row.validationJson) {
+      || String(prev.validation_json ?? "") !== row.validationJson;
+    if (visibleChanged) catalogChanged = true;
+    const rowChanged = visibleChanged
+      || Number(prev.sk_variant_id) !== row.variantId
+      || String(prev.sk_sku ?? "") !== row.skSku
+      || Number(prev.sk_product_id) !== row.productId
+      || String(prev.sk_product_name ?? "") !== row.productName
+      || String(prev.game_slug ?? "").trim() === ""
+      || String(prev.game_brand ?? "") !== row.brand
+      || String(prev.product_type ?? "") !== row.typeName
+      || String(prev.product_type_name ?? "") !== row.typeName
+      || Number(prev.cost) !== row.cost;
+    if (rowChanged) changedRows.push(row);
+  }
+  const removedSkus: string[] = [];
+  for (const [sku, prev] of existingBySku) {
+    if (!builtSkus.has(sku) && Number(prev.supplier_active) !== 0) {
+      removedSkus.push(sku);
       catalogChanged = true;
     }
   }
-  if (!catalogChanged) {
-    for (const [sku, prev] of existingBySku) {
-      if (!builtSkus.has(sku) && Number(prev.supplier_active) !== 0) {
-        catalogChanged = true;
-        break;
-      }
-    }
-  }
-  const chunked = chunkRows(built.rows);
+  const chunked = chunkRows(changedRows);
   if ("error" in chunked) {
     await recordSyncError(db, "games_sk_catalog", `${chunked.error}:${chunked.detail}`, now);
     return { ok: false, error: chunked.error, detail: chunked.detail };
   }
+  const deactivatePayloads: string[] = [];
+  for (let i = 0; i < removedSkus.length; i += 400) {
+    deactivatePayloads.push(JSON.stringify(removedSkus.slice(i, i + 400)));
+  }
 
-  // Admission: hitung sisa statement SETELAH 3 baca yang sudah terpakai di atas;
-  // `canSpend` menilai sisa itu terhadap ceiling cron yang sebenarnya.
-  const remainingStatements = chunked.payloads.length + GAMES_SK_CATALOG_WRITE_OVERHEAD;
+  // Admission: hitung sisa statement SETELAH 5 baca yang sudah terpakai di atas;
+  // hanya baris berubah & SKU nonaktif yang ditulis (tidak menulis ulang baris identik).
+  const remainingStatements = chunked.payloads.length + deactivatePayloads.length + 2;
   const statements = remainingStatements + GAMES_SK_CATALOG_READ_STATEMENTS;
   if (remainingStatements > GAMES_SK_CATALOG_MAX_CHUNKS + GAMES_SK_CATALOG_WRITE_OVERHEAD
     || statements > GAMES_SK_CATALOG_STATEMENT_BUDGET || !db.canSpend(remainingStatements)) {
@@ -510,24 +531,27 @@ export async function syncGamesSkCatalog(
     if (db.d1) {
       const { generateCatalogRevision, noteCatalogRevisionUpdated } = await import("@/lib/catalog-cache");
       const nextRevision = catalogChanged ? generateCatalogRevision(db) : null;
+      const upsertStmts = chunked.payloads.map((payload) => db.d1!.prepare(UPSERT_SQL).bind(syncedAt, syncedAt, payload));
+      const deactivateStmts = deactivatePayloads.map((payload) => db.d1!.prepare(DEACTIVATE_BY_SKU_SQL).bind(payload));
+      const markerStmt = nextRevision
+        ? db.d1.prepare(SUCCESS_MARKER_WITH_REV_SQL).bind(
+            "games_sk_catalog_success_at",
+            String(now),
+            "games_sk_catalog_last_error",
+            nextRevision,
+          )
+        : db.d1.prepare(SUCCESS_MARKER_SQL).bind("games_sk_catalog_success_at", String(now), "games_sk_catalog_last_error");
       // Satu batch atomik: kegagalan di tengah tidak meninggalkan snapshot parsial.
-      const results = await db.d1.batch([
-        ...chunked.payloads.map((payload) => db.d1!.prepare(UPSERT_SQL).bind(syncedAt, syncedAt, payload)),
-        db.d1.prepare(DEACTIVATE_SQL).bind(syncedAt),
-        nextRevision
-          ? db.d1.prepare(SUCCESS_MARKER_WITH_REV_SQL).bind(
-              "games_sk_catalog_success_at",
-              String(now),
-              "games_sk_catalog_last_error",
-              nextRevision,
-            )
-          : db.d1.prepare(SUCCESS_MARKER_SQL).bind("games_sk_catalog_success_at", String(now), "games_sk_catalog_last_error"),
-      ]);
-      deactivated = Number(results[chunked.payloads.length]?.meta?.changes ?? 0);
+      const results = await db.d1.batch([...upsertStmts, ...deactivateStmts, markerStmt]);
+      for (let i = 0; i < deactivateStmts.length; i += 1) {
+        deactivated += Number(results[upsertStmts.length + i]?.meta?.changes ?? 0);
+      }
       if (nextRevision) noteCatalogRevisionUpdated("games", nextRevision, db);
     } else {
       for (const payload of chunked.payloads) await db.execRun(UPSERT_SQL, syncedAt, syncedAt, payload);
-      deactivated = Number((await db.execRun(DEACTIVATE_SQL, syncedAt)).changes ?? 0);
+      for (const payload of deactivatePayloads) {
+        deactivated += Number((await db.execRun(DEACTIVATE_BY_SKU_SQL, payload)).changes ?? 0);
+      }
       await recordSyncSuccess(db, "games_sk_catalog", now);
       if (catalogChanged || deactivated > 0) {
         const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
@@ -543,7 +567,7 @@ export async function syncGamesSkCatalog(
     ok: true,
     products: built.products,
     variants: fetched.variants,
-    upserted: built.rows.length,
+    upserted: changedRows.length,
     deactivated,
     unsupported: built.contracts.filter((contract) => !contract.supported).length,
     statements,
@@ -595,5 +619,6 @@ ON CONFLICT(buyer_sku_code) DO UPDATE SET
   synced_at = excluded.synced_at,
   updated_at = excluded.updated_at`;
 
-const DEACTIVATE_SQL = `UPDATE games_products SET supplier_active=0, updated_at=datetime('now')
-  WHERE supplier='sekalipay' AND synced_at IS NOT NULL AND synced_at < ? AND supplier_active<>0`;
+const DEACTIVATE_BY_SKU_SQL = `UPDATE games_products SET supplier_active=0, updated_at=datetime('now')
+  WHERE supplier='sekalipay' AND supplier_active<>0
+    AND buyer_sku_code IN (SELECT value FROM json_each(?))`;

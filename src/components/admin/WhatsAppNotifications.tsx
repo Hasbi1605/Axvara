@@ -12,7 +12,17 @@ export function WhatsAppNotifications() {
   const [newNumber, setNewNumber] = useState("");
   const phone = state.gateway?.botNumber;
   const revision = state.gateway?.botRevision || "initial";
-  const active = state.config?.enabled && (state.config.botNumber || DEFAULT_SALES_BOT_NUMBER) === phone && (state.config.botRevision || "initial") === revision;
+  const enabled = Boolean(state.config?.enabled && (state.config.botNumber || DEFAULT_SALES_BOT_NUMBER) === phone && (state.config.botRevision || "initial") === revision);
+  const connected = Boolean(state.gateway?.connected);
+  const blocked = Boolean(state.gateway?.blocked);
+  const active = enabled && connected && !blocked;
+  const dot = blocked ? "bg-admin-danger" : active ? "bg-admin-success" : connected ? "bg-admin-warning" : "bg-admin-muted";
+  const statusText = blocked
+    ? "Bot dijeda"
+    : connected
+      ? `Bot tersambung${state.gateway?.groupName ? ` · ${state.gateway.groupName}` : " · grup belum ditemukan"}`
+      : "Bot belum tersambung";
+  const notifyText = enabled ? (blocked || !connected ? "Notifikasi aktif (tertahan koneksi)" : "Notifikasi aktif") : "Notifikasi belum aktif";
   async function refresh() {
     const fresh = await fetch("/api/admin/whatsapp-notifications", { cache: "no-store" });
     if (!fresh.ok) throw new Error("Gagal memeriksa koneksi.");
@@ -48,15 +58,15 @@ export function WhatsAppNotifications() {
   return <Card className="mt-6 p-6" role="region" aria-label="Katalog ready WhatsApp">
     <h2 className="text-base font-semibold text-admin-fg">Katalog ready ke grup WhatsApp</h2>
     <p className="mt-1 text-sm text-admin-muted">Bot {phone || "belum tersedia"} · Grup AXVARA&apos;S. Katalog ready beserta gambar promosi pukul 09.00 dan 17.00 WIB. Notifikasi pembelian berhasil tidak dikirim ke grup.</p>
-    <p className="mt-3 flex items-center gap-2 text-sm font-medium text-admin-fg"><span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${active ? "bg-admin-success" : state.gateway?.connected ? "bg-admin-warning" : "bg-admin-muted"}`} />{state.gateway?.connected ? `Bot tersambung${state.gateway.groupName ? ` · ${state.gateway.groupName}` : " · grup belum ditemukan"}` : "Bot belum tersambung"} · {active ? "Notifikasi aktif" : "Notifikasi belum aktif"}</p>
-    {state.gateway?.blocked && <p role="status" className="mt-3 rounded-md border border-admin-warning/25 bg-admin-warning/10 px-3 py-2 text-sm text-admin-warning">Pengiriman dijeda. Periksa WhatsApp nomor bot sebelum melanjutkan.</p>}
+    <p className="mt-3 flex items-center gap-2 text-sm font-medium text-admin-fg"><span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />{statusText} · {notifyText}</p>
+    {blocked && <p role="status" className="mt-3 rounded-md border border-admin-warning/25 bg-admin-warning/10 px-3 py-2 text-sm text-admin-warning">Pengiriman dijeda. Periksa WhatsApp nomor bot sebelum melanjutkan.</p>}
     {(state.error || state.gateway?.error) && <p role="alert" className="mt-3 rounded-md border border-admin-danger/25 bg-admin-danger/10 px-3 py-2 text-sm text-admin-danger">{state.error || state.gateway?.error}</p>}
-    {code && state.gateway && !state.gateway.connected && <div className="mt-4 rounded-md border border-admin-info/25 bg-admin-info/10 p-4">
+    {code && state.gateway && !connected && <div className="mt-4 rounded-md border border-admin-info/25 bg-admin-info/10 p-4">
       <p className="font-mono text-xl font-semibold tracking-widest text-admin-fg">{code}</p>
       <p className="mt-2 text-xs leading-6 text-admin-muted">Di WhatsApp {phone}: Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor telepon. Masukkan kode ini, lalu cek koneksi. Kode berlaku singkat; jangan dibagikan.</p>
     </div>}
     <div className="mt-4 flex flex-wrap gap-2">
-      {([['pair','Hubungkan nomor bot'],['status','Cek koneksi'],[active ? 'disable' : 'enable',active ? 'Nonaktifkan notifikasi' : 'Aktifkan notifikasi']] as const).map(([action,label]) => <Button type="button" key={action} disabled={busy || (action !== "status" && !state.gateway) || (action === "pair" && Boolean(state.gateway?.connected))} onClick={() => void request(action === "status" ? undefined : action)} variant={action === "enable" ? "default" : "outline"}>{busy ? "Memproses…" : label}</Button>)}
+      {([['pair','Hubungkan nomor bot'],['status','Cek koneksi'],[enabled ? 'disable' : 'enable',enabled ? 'Nonaktifkan notifikasi' : 'Aktifkan notifikasi']] as const).map(([action,label]) => <Button type="button" key={action} disabled={busy || (action !== "status" && !state.gateway) || (action === "pair" && connected) || (action === "enable" && (!connected || blocked))} onClick={() => void request(action === "status" ? undefined : action)} variant={action === "enable" ? "default" : "outline"}>{busy ? "Memproses…" : label}</Button>)}
       <Button type="button" variant="ghost" disabled={busy || !state.gateway?.botRevision} onClick={() => { setEditing(!editing); setNewNumber(""); }}>{editing ? "Batal ganti nomor" : "Ganti nomor bot"}</Button>
     </div>
     {editing && <form className="mt-4 grid max-w-xl gap-3 rounded-md border border-admin-border p-4" onSubmit={event => { event.preventDefault(); if (!busy && normalizeBotNumber(newNumber) && normalizeBotNumber(newNumber) !== phone) void request("number"); }}>

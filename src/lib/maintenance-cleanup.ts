@@ -103,10 +103,50 @@ export async function runMaintenanceCleanup(db: DatabaseAccess) {
         AND julianday(d.updated_at)<julianday('now','-90 days')
       ORDER BY d.updated_at LIMIT ${PRUNE_BATCH})`,
   ));
+  // Kampanye restock otomatis bervolume tinggi memakai retensi 14 hari setelah
+  // selesai agar broadcast_deliveries tidak membengkak.
+  const restockBroadcasts = await prune(db, () => db.execRun(
+    `DELETE FROM broadcast_deliveries WHERE rowid IN (
+      SELECT d.rowid FROM broadcast_deliveries d
+      JOIN broadcast_campaigns c ON c.id=d.campaign_id
+      WHERE c.created_by='cron:restock' AND c.status='completed'
+        AND d.status IN ('sent','failed','unknown','skipped','canceled')
+        AND julianday(d.updated_at)<julianday('now','-14 days')
+      ORDER BY d.updated_at LIMIT ${PRUNE_BATCH})`,
+  ));
+  // Hapus penanda broadcast_dlq:* (>1 hari) yang kampanyenya sudah selesai/batal.
+  const dlqMarkers = await prune(db, () => db.execRun(
+    `DELETE FROM store_settings WHERE key IN (
+      SELECT key FROM store_settings
+      WHERE key GLOB 'broadcast_dlq:*'
+        AND julianday(updated_at)<julianday('now','-1 day')
+        AND (
+          NOT json_valid(value)
+          OR json_extract(value, '$.campaignId') IS NULL
+          OR NOT EXISTS (
+            SELECT 1 FROM broadcast_campaigns c
+            WHERE c.id=json_extract(value, '$.campaignId')
+              AND c.status NOT IN ('completed','canceled')
+          )
+        )
+      LIMIT 200)`,
+  ));
+  // Tutup job fulfillment zombie yang order-nya sudah kadaluarsa/dibatalkan.
+  const zombieJobs = await prune(db, () => db.execRun(
+    `UPDATE fulfillment_jobs
+        SET status='failed', last_error='order_not_paid_cleanup',
+            locked_until=NULL, next_attempt_at=NULL, updated_at=datetime('now')
+      WHERE id IN (
+        SELECT fj.id FROM fulfillment_jobs fj
+        JOIN orders o ON o.code=fj.order_code
+        WHERE fj.status IN ('queued','retry')
+          AND o.status IN ('kadaluarsa','dibatalkan')
+        LIMIT 200)`,
+  ));
   // Failed deletes leave the marker unchanged so the next tick can recover.
   if (db.canSpend(1)) await db.execRun(`INSERT INTO store_settings(key,value,updated_at)
     VALUES('maintenance_cleanup_at',datetime('now'),datetime('now'))
     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`);
   const whatsapp = Number(sessions.changes || 0) + Number(inbox.changes || 0);
-  return { rows_cleaned: whatsapp + Number(events.changes || 0) + Number(revoked.changes || 0) + Number(claims.changes || 0) + Number(attempts.changes || 0) + Number(login.changes || 0) + Number(security.changes || 0) + syncLogs + balanceLogs + telegram + broadcasts + pixelPurged, whatsapp_rows_cleaned: whatsapp };
+  return { rows_cleaned: whatsapp + Number(events.changes || 0) + Number(revoked.changes || 0) + Number(claims.changes || 0) + Number(attempts.changes || 0) + Number(login.changes || 0) + Number(security.changes || 0) + syncLogs + balanceLogs + telegram + broadcasts + restockBroadcasts + dlqMarkers + zombieJobs + pixelPurged, whatsapp_rows_cleaned: whatsapp };
 }

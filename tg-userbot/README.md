@@ -142,3 +142,7 @@ Telegram -> Settings -> Devices -> pilih sesi userbot -> Terminate. Lalu
 ```bash
 npm test   # node:test, tanpa jaringan/Telegram (termasuk muat modul mtcute + konversi sesi offline)
 ```
+
+## Status rilis VPS
+
+- **3 Desember 2026:** modul `src/{forward,paid,server}.mjs` (termasuk perbaikan `H-22` resolusi peer + ping Session #2 `mtcute`) disinkronkan dan dideploy ke VPS (`/home/ec2-user/axvara-tg-userbot/src/`, backup `src.backup-20261203`, `@mtcute` terpasang); `sha256sum` cocok lokal, service `active`, dan `GET http://127.0.0.1:8791/health` mengembalikan `{"ok":true,"ready":true}`.

@@ -1,7 +1,7 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0179_wallet_topups.sql",
-  "schema_sha256": "d72ba021c432223ebdc92629c50bfebb2f4e2d9ac09aa76a49ca25818b15a486",
+  "schema_through": "0180_wallet_topups.sql",
+  "schema_sha256": "c0aace9539ad32d76d5039e685666280baf3962a74b1d522b890e8f9965f3d50",
   "migrations": [
     "0002_editorial_agent.sql",
     "0003_checkout_integrity.sql",
@@ -178,8 +178,9 @@
     "0174_telegram_group_promo.sql",
     "0175_telegram_group_promo_paid_stars.sql",
     "0176_telegram_group_promo_cta_channel.sql",
-    "0177_buyer_accounts_clerk.sql",
-    "0178_wallet_ledger.sql",
-    "0179_wallet_topups.sql"
+    "0177_cleanup_stale_fulfillment_and_dlq.sql",
+    "0178_buyer_accounts_clerk.sql",
+    "0179_wallet_ledger.sql",
+    "0180_wallet_topups.sql"
   ]
 }

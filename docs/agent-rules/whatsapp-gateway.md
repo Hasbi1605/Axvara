@@ -1,5 +1,11 @@
 # Aturan agent — WhatsApp gateway, grup, siaran
 
+**4 Desember 2026 — ketahanan koneksi `CB:status`/kode 500 & status panel admin:** `gateway/scripts/patch-baileys-status-ack.js` (dijalankan lewat `postinstall`) menambal Baileys `7.0.0-rc14` agar stanza `<status>` top-level selalu di-`ack` dan tidak memutus sesi tiap ~50 menit (`Stream Errored (ack)` / kode `500`). Disconnect `500` tidak lagi langsung memblokir sesi permanen: kedua bot mencoba reconnect otomatis hingga `MAX_CONSECUTIVE_500_DISCONNECTS = 5` kali berturut-turut (reset saat `open`) sebelum berhenti manual dan membuka opsi tautan ulang di admin (`401`/`403`/`440` tetap berhenti seketika; `403`/`440`/pembatasan tetap menolak pair `409`). `GET /notification-status` mengekspos `lastError`, dan kartu admin `WhatsAppNotifications` / `WhatsAppPromoBot` membedakan indikator koneksi (`bg-admin-danger` saat dijeda) vs saklar D1 (`aktif (tertahan koneksi)`) agar tombol Nonaktifkan tetap dapat dipakai saat bot dijeda.
+
+**3 Desember 2026 — Bot Promo setelah ganti HP:** admin dapat menautkan ulang nomor yang sama melalui Pengaturan Toko setelah WhatsApp menutup sesi dengan 401 atau 500. Hanya aksi pairing admin dengan nomor dan revisi aktif yang mengganti auth promo. Pengiriman yang dijeda karena pembatasan atau hasil ambigu tetap dilindungi.
+
+**2 Desember 2026 — pemulihan koneksi kedua bot:** gateway membaca revisi WhatsApp Web ketika membuka tiap socket, termasuk saat reconnect setelah 405. Jika revisi belum tersedia, tunggu 60 detik sebelum mencoba lagi. Sesi yang masih tertaut digunakan kembali secara otomatis.
+
 **21 November 2026 — keputusan owner (FX-15, implementasi lokal):** kanal jual
 sekarang dan ke depan hanya **web dan bot Telegram**. Grup WhatsApp bukan kanal
 jual; pertahankan promo/siaran dan sambutan yang sudah ada. `.d` khusus admin,

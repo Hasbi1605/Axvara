@@ -99,3 +99,6 @@ tg-userbot/node_modules
 *.session
 session.string
 .clerk/
+.clerk-credentials*
+.claude/
+.kiro/

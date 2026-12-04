@@ -16,11 +16,6 @@ function getPool(): pg.Pool {
       connectionString,
       ssl: { rejectUnauthorized: false },
       max: 10,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
-    });
-    pool.on("error", (err) => {
-      console.error("[auth-pg] idle pool client error:", err instanceof Error ? err.message : String(err));
     });
   }
   return pool;

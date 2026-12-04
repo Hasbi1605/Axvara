@@ -5903,8 +5903,9 @@ Gateway token existing untuk GET `/promo-bot/status`, POST `/promo-bot/number`
 `{newBotNumber,botNumber|null,botRevision|null}`, POST `/promo-bot/pair`
 `{botNumber,botRevision}`, GET `/promo-bot/groups?botNumber=&botRevision=`, POST
 `/promo-bot/send-promo` `{target,message,idempotencyKey,botNumber,botRevision}`.
+Setelah sesi promo (atau bot utama) terputus dengan 401 atau 5 kali kode 500 berturut-turut, aksi pair admin menutup socket lama, menunggu simpan kredensial dan mengganti auth khusus nomor terkait. Disconnect 500 sementara mencoba ulang otomatis (reset saat open); konflik 440, larangan 403 serta jeda pembatasan/timeout tetap memblokir dan menolak pair 409.
 Status mencakup configured/connected/blocked/nomor/revisi/lastSendAt/lastAckAt;
-grup id/subject/size/canSend. Pacing60detik per nomor promo, gambar existing sama.
+grup id/subject/size/canSend. Kartu admin (`WhatsAppNotifications` dan `WhatsAppPromoBot`) membedakan status koneksi (`bg-admin-danger` saat dijeda, menampilkan `lastError`) dari saklar D1 (`aktif (tertahan koneksi)`) dan tetap membuka tombol Nonaktifkan saat bot dijeda. Pacing60detik per nomor promo, gambar existing sama.
 Tidak ada env Pages baru; nomor tidak boleh sama dengan bot notifikasi.
 Pairing owner setelah deploy; implementasi bukan bukti deployment/kiriman nyata.
 
@@ -5923,6 +5924,7 @@ env Pages. DATABASE_URL/URL/token/TARGET_GROUP_ID Heroku existing dipertahankan.
 Nomor awal6283181632507 dipakai hanya untuk bootstrap kompatibel. Nomor sesi aktif
 dibaca dari `axvara_wa_runtime`, bukan env WA_BOT_NUMBER/WHATSAPP_BOT_NUMBER lama.
 
+- Kedua socket memakai `fetchLatestWaWebVersion` saat start dan reconnect (timeout 10 detik). Nilai bawaan Baileys saat `isLatest=false` dilewati. Bila revisi belum tersedia, timer sesi mencoba lagi setelah 60 detik; sesi PostgreSQL dipertahankan.
 - Auth/key Postgres berprefix nomor terpilih, ditangkap immutable per auth state;
   default6283181632507: tetap memakai kredensial existing, tidak menghapus key lama.
   `axvara_wa_control` menyimpan grup pin/pacing/pause/last send/ACK;
@@ -5930,10 +5932,14 @@ dibaca dari `axvara_wa_runtime`, bukan env WA_BOT_NUMBER/WHATSAPP_BOT_NUMBER lam
   Advisory lock runtime tunggal melarang socket ganda lintas nomor; lock default
   lama juga dipertahankan untuk rolling upgrade. Flush credentials serial,
   reconnect timer tunggal/backoff, metadata grup cache5menit + invalidasi event,
-  getMessage dari payload durable. 401/403/440/500 berhenti, 515 restart normal;
-  code401 sendiri bukan bukti ban. Tidak ada pairing code/QR dalam log.
+  getMessage dari payload durable. 401/403/440 berhenti seketika; 500 dicoba
+  ulang backoff hingga 5 kali berturut-turut (reset saat open) sebelum berhenti;
+  515 restart normal; patch `postinstall` `patch-baileys-status-ack.js` membalas
+  ACK stanza `<status>` top-level; `code 401` sendiri bukan bukti ban. Tidak ada
+  pairing code/QR dalam log.
 - Admin-only GET/POST `/api/admin/whatsapp-notifications`: status, pair, enable,
-  disable. Proxy gateway token-only `/notification-status`, `/notification-pair`,
+  disable. Proxy gateway token-only `/notification-status` (kini menyertakan
+  `lastError` saat terputus/dijeda), `/notification-pair`,
   `/send-promo` (foto+caption katalog; revisi11November2026 lokal).
   `/send-notification` lama kini410 setelah pemeriksaan token, tidak mengirim
   transaksi. Pair eksplisit owner; grup pertama nama unik AXVARA'S
@@ -7547,3 +7553,13 @@ yang dikirim AXVARA.
 - Migrasi data `0173_storebat_new_products_20261129.sql` mempertahankan ID varian, modal dan harga. `SB-122` menggantikan `SB-19` di Coursera `#397`; `SB-148` pindah ke CapCut `#392` (Grup `#5`); `SB-150` pindah dan mengaktifkan Replit `#438` tanpa mengaktifkan `SB-5`. Tiga induk fallback yang kosong (`#51973`, `#51975`, `#51977`) diarsipkan, agregat dihitung ulang, dan `catalog_revision_market` disegarkan.
 - Copilot `#51976` dipetakan ulang ke `microsoft-copilot-sb`; `SB-149` dan `TUNVN-122` berbagi slot `Premium 1 Bulan`. Grup `merge_variants` memakai `prefer_product_id=51959` dan `prefer_margin=0`; kartu dan slug stabil, sedangkan slot mengikuti ketersediaan dan modal. Salinan kartu lama yang menyatakan garansi tunggal diperbarui tanpa menimpa deskripsi kustom.
 - Mapping dan copy ID/EN di `src/lib/storebat/{families,copy}.ts`; bootstrap ledger mencatat migrasi data ini tanpa perubahan skema. Tidak ada perubahan flag, checkout, atau dispatch. Detail paket dan daftar yang ditahan ada di [aturan StoreBat](agent-rules/storebat.md).
+
+### 16.71 Hardening Audit 7 Hari (D1, Queue, Fulfillment, Test, WA Gateway & VPS) — 3 Desember 2026
+
+- **Games SK diff-upsert (`src/lib/games/sk-catalog-sync.ts`):** membandingkan seluruh field persisten terhadap `games_products WHERE supplier='sekalipay'` untuk mengirim ke `UPSERT_SQL` **hanya varian baru/berubah** dan menonaktifkan varian hilang lewat `DEACTIVATE_BY_SKU_SQL` (`json_each`), alih-alih menimpa semua ~1.594 baris tiap 10 menit. Tick identik hanya menulis klaim CAS + `games_sk_catalog_success_at` (`0` baris `games_products` tersentuh).
+- **Queue `axvara-broadcast` (`mcp-worker/wrangler.toml`):** `max_batch_size` diturunkan `10 → 2` (`max_concurrency = 1`, `max_retries = 3`) untuk menekan batch cancel/timeout dan DLQ saat lonjakan `cron:restock`.
+- **Anti-loop fulfillment & migrasi `0177` (`src/lib/fulfillment/delivery/process.ts`, `drizzle/migrations/0177_cleanup_stale_fulfillment_and_dlq.sql`):** `processJobItems` memakai backoff `5` menit bila `attempted === 0 && pending.length === 0` (job menunggu pipeline supplier, tanpa mengecualikan `fulfillment_status='not_required'` karena status tersebut menjadi default order baru sebelum diproses pertama kali). Migrasi `0177` idempoten menyelesaikan item/job `not_required` yang link supplier-nya `cancelled_by_admin`, menutup job zombie order `kadaluarsa`/`dibatalkan`, dan membersihkan penanda `broadcast_dlq:*` untuk kampanye yang sudah tuntas.
+- **`runMaintenanceCleanup` (`src/lib/maintenance-cleanup.ts`):** menambah 3 prune berbatas setelah `broadcasts`: `cron:restock` `broadcast_deliveries` selesai `>14` hari, penanda `broadcast_dlq:*` `>1` hari tanpa kampanye aktif, dan penutupan job zombie `kadaluarsa`/`dibatalkan`.
+- **Guard `gopay-wake` Vitest (`src/lib/payments/gopay-wake.ts`, `tests/setup/gopay-wake-off.ts`, `vitest.config.ts`):** `GOPAY_POLLER_WAKE_URL="off"` (default setup Vitest) + guard `VITEST` mencegah test memanggil VPS produksi.
+- **WA Gateway (`gateway/src/index.ts`, `src/app/api/cron/lite/route.ts`):** `installSignalLogRedactor` meredaksi objek `SessionEntry` `libsignal` pada stdout Heroku; send teks memasang `linkPreview: null`; sampler `/health` menaikkan timeout ke `5 dtk` + log diagnostik tersanitasi saat non-`"true"`.
+- **VPS (`axvara-wr-proxy`, Caddy, `axvara-tg-userbot`, `journald`):** semua terpasang 3 Des 2026 — Caddy `/etc/caddy/Caddyfile` memakai `format filter` menghapus header auth sebelum menulis `/var/log/caddy/wr-proxy.log` dan arsip log mentah dibersihkan; `wr-proxy` memakai `--no-network-family-autoselection` + `setDefaultAutoSelectFamily(false)` + bind default `127.0.0.1:3001` + `readBodyText`/`describeNetworkError`; `axvara-tg-userbot` disinkronkan ke commit `H-22` (`/home/ec2-user/axvara-tg-userbot/src/`); `journald` dibatasi `SystemMaxUse=200M`.

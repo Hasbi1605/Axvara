@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS wallet_link_requests (
   token_hash TEXT NOT NULL UNIQUE,
   expires_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_wallet_link_requests_expires ON wallet_link_requests(expires_at);
 
 CREATE TABLE IF NOT EXISTS wallet_link_challenges (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS wallet_link_challenges (
 CREATE INDEX IF NOT EXISTS idx_wallet_link_challenge_active
   ON wallet_link_challenges(buyer_id, telegram_user_id, expires_at, used_at);
 CREATE INDEX IF NOT EXISTS idx_wallet_challenges_telegram ON wallet_link_challenges(telegram_user_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_challenges_expires ON wallet_link_challenges(expires_at);
 
 -- Link and consume together. Never replace a linked identity or merge two
 -- existing wallets, even if both currently show zero funds.

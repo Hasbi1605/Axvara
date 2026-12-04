@@ -64,3 +64,45 @@ it("asks for a number when none is configured and blocks enabling without a conn
   expect((screen.getByText("Aktifkan promo") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByText("Edit grup") as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("shows blocked promo status accurately and keeps Nonaktifkan promo usable when enabled in D1", async () => {
+  let enabled = true;
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/store-settings") return { ok: true, json: async () => ({ settings: { whatsappGroupUrl: "https://chat.whatsapp.com/current" } }) };
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      if (body.action === "disable") enabled = false;
+      return { ok: true, json: async () => ({ ok: true, config: { enabled, botNumber: "628123456789", botRevision: "initial", groups: [{ id: "123@g.us", subject: "Writable" }] } }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        gateway: {
+          configured: true,
+          connected: false,
+          blocked: true,
+          botNumber: "628123456789",
+          botRevision: "initial",
+          error: "Sesi promo berhenti setelah beberapa kali error 500; perlu pemeriksaan manual.",
+        },
+        config: {
+          enabled,
+          botNumber: "628123456789",
+          botRevision: "initial",
+          groups: [{ id: "123@g.us", subject: "Writable" }],
+        },
+      }),
+    };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<WhatsAppPromoBot />);
+  const statusLine = await screen.findByText("Bot dijeda · Promo aktif (tertahan koneksi)");
+  expect(statusLine.querySelector("span")?.className).toContain("bg-admin-danger");
+  expect(screen.getByRole("alert").textContent).toContain("error 500");
+  const disableBtn = screen.getByText("Nonaktifkan promo") as HTMLButtonElement;
+  expect(disableBtn.disabled).toBe(false);
+  fireEvent.click(disableBtn);
+  await screen.findByText("Bot dijeda · Promo belum aktif");
+  const posts = (fetcher.mock.calls as unknown as Call[]).filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)));
+  expect(posts[0]).toEqual({ action: "disable", botNumber: "628123456789", botRevision: "initial" });
+});

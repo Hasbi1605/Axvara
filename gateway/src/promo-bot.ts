@@ -1,3 +1,4 @@
+import { readWhatsAppWebVersion, VERSION_RETRY_MS } from "./wa-web-version.js";
 import type { FastifyInstance } from "fastify";
 import { Mutex } from "async-mutex";
 import makeWASocket, {
@@ -21,9 +22,9 @@ import {
   pool,
   deliveryClaim,
   settleDelivery,
-  releaseUnsentDelivery,
   pauseOutbound,
   requiresManualReconnect,
+  MAX_CONSECUTIVE_500_DISCONNECTS,
   isRestriction,
   groupAllowsBotSend,
 } from "./durable.js";
@@ -43,6 +44,7 @@ export interface PromoBotDeps {
     warn: (...args: any[]) => void;
     error: (...args: any[]) => void;
   };
+  readVersion?: typeof readWhatsAppWebVersion;
   createSocket?: typeof makeWASocket;
   loadImage?: typeof loadPromoImage;
   authProvider?: typeof usePostgresAuthState;
@@ -53,7 +55,7 @@ export interface PromoBotController {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   health: () => { configured: boolean; connected: boolean; blocked: boolean };
-  onMainBotNumberChanged: () => Promise<void>;
+  onMainBotNumberChanged: () => void;
 }
 
 const GROUP_METADATA_TTL_MS = 5 * 60_000;
@@ -66,6 +68,7 @@ const SOCKET_EVENTS = [
 ] as const;
 
 export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): PromoBotController {
+  const readVersion = deps.readVersion ?? readWhatsAppWebVersion;
   const createSocket = deps.createSocket ?? makeWASocket;
   const loadImage = deps.loadImage ?? loadPromoImage;
   const authProvider = deps.authProvider ?? usePostgresAuthState;
@@ -85,7 +88,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   let pairingExpiresAt = 0;
   let pairingCodeRequested = false;
   let reconnectCount = 0;
-  let lastDisconnectCode: number | null = null;
+  let consecutive500 = 0;
+  let authNeedsRelink = false;
   let lastDisconnectAt: string | null = null;
   let lastError: string | undefined;
 
@@ -164,9 +168,16 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
     }
     const { state, saveCreds } = await authProvider(phone);
     await stopSocket();
-    if (switching || shuttingDown || PROMO_BOT_NUMBER !== phone) return;
-
+    const version = await readVersion();
+    if (switching || shuttingDown || blocked || PROMO_BOT_NUMBER !== phone || phone === deps.getMainBotNumber()) return;
+    if (!version) {
+      deps.logger.warn("Promo bot WhatsApp Web version unavailable; retrying in 60s");
+      scheduleReconnect(VERSION_RETRY_MS);
+      return;
+    }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
     const socket = createSocket({
+      version,
       auth: state,
       getMessage: async key => {
         const row = (
@@ -253,16 +264,24 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         }
         pairingCodeRequested = false;
         reconnectCount = 0;
+        consecutive500 = 0;
+        authNeedsRelink = false;
         lastError = undefined;
         deps.logger.info("Promo bot WhatsApp connected successfully");
       }
       if (connection === "close") {
         isConnected = false;
         const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-        lastDisconnectCode = typeof statusCode === "number" ? statusCode : null;
+        latestQr = false;
+        pairingCode = "";
+        pairingExpiresAt = 0;
+        // A transport close must not turn an existing safety stop into permission to clear auth.
+        if (blocked) return;
         lastDisconnectAt = new Date().toISOString();
         if (requiresManualReconnect(statusCode)) {
           blocked = true;
+          authNeedsRelink = statusCode === 401;
+          consecutive500 = 0;
           if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = undefined;
@@ -270,6 +289,22 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           lastError = `Sesi promo berhenti (kode ${statusCode}); perlu pemeriksaan manual.`;
           deps.logger.error({ statusCode }, "Promo bot session stopped; manual inspection required");
           return;
+        }
+        if (statusCode === 500) {
+          consecutive500 += 1;
+          if (consecutive500 >= MAX_CONSECUTIVE_500_DISCONNECTS) {
+            blocked = true;
+            authNeedsRelink = true;
+            if (reconnectTimer) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = undefined;
+            }
+            lastError = "Sesi promo berhenti setelah beberapa kali error 500; perlu pemeriksaan manual.";
+            deps.logger.error({ statusCode, consecutive500 }, "Promo bot session stopped after consecutive 500s; manual inspection required");
+            return;
+          }
+        } else {
+          consecutive500 = 0;
         }
         if (statusCode === 515) {
           deps.logger.info("Promo bot stream restart (515), reconnecting in 1s");
@@ -376,7 +411,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         pairingCodeRequested = false;
         await persistPromoBotNumber(body.newBotNumber, { botNumber: body.botNumber, botRevision: body.botRevision });
         reconnectCount = 0;
-        lastDisconnectCode = null;
+        consecutive500 = 0;
+        authNeedsRelink = false;
         lastDisconnectAt = null;
         blocked = false;
         configurationFailed = false;
@@ -388,13 +424,6 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         const reason = error instanceof Error ? error.message : "";
         if (reason === "bot_configuration_changed" || reason === "same_as_notification_bot") {
           await reloadPromoBotIdentity().catch(() => {});
-          switching = false;
-          if (PROMO_BOT_NUMBER && !blocked && !shuttingDown && PROMO_BOT_NUMBER !== deps.getMainBotNumber()) {
-            void startPromoWhatsApp().catch((err) => {
-              deps.logger.error({ type: err?.name }, "Promo bot restart after 409 failed; scheduling reconnect");
-              scheduleReconnect(5_000);
-            });
-          }
           return reply.status(409).send({ reason });
         }
         blocked = true;
@@ -429,7 +458,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         blocked = false;
         configurationFailed = false;
         latestQr = false;
-        lastDisconnectCode = null;
+        consecutive500 = 0;
+        authNeedsRelink = false;
         lastError = undefined;
         await startPromoWhatsApp();
       }
@@ -442,28 +472,28 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       if (isConnected) return { connected: true, ...promoBotIdentity() };
       if (pairingCode && pairingExpiresAt > Date.now()) return { connected: false, ...promoBotIdentity(), pairingCode };
       if (pairingCodeRequested) return reply.status(409).send({ reason: "Permintaan pairing sedang berjalan. Cek koneksi kembali." });
-      if (blocked && lastDisconnectCode !== 401) {
+      if (blocked && !authNeedsRelink) {
         return reply.status(409).send({ reason: "Sesi dihentikan karena pembatasan/konflik. Periksa WhatsApp sebelum menautkan kembali." });
       }
       pairingCodeRequested = true;
       try {
-        if (lastDisconnectCode === 401) {
-          await credsSaved;
+        if (blocked && authNeedsRelink) {
+          await stopSocket();
           await (await authProvider(phone)).clearAuth();
+          authNeedsRelink = false;
+          consecutive500 = 0;
           blocked = false;
           latestQr = false;
-          lastDisconnectCode = null;
           lastError = undefined;
-          await startPromoWhatsApp();
-        } else if (!sock && !blocked) {
-          latestQr = false;
-          await startPromoWhatsApp();
         }
+        if (!sock) await startPromoWhatsApp();
         for (let tries = 0; !latestQr && tries < 20; tries++) await new Promise(r => setTimeout(r, 250));
         if (!sock || !latestQr) return reply.status(503).send({ reason: "Koneksi pairing belum siap. Coba kembali sebentar lagi." });
-        pairingCode = await sock.requestPairingCode(phone);
+        const pairingSocket = sock;
+        const code = await pairingSocket.requestPairingCode(phone);
         await credsSaved;
-        if (blocked) throw new Error("Pairing session could not be persisted");
+        if (blocked || sock !== pairingSocket || !latestQr) throw new Error("Pairing session changed");
+        pairingCode = code;
         pairingExpiresAt = Date.now() + 60_000;
         return { connected: false, ...promoBotIdentity(), pairingCode };
       } catch {
@@ -547,17 +577,6 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       const message = body.message;
       const key = body.idempotencyKey;
       const phone = PROMO_BOT_NUMBER!;
-      const capturedSock = sock;
-      const identity = promoBotIdentity();
-      const sessionAlive = () =>
-        sock === capturedSock &&
-        Boolean(sock) &&
-        isConnected &&
-        !blocked &&
-        !switching &&
-        !shuttingDown &&
-        PROMO_BOT_NUMBER !== deps.getMainBotNumber() &&
-        matchesPromoBotIdentity(identity);
 
       try {
         let meta: GroupMetadata | undefined;
@@ -568,17 +587,14 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           meta = participatingCache.data[target];
         } else {
           try {
-            meta = await capturedSock.groupMetadata(target);
-            if (meta && sessionAlive()) groupMetadataCache.set(target, { data: meta, expiresAt: Date.now() + GROUP_METADATA_TTL_MS });
+            meta = await sock.groupMetadata(target);
+            if (meta) groupMetadataCache.set(target, { data: meta, expiresAt: Date.now() + GROUP_METADATA_TTL_MS });
           } catch {
-            if (!sessionAlive()) return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+            if (!isConnected) return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
             meta = undefined;
           }
         }
-        if (!sessionAlive()) {
-          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
-        }
-        if (!meta || !groupAllowsBotSend(meta, capturedSock.user?.lid, phone)) {
+        if (!meta || !groupAllowsBotSend(meta, sock.user?.lid, phone)) {
           return reply.status(409).send({ status: false, reason: "promo_group_not_allowed" });
         }
 
@@ -591,9 +607,6 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         if (!currentPromoBotKey(key)) {
           return reply.status(410).send({ status: false, reason: "promo_expired" });
         }
-        if (!sessionAlive()) {
-          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
-        }
 
         const content = notificationContent(message, "promo");
         const claim = await deliveryClaim(key, target, JSON.stringify(content), phone);
@@ -605,28 +618,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         }
 
         const current = sock;
-        const expiredNow = !currentPromoBotKey(key);
-        if (!sessionAlive() || !current || expiredNow) {
-          await releaseUnsentDelivery(key).catch(() => {});
-          return reply
-            .status(expiredNow ? 410 : 503)
-            .send({ status: false, reason: expiredNow ? "promo_expired" : "whatsapp_not_connected" });
-        }
-
         let timer: ReturnType<typeof setTimeout> | undefined;
-        let send: Promise<WAMessage | undefined>;
-        try {
-          send = current.sendMessage(target, { image, caption: message });
-        } catch (error) {
-          await settleDelivery(key, undefined, phone);
-          await pauseOutbound(isRestriction(error) ? 24 * 60 : 15, phone);
-          if (isRestriction(error)) {
-            blocked = true;
-            lastError = "Sesi promo dibatasi atau terputus saat mengirim.";
-            void current.end(undefined);
-          }
-          return reply.status(409).send({ status: false, outcomeUnknown: true, reason: "delivery_outcome_unknown" });
-        }
+        const send = current.sendMessage(target, { image, caption: message });
         const settle = (result: WAMessage | undefined) =>
           settleDelivery(key, result?.key?.id || undefined, phone, result?.message ? JSON.stringify(result.message) : undefined);
         void send.then(settle).catch(() => {});
@@ -668,10 +661,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   return {
     async start() {
       await initializePromoRuntime();
-      await startPromoWhatsApp().catch((error) => {
-        deps.logger.error({ type: error?.name }, "Initial promo bot start failed; scheduling reconnect");
-        scheduleReconnect(5_000);
-      });
+      await startPromoWhatsApp();
     },
     async stop() {
       shuttingDown = true;
@@ -689,20 +679,17 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         blocked,
       };
     },
-    async onMainBotNumberChanged() {
-      await promoMutex.runExclusive(async () => {
-        if (PROMO_BOT_NUMBER && PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = undefined;
-          }
-          blocked = true;
-          isConnected = false;
-          lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
-          await starting?.catch(() => {});
-          await stopSocket();
+    onMainBotNumberChanged() {
+      if (PROMO_BOT_NUMBER && PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = undefined;
         }
-      });
+        blocked = true;
+        isConnected = false;
+        lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+        void stopSocket();
+      }
     },
   };
 }

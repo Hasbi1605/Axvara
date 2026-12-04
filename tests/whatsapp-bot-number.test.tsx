@@ -79,4 +79,24 @@ describe('manual bot-number controls',()=>{
   expect(screen.getByText(/Bot belum tersedia/)).toBeTruthy();
   expect((screen.getByText('Ganti nomor bot') as HTMLButtonElement).disabled).toBe(true);
  });
+ it('shows blocked error state accurately and keeps disable button usable while enabled in D1',async()=>{
+  let enabled=true;
+  const fetcher=vi.fn(async(_url:unknown,init?:RequestInit)=>{
+   const body=init?.body?JSON.parse(String(init.body)):null;
+   if(body?.action==='disable')enabled=false;
+   return {ok:true,json:async()=>({config:{enabled,botNumber:FIRST,botRevision:'initial'},gateway:{connected:false,blocked:true,botNumber:FIRST,botRevision:'initial',error:'Sesi bot berhenti setelah beberapa kali error 500; perlu pemeriksaan manual.'}})};
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<WhatsAppNotifications/>);
+  const statusLine=await screen.findByText(/Bot dijeda · Notifikasi aktif \(tertahan koneksi\)/);
+  expect(statusLine.querySelector('span')?.className).toContain('bg-admin-danger');
+  expect(statusLine.querySelector('span')?.className).not.toContain('bg-admin-success');
+  expect(screen.getByRole('alert').textContent).toContain('error 500');
+  const disableBtn=screen.getByText('Nonaktifkan notifikasi') as HTMLButtonElement;
+  expect(disableBtn.disabled).toBe(false);
+  fireEvent.click(disableBtn);
+  await screen.findByText(/Bot dijeda · Notifikasi belum aktif/);
+  const post=fetcher.mock.calls.map(c=>c[1]?.body&&JSON.parse(String(c[1].body))).find(b=>b?.action==='disable');
+  expect(post).toEqual({action:'disable',botNumber:FIRST,botRevision:'initial'});
+ });
 });

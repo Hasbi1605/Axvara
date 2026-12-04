@@ -18,7 +18,11 @@ export default defineConfig({
     // `.tsx` sebelumnya TIDAK termasuk, sehingga test komponen apa pun akan
     // diam-diam tidak pernah dijalankan.
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
-    setupFiles: ["./tests/setup/jsdom-storage.ts", "./tests/setup/telegram-custom-emoji-off.ts"],
+    setupFiles: [
+      "./tests/setup/jsdom-storage.ts",
+      "./tests/setup/telegram-custom-emoji-off.ts",
+      "./tests/setup/gopay-wake-off.ts",
+    ],
   },
   resolve: {
     alias: {

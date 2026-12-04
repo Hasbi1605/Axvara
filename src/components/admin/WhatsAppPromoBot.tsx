@@ -23,12 +23,15 @@ export function WhatsAppPromoBot() {
   const identity = { botNumber: phone, botRevision: gateway?.botRevision ?? null };
   const sameIdentity = Boolean(phone && state.config?.botNumber === phone && state.config?.botRevision === identity.botRevision);
   const saved = sameIdentity ? state.config?.groups ?? [] : [];
-  const active = Boolean(sameIdentity && state.config?.enabled && !gateway?.blocked);
+  const enabled = Boolean(sameIdentity && state.config?.enabled);
+  const blocked = Boolean(gateway?.blocked);
   const connected = Boolean(gateway?.connected);
+  const active = enabled && connected && !blocked;
   const showNumberForm = editingNumber || (Boolean(gateway) && !phone);
   const newNumber = normalizeBotNumber(number);
-  const dot = gateway?.blocked ? "bg-admin-danger" : active ? "bg-admin-success" : connected ? "bg-admin-warning" : "bg-admin-muted";
-  const statusText = gateway?.blocked ? "Bot dijeda" : connected ? "Bot tersambung" : phone ? "Bot belum tersambung" : "Nomor bot belum diatur";
+  const dot = blocked ? "bg-admin-danger" : active ? "bg-admin-success" : connected ? "bg-admin-warning" : "bg-admin-muted";
+  const statusText = blocked ? "Bot dijeda" : connected ? "Bot tersambung" : phone ? "Bot belum tersambung" : "Nomor bot belum diatur";
+  const promoText = enabled ? (blocked || !connected ? "Promo aktif (tertahan koneksi)" : "Promo aktif") : "Promo belum aktif";
 
   async function load() {
     const response = await fetch("/api/admin/whatsapp-promo-bot", { cache: "no-store" });
@@ -59,7 +62,7 @@ export function WhatsAppPromoBot() {
     setState(s => ({ ...s, gateway: { ...s.gateway!, ...body.gateway } }));
     setCode(body.gateway?.pairingCode || "");
   });
-  const toggle = () => run(async () => { await post(active ? "disable" : "enable"); await load(); });
+  const toggle = () => run(async () => { await post(enabled ? "disable" : "enable"); await load(); });
   const saveNumber = () => run(async () => {
     setCode("");
     await post("number", { newBotNumber: number });
@@ -92,8 +95,8 @@ export function WhatsAppPromoBot() {
   return <Card className="mt-6 p-6" role="region" aria-label="Bot Promo WhatsApp">
     <h2 className="text-base font-semibold text-admin-fg">Bot Promo ke grup WhatsApp</h2>
     <p className="mt-1 text-sm text-admin-muted">Bot {phone || "belum diatur"} · {saved.length} grup tujuan. Katalog ready yang sama dengan AXVARA&apos;S pukul 09.00 dan 17.00 WIB.</p>
-    <p className="mt-3 flex items-center gap-2 text-sm font-medium text-admin-fg"><span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />{statusText} · {active ? "Promo aktif" : "Promo belum aktif"}</p>
-    {gateway?.blocked && <p role="status" className="mt-3 rounded-md border border-admin-warning/25 bg-admin-warning/10 px-3 py-2 text-sm text-admin-warning">Pengiriman dijeda. Periksa WhatsApp nomor bot sebelum melanjutkan.</p>}
+    <p className="mt-3 flex items-center gap-2 text-sm font-medium text-admin-fg"><span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />{statusText} · {promoText}</p>
+    {blocked && <p role="status" className="mt-3 rounded-md border border-admin-warning/25 bg-admin-warning/10 px-3 py-2 text-sm text-admin-warning">Pengiriman dijeda. Periksa WhatsApp nomor bot sebelum melanjutkan.</p>}
     {(state.error || gateway?.error) && <p role="alert" className="mt-3 rounded-md border border-admin-danger/25 bg-admin-danger/10 px-3 py-2 text-sm text-admin-danger">{state.error || gateway?.error}</p>}
     {notice && <p role="status" className="mt-3 text-sm text-admin-success">{notice}</p>}
     {code && !connected && <div className="mt-4 rounded-md border border-admin-info/25 bg-admin-info/10 p-4">
@@ -104,7 +107,7 @@ export function WhatsAppPromoBot() {
     <div className="mt-4 flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={busy || !phone || connected} onClick={() => void pair()}>Hubungkan nomor bot</Button>
       <Button type="button" variant="outline" disabled={busy} onClick={() => void check()}>Cek koneksi</Button>
-      <Button type="button" variant={active ? "outline" : "default"} disabled={busy || (!active && (!connected || Boolean(gateway?.blocked) || !saved.length))} onClick={() => void toggle()}>{active ? "Nonaktifkan promo" : "Aktifkan promo"}</Button>
+      <Button type="button" variant={enabled ? "outline" : "default"} disabled={busy || (!enabled && (!connected || blocked || !saved.length))} onClick={() => void toggle()}>{enabled ? "Nonaktifkan promo" : "Aktifkan promo"}</Button>
       <Button type="button" variant="outline" disabled={busy || !connected || groups !== null} onClick={() => void openGroups()}>Edit grup</Button>
       {phone && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditingNumber(!editingNumber); setNumber(""); }}>{editingNumber ? "Batal ganti nomor" : "Ganti nomor bot"}</Button>}
     </div>

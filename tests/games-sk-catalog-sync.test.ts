@@ -356,6 +356,37 @@ describe("syncGamesSkCatalog", () => {
     expect(fx.sql.prepare("SELECT value FROM store_settings WHERE key='games_sk_catalog_success_at'").get()).toEqual({ value: String(T0 + 10 * 60_000 + 30_000) });
     expect(fx.sql.prepare("SELECT value FROM store_settings WHERE key='games_sk_catalog_last_error'").get()).toEqual({ value: "" });
   });
+
+  it("skips games_products writes when unchanged, and only writes changed/removed SKUs on delta", async () => {
+    stubCatalog([product(33, "Mobile Legends", [variant(101), variant(102)])]);
+    expect(await syncGamesSkCatalog(db(), { now: T0 })).toMatchObject({ ok: true, upserted: 2, deactivated: 0 });
+    const initialSync101 = row("sk:101")!.synced_at;
+    const initialSync102 = row("sk:102")!.synced_at;
+
+    // Sinkron identik berikutnya: 0 upsert, 0 deaktivasi, synced_at baris tidak tersentuh, marker sukses tetap maju.
+    const t1 = T0 + 10 * 60_000;
+    expect(await syncGamesSkCatalog(db(), { now: t1 })).toMatchObject({
+      ok: true, upserted: 0, deactivated: 0, statements: 7,
+    });
+    expect(row("sk:101")!.synced_at).toBe(initialSync101);
+    expect(row("sk:102")!.synced_at).toBe(initialSync102);
+    expect(fx.sql.prepare("SELECT value FROM store_settings WHERE key='games_sk_catalog_success_at'").get()).toEqual({ value: String(t1) });
+
+    // Perubahan hanya 1 varian (stok 101 berubah): hanya 1 baris yang di-upsert, sk:102 tidak tersentuh.
+    const t2 = T0 + 20 * 60_000;
+    stubCatalog([product(33, "Mobile Legends", [variant(101, { stock: 42 }), variant(102)])]);
+    expect(await syncGamesSkCatalog(db(), { now: t2 })).toMatchObject({ ok: true, upserted: 1, deactivated: 0 });
+    expect(row("sk:101")!.stock).toBe(42);
+    expect(row("sk:101")!.synced_at).toBe(new Date(t2).toISOString());
+    expect(row("sk:102")!.synced_at).toBe(initialSync102);
+
+    // Penghapusan sk:102: 0 upsert, hanya sk:102 yang dinonaktifkan; sk:101 tetap utuh.
+    const t3 = T0 + 30 * 60_000;
+    stubCatalog([product(33, "Mobile Legends", [variant(101, { stock: 42 })])]);
+    expect(await syncGamesSkCatalog(db(), { now: t3 })).toMatchObject({ ok: true, upserted: 0, deactivated: 1 });
+    expect(row("sk:101")!.synced_at).toBe(new Date(t2).toISOString());
+    expect(row("sk:102")).toMatchObject({ supplier_active: 0 });
+  });
 });
 
 describe("DB-driven Games catalog resolution", () => {

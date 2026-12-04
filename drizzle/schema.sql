@@ -124,9 +124,11 @@ CREATE TABLE IF NOT EXISTS orders (
   locale TEXT NOT NULL DEFAULT 'id' CHECK (locale IN ('id','en')),
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now')),
-  wr_aggregate_refresh_token TEXT DEFAULT NULL
+  wr_aggregate_refresh_token TEXT DEFAULT NULL,
+  buyer_user_id TEXT DEFAULT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_kind_created ON orders(order_kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_buyer_user_created ON orders(buyer_user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_completed_notice_candidates
   ON orders(julianday(paid_at), code) WHERE status='lunas' AND payment_status='paid';
 CREATE UNIQUE INDEX IF NOT EXISTS orders_quote_id_unique
@@ -2771,7 +2773,7 @@ INSERT OR IGNORE INTO store_settings (key, value) VALUES
 
 CREATE TABLE IF NOT EXISTS buyer_users (
   id TEXT PRIMARY KEY,
-  email TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
   name TEXT NOT NULL,
   whatsapp TEXT NOT NULL DEFAULT '',
   referral_code TEXT NOT NULL UNIQUE,
@@ -2780,6 +2782,7 @@ CREATE TABLE IF NOT EXISTS buyer_users (
   pin_failed_attempts INTEGER NOT NULL DEFAULT 0,
   pin_locked_until TEXT,
   notif_prefs_json TEXT NOT NULL DEFAULT '{"orders":true,"topup":true,"affiliate":true}',
+  deleted_at TEXT DEFAULT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -2842,6 +2845,7 @@ CREATE TABLE IF NOT EXISTS wallet_link_requests (
   token_hash TEXT NOT NULL UNIQUE,
   expires_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_wallet_link_requests_expires ON wallet_link_requests(expires_at);
 
 CREATE TABLE IF NOT EXISTS wallet_link_challenges (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2855,6 +2859,7 @@ CREATE TABLE IF NOT EXISTS wallet_link_challenges (
 CREATE INDEX IF NOT EXISTS idx_wallet_link_challenge_active
   ON wallet_link_challenges(buyer_id, telegram_user_id, expires_at, used_at);
 CREATE INDEX IF NOT EXISTS idx_wallet_challenges_telegram ON wallet_link_challenges(telegram_user_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_challenges_expires ON wallet_link_challenges(expires_at);
 
 -- Link and consume together. Never replace a linked identity or merge two
 -- existing wallets, even if both currently show zero funds.
@@ -2902,7 +2907,9 @@ CREATE TRIGGER IF NOT EXISTS wallet_topup_no_delete BEFORE DELETE ON wallet_topu
   SELECT RAISE(ABORT,'wallet_topup_immutable');
 END;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_one_pending_topup ON orders(telegram_user_id)
-  WHERE order_kind='wallet_topup' AND status='pending';
+  WHERE order_kind='wallet_topup' AND status='pending' AND telegram_user_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_one_pending_web_topup ON orders(buyer_user_id)
+  WHERE order_kind='wallet_topup' AND status='pending' AND buyer_user_id IS NOT NULL;
 
 -- Runs within the existing verified payment batch. A manual flip with no paid
 -- provider transaction or missing owner aborts rather than creating funds.
@@ -2912,9 +2919,13 @@ WHEN NEW.order_kind='wallet_topup' AND NEW.payment_status='paid' AND OLD.payment
     THEN RAISE(ABORT,'wallet_topup_not_verified') END;
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM wallet_topups w
     JOIN wallet_accounts a ON a.id=w.wallet_account_id JOIN payment_transactions p ON p.order_code=w.order_code
-    WHERE w.order_code=NEW.code AND a.buyer_id IS NOT NULL AND a.telegram_user_id=NEW.telegram_user_id
-    AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid' AND
-    ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider='nowpayments')))
+    WHERE w.order_code=NEW.code AND a.buyer_id IS NOT NULL
+      AND (
+        (NEW.sales_channel='telegram' AND a.telegram_user_id IS NOT NULL AND a.telegram_user_id=NEW.telegram_user_id)
+        OR (NEW.sales_channel='web' AND a.buyer_id=NEW.buyer_user_id)
+      )
+      AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid'
+      AND ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider='nowpayments')))
     THEN RAISE(ABORT,'wallet_topup_not_verified') END;
   INSERT INTO wallet_ledger(wallet_account_id,wallet_kind,amount,balance_after,reason,reference,idempotency_key)
     SELECT w.wallet_account_id,'shopping',w.amount, w.amount+COALESCE((SELECT balance_after FROM wallet_ledger

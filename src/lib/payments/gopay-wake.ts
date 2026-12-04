@@ -26,9 +26,20 @@ export function resetGopayWakeForTest(): void {
 }
 
 async function sendWake(reason: string): Promise<boolean> {
-  const url = (process.env.GOPAY_POLLER_WAKE_URL || DEFAULT_GOPAY_POLLER_WAKE_URL).trim();
+  const rawUrl = (process.env.GOPAY_POLLER_WAKE_URL ?? "").trim();
+  if (rawUrl.toLowerCase() === "off" || rawUrl.toLowerCase() === "disabled") return false;
+  const url = rawUrl || DEFAULT_GOPAY_POLLER_WAKE_URL;
   const secret = (process.env.GOPAY_POLLER_SECRET || "").trim();
   if (!url || !secret) return false;
+  // Pengaman lapis kedua untuk Vitest: jangan pernah memanggil VPS produksi nyata
+  // bila test menyetel GOPAY_POLLER_WAKE_URL="" tanpa me-mock `fetch`.
+  if (
+    process.env.VITEST === "true"
+    && url === DEFAULT_GOPAY_POLLER_WAKE_URL
+    && typeof (globalThis.fetch as { mock?: unknown })?.mock === "undefined"
+  ) {
+    return false;
+  }
   try {
     const res = await fetch(url, {
       method: "POST",

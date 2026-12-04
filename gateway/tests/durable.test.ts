@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fingerprint, requiresManualReconnect, isRestriction, BOT_NUMBER, groupAllowsBotSend } from '../src/durable.js';
+import { fingerprint, requiresManualReconnect, MAX_CONSECUTIVE_500_DISCONNECTS, isRestriction, BOT_NUMBER, groupAllowsBotSend } from '../src/durable.js';
 test('announcement groups require this bot to be an admin, including LID identities', () => {
   assert.equal(groupAllowsBotSend({participants:[]}), false);
   assert.equal(groupAllowsBotSend({participants:[{id:BOT_NUMBER+'@s.whatsapp.net',admin:null}]}), true);
@@ -19,8 +19,9 @@ test('keys bind exact destination and payload without exposing either', () => {
   assert.equal(BOT_NUMBER, '6283181632507');
 });
 test('transient disconnects are different from revoked/conflicting sessions', () => {
-  for (const code of [401,403,440,500]) assert.equal(requiresManualReconnect(code), true);
-  for (const code of [408,428,503,515]) assert.equal(requiresManualReconnect(code), false);
+  assert.equal(MAX_CONSECUTIVE_500_DISCONNECTS, 5);
+  for (const code of [401,403,440]) assert.equal(requiresManualReconnect(code), true);
+  for (const code of [408,428,500,503,515]) assert.equal(requiresManualReconnect(code), false);
   assert.equal(isRestriction({output:{statusCode:463}}), true);
   assert.equal(isRestriction(new Error('Connection timed out 503')), false);
   assert.equal(isRestriction(new Error('forbidden')), true);
