@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import ConsoleOverviewPage from "@/app/(console)/akun/page";
-import ConsoleOrdersPage from "@/app/(console)/akun/pesanan/page";
+import ConsoleOverviewPage from "@/components/console/views/ConsoleOverviewView";
+import ConsoleOrdersPage from "@/components/console/views/ConsoleOrdersView";
 import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
-import ConsoleAffiliatePage from "@/app/(console)/akun/affiliate/page";
-import ConsoleSettingsPage from "@/app/(console)/akun/pengaturan/page";
+import ConsoleAffiliatePage from "@/components/console/views/ConsoleAffiliateView";
+import ConsoleSettingsPage from "@/components/console/views/ConsoleSettingsView";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
 
 vi.mock("next/navigation", () => ({

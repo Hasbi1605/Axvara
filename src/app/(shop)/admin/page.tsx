@@ -1,5 +1,6 @@
 "use client";
-import { Suspense, lazy, useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
 import type { ReportSelection } from "@/lib/revenue";
 import { AdminShell, type AdminSection } from "@/components/admin/AdminShell";
 import { Spinner } from "@/components/ui/Loading";
@@ -23,32 +24,32 @@ function sectionFallback(label: string) {
     </div>
   );
 }
-const CategoryManagerLazy = lazy(() => import("@/components/admin/CategoryManager").then((m) => ({ default: m.CategoryManager })));
-const PaymentMethodsManagerLazy = lazy(() => import("@/components/admin/PaymentMethodsManager").then((m) => ({ default: m.PaymentMethodsManager })));
-const SupplierTopupManagerLazy = lazy(() => import("@/components/admin/SupplierTopupManager").then((m) => ({ default: m.SupplierTopupManager })));
-const WarungRebahanManagerLazy = lazy(() => import("@/components/admin/WarungRebahanManager").then((m) => ({ default: m.WarungRebahanManager })));
-const SekalipayManagerLazy = lazy(() => import("@/components/admin/SekalipayManager").then((m) => ({ default: m.SekalipayManager })));
-const ProductGroupsManagerLazy = lazy(() => import("@/components/admin/ProductGroupsManager").then((m) => ({ default: m.ProductGroupsManager })));
-const SupplierLinksManagerLazy = lazy(() => import("@/components/admin/SupplierLinksManager").then((m) => ({ default: m.SupplierLinksManager })));
-const PediaManagerLazy = lazy(() => import("@/components/admin/PediaManager").then((m) => ({ default: m.PediaManager })));
-const GamesManagerLazy = lazy(() => import("@/components/admin/GamesManager").then((m) => ({ default: m.GamesManager })));
-const AivaultManagerLazy = lazy(() => import("@/components/admin/AivaultManager").then(m=>({default:m.AivaultManager})));
-const StorebatManagerLazy = lazy(() => import("@/components/admin/StorebatManager").then(m=>({default:m.StorebatManager})));
-const MiraiManagerLazy = lazy(() => import("@/components/admin/MiraiManager").then(m=>({default:m.MiraiManager})));
-const PixelverifManagerLazy = lazy(() => import("@/components/admin/PixelverifManager").then(m=>({default:m.PixelverifManager})));
-const TunvnManagerLazy = lazy(() => import("@/components/admin/TunvnManager").then((m) => ({ default: m.TunvnManager })));
-const BotAutomationManagerLazy = lazy(() => import("@/components/admin/BotAutomationManager"));
-const ArticlesManagerLazy = lazy(() => import("@/components/admin/ArticlesManager").then((m) => ({ default: m.ArticlesManager })));
-const BroadcastManagerLazy = lazy(() => import("@/components/admin/BroadcastManager").then((m) => ({ default: m.BroadcastManager })));
-const BannerManagerLazy = lazy(() => import("@/components/admin/BannerManager").then((m) => ({ default: m.BannerManager })));
-const NewsletterSubscribersLazy = lazy(() => import("@/components/admin/NewsletterSubscribers").then((m) => ({ default: m.NewsletterSubscribers })));
-const AgentIntegrationLazy = lazy(() => import("@/components/admin/AgentIntegration").then((m) => ({ default: m.AgentIntegration })));
-const StoreSettingsManagerLazy = lazy(() => import("@/components/admin/StoreSettingsManager").then((m) => ({ default: m.StoreSettingsManager })));
-const ProductsSectionLazy = lazy(() => import("@/components/admin/sections/ProductsSection").then((m) => ({ default: m.ProductsSection })));
-const ExpensesManagerLazy = lazy(() => import("@/components/admin/finance/ExpensesManager").then((m) => ({ default: m.ExpensesManager })));
-const ExpenseFormSheetLazy = lazy(() => import("@/components/admin/finance/ExpenseFormSheet").then((m) => ({ default: m.ExpenseFormSheet })));
-const ProductEditorModalLazy = lazy(() => import("@/components/admin/ProductEditorModal").then((m) => ({ default: m.ProductEditorModal })));
-const MembersManagerLazy = lazy(() => import("@/components/admin/MembersManager").then((m) => ({ default: m.MembersManager })));
+const CategoryManagerLazy = dynamic(() => import("@/components/admin/CategoryManager").then((m) => ({ default: m.CategoryManager })), { ssr: false });
+const PaymentMethodsManagerLazy = dynamic(() => import("@/components/admin/PaymentMethodsManager").then((m) => ({ default: m.PaymentMethodsManager })), { ssr: false });
+const SupplierTopupManagerLazy = dynamic(() => import("@/components/admin/SupplierTopupManager").then((m) => ({ default: m.SupplierTopupManager })), { ssr: false });
+const WarungRebahanManagerLazy = dynamic(() => import("@/components/admin/WarungRebahanManager").then((m) => ({ default: m.WarungRebahanManager })), { ssr: false });
+const SekalipayManagerLazy = dynamic(() => import("@/components/admin/SekalipayManager").then((m) => ({ default: m.SekalipayManager })), { ssr: false });
+const ProductGroupsManagerLazy = dynamic(() => import("@/components/admin/ProductGroupsManager").then((m) => ({ default: m.ProductGroupsManager })), { ssr: false });
+const SupplierLinksManagerLazy = dynamic(() => import("@/components/admin/SupplierLinksManager").then((m) => ({ default: m.SupplierLinksManager })), { ssr: false });
+const PediaManagerLazy = dynamic(() => import("@/components/admin/PediaManager").then((m) => ({ default: m.PediaManager })), { ssr: false });
+const GamesManagerLazy = dynamic(() => import("@/components/admin/GamesManager").then((m) => ({ default: m.GamesManager })), { ssr: false });
+const AivaultManagerLazy = dynamic(() => import("@/components/admin/AivaultManager").then(m=>({default:m.AivaultManager})), { ssr: false });
+const StorebatManagerLazy = dynamic(() => import("@/components/admin/StorebatManager").then(m=>({default:m.StorebatManager})), { ssr: false });
+const MiraiManagerLazy = dynamic(() => import("@/components/admin/MiraiManager").then(m=>({default:m.MiraiManager})), { ssr: false });
+const PixelverifManagerLazy = dynamic(() => import("@/components/admin/PixelverifManager").then(m=>({default:m.PixelverifManager})), { ssr: false });
+const TunvnManagerLazy = dynamic(() => import("@/components/admin/TunvnManager").then((m) => ({ default: m.TunvnManager })), { ssr: false });
+const BotAutomationManagerLazy = dynamic(() => import("@/components/admin/BotAutomationManager"), { ssr: false });
+const ArticlesManagerLazy = dynamic(() => import("@/components/admin/ArticlesManager").then((m) => ({ default: m.ArticlesManager })), { ssr: false });
+const BroadcastManagerLazy = dynamic(() => import("@/components/admin/BroadcastManager").then((m) => ({ default: m.BroadcastManager })), { ssr: false });
+const BannerManagerLazy = dynamic(() => import("@/components/admin/BannerManager").then((m) => ({ default: m.BannerManager })), { ssr: false });
+const NewsletterSubscribersLazy = dynamic(() => import("@/components/admin/NewsletterSubscribers").then((m) => ({ default: m.NewsletterSubscribers })), { ssr: false });
+const AgentIntegrationLazy = dynamic(() => import("@/components/admin/AgentIntegration").then((m) => ({ default: m.AgentIntegration })), { ssr: false });
+const StoreSettingsManagerLazy = dynamic(() => import("@/components/admin/StoreSettingsManager").then((m) => ({ default: m.StoreSettingsManager })), { ssr: false });
+const ProductsSectionLazy = dynamic(() => import("@/components/admin/sections/ProductsSection").then((m) => ({ default: m.ProductsSection })), { ssr: false });
+const ExpensesManagerLazy = dynamic(() => import("@/components/admin/finance/ExpensesManager").then((m) => ({ default: m.ExpensesManager })), { ssr: false });
+const ExpenseFormSheetLazy = dynamic(() => import("@/components/admin/finance/ExpenseFormSheet").then((m) => ({ default: m.ExpenseFormSheet })), { ssr: false });
+const ProductEditorModalLazy = dynamic(() => import("@/components/admin/ProductEditorModal").then((m) => ({ default: m.ProductEditorModal })), { ssr: false });
+const MembersManagerLazy = dynamic(() => import("@/components/admin/MembersManager").then((m) => ({ default: m.MembersManager })), { ssr: false });
 
 const ADMIN_SECTIONS: AdminSection[] = ["summary","expenses","products","orders","members","categories","payments","topup","warung","sekalipay","tunvn","aivault","storebat","mirai","pixelverif","pairs","links","pedia","games","articles","banners","broadcasts","subscribers","bot","agent","settings"];
 

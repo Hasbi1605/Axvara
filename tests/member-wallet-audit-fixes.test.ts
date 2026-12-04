@@ -210,7 +210,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
   it("M-14: rejects non-JSON mutations with 415 and missing Origin+Sec-Fetch-Site in production with 403", async () => {
     enableBuyerAccountEnv();
     newFixture();
-    const { POST: postPin } = await import("@/app/api/account/pin/route");
+    const { POST: postPin } = await import("@/lib/buyer-account/routes/pin");
 
     const textReq = new NextRequest("https://axvara.tech/api/account/pin", {
       method: "POST",
@@ -260,7 +260,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
     const lockedUser = (await store.findById(user.id))!;
     expect(lockedUser.pin_locked_until).not.toBeNull();
 
-    const { POST: resetPin } = await import("@/app/api/account/pin/reset/route");
+    const { POST: resetPin } = await import("@/lib/buyer-account/routes/pin-reset");
     const wrongEmailRes = await resetPin(
       jsonReq("https://axvara.tech/api/account/pin/reset", "POST", {
         confirmEmail: "other@example.com",
@@ -319,7 +319,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
       idempotencyKey: "test:comm:1",
     });
 
-    const { GET: getAff } = await import("@/app/api/account/affiliate/route");
+    const { GET: getAff } = await import("@/lib/buyer-account/routes/affiliate");
     const affRes = await getAff(new NextRequest("https://axvara.tech/api/account/affiliate"));
     expect(affRes.status).toBe(200);
     const affJson = (await affRes.json()) as {
@@ -331,7 +331,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
     expect(affJson.affiliateBalance).toBe(40_000);
     expect(affJson.referrals[0]?.emailMasked).toBe("fr•••@example.com");
 
-    const { POST: postTransfer } = await import("@/app/api/account/wallet/transfer/route");
+    const { POST: postTransfer } = await import("@/lib/buyer-account/routes/wallet-transfer");
     const tooMuch = await postTransfer(
       jsonReq("https://axvara.tech/api/account/wallet/transfer", "POST", { amount: 50_000 }),
     );
@@ -435,13 +435,13 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
       INSERT INTO orders(code,customer_name,customer_wa,customer_email,items,subtotal,payment_method,status,payment_status,sales_channel,order_kind,buyer_access_version,buyer_access_format)
       VALUES ('AXV-20261204-GUEST001','Nadia','6281234567890','nadia@example.com','[{"name":"Netflix","qty":1,"price":20000}]',20000,'qris','lunas','paid','web','apps',1,'pin6');
     `);
-    const { POST: claimOrder } = await import("@/app/api/account/orders/claim/route");
+    const { POST: claimOrder } = await import("@/lib/buyer-account/routes/orders-claim");
     const claimRes = await claimOrder(
       jsonReq("https://axvara.tech/api/account/orders/claim", "POST", { code: "AXV-20261204-GUEST001" }),
     );
     expect(claimRes.status).toBe(200);
 
-    const { GET: listAccountOrders } = await import("@/app/api/account/orders/route");
+    const { GET: listAccountOrders } = await import("@/lib/buyer-account/routes/orders");
     const listRes = await listAccountOrders(new NextRequest("https://axvara.tech/api/account/orders"));
     const listJson = (await listRes.json()) as { orders: Array<{ code: string }> };
     const codes = listJson.orders.map((o) => o.code);
@@ -483,7 +483,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
     expect(detailJson.ledger.length).toBe(1);
 
     // Account deletion MUST block while balance > 0
-    const { POST: deleteAcc } = await import("@/app/api/account/delete/route");
+    const { POST: deleteAcc } = await import("@/lib/buyer-account/routes/delete");
     const blockedDel = await deleteAcc(
       jsonReq("https://axvara.tech/api/account/delete", "POST", { confirmEmail: "nadia@example.com" }),
     );

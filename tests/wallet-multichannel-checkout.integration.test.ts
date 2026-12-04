@@ -190,7 +190,7 @@ describe("Web atomic wallet payment for Games and Pedia", () => {
       payment_methods: [{ id: "qris", kind: "qris", account_number: "", available: true }],
     });
 
-    const { POST } = await import("@/app/api/account/games/pay-wallet/route");
+    const { POST } = await import("@/lib/buyer-account/routes/games-pay-wallet");
     const makeReq = (token: string) =>
       new NextRequest("https://axvara.tech/api/account/games/pay-wallet", {
         method: "POST",
@@ -280,7 +280,7 @@ describe("Web atomic wallet payment for Games and Pedia", () => {
       locale: "id",
     });
 
-    const { POST } = await import("@/app/api/account/pedia/pay-wallet/route");
+    const { POST } = await import("@/lib/buyer-account/routes/pedia-pay-wallet");
     const makeReq = (token: string) =>
       new NextRequest("https://axvara.tech/api/account/pedia/pay-wallet", {
         method: "POST",

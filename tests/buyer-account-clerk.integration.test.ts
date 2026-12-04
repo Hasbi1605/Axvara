@@ -219,8 +219,8 @@ describe("buyer Clerk config, redirects & scoped middleware security", () => {
 describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
   it("ties the wallet invitation to the authenticated buyer, not body IDs, and never links on preview", async () => {
     const f = setupD1();
-    const { POST } = await import("@/app/api/account/telegram/route");
-    const { GET } = await import("@/app/api/account/wallet/route");
+    const { POST } = await import("@/lib/buyer-account/routes/telegram");
+    const { GET } = await import("@/lib/buyer-account/routes/wallet");
     const { issueWalletLinkRequest, consumeWalletLink } = await import("@/lib/wallet/link");
     const tg = { kind:"telegram",id:"12345",chatId:"12345" } as const;
     f.sql.exec("INSERT INTO telegram_users(user_id,chat_id) VALUES ('12345','12345')");
@@ -252,7 +252,7 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
   });
   it("provisions D1 buyer profile from Clerk session, applies axvara_ref cookie once, and blocks unauthenticated calls", async () => {
     const f = setupD1();
-    const { GET } = await import("@/app/api/account/session/route");
+    const { GET } = await import("@/lib/buyer-account/routes/session");
 
     clerkMock.userId = null;
     const unauth = await GET(new NextRequest("https://axvara.tech/api/account/session"));
@@ -280,7 +280,7 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
 
   it("enforces Origin/Sec-Fetch-Site CSRF and 8KB cap on profile updates and persists changes to D1", async () => {
     const f = setupD1();
-    const { PATCH } = await import("@/app/api/account/profile/route");
+    const { PATCH } = await import("@/lib/buyer-account/routes/profile");
 
     // Cross-origin blocked
     const crossOrigin = await PATCH(
@@ -350,7 +350,7 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
 
   it("hashes Transaction PIN with PBKDF2, enforces currentPin, locks out after 5 wrong guesses, and resets after expiry", async () => {
     const f = setupD1();
-    const { POST } = await import("@/app/api/account/pin/route");
+    const { POST } = await import("@/lib/buyer-account/routes/pin");
 
     // Weak PIN rejected
     const weak = await POST(
@@ -439,7 +439,7 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
 
   it("lists Clerk active sessions and only revokes owned non-current sessions", async () => {
     setupD1();
-    const { GET, DELETE } = await import("@/app/api/account/sessions/route");
+    const { GET, DELETE } = await import("@/lib/buyer-account/routes/sessions");
 
     const listRes = await GET(new NextRequest("https://axvara.tech/api/account/sessions"));
     expect(listRes.status).toBe(200);
@@ -468,5 +468,25 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
     expect(delRes.status).toBe(200);
     expect(clerkMock.revokedIds).toEqual(["sess_other_02"]);
     expect((await delRes.json()).sessions).toHaveLength(1);
+  });
+
+  it("dispatches /api/account/[...slug] to known routes and returns 404/405 for unknown paths or methods", async () => {
+    setupD1();
+    const { GET, POST } = await import("@/app/api/account/[...slug]/route");
+
+    const ok = await GET(new NextRequest("https://axvara.tech/api/account/session"), {
+      params: Promise.resolve({ slug: ["session"] }),
+    });
+    expect(ok.status).toBe(200);
+
+    const notFound = await GET(new NextRequest("https://axvara.tech/api/account/does-not-exist"), {
+      params: Promise.resolve({ slug: ["does-not-exist"] }),
+    });
+    expect(notFound.status).toBe(404);
+
+    const wrongMethod = await POST(new NextRequest("https://axvara.tech/api/account/session", { method: "POST" }), {
+      params: Promise.resolve({ slug: ["session"] }),
+    });
+    expect(wrongMethod.status).toBe(405);
   });
 });
