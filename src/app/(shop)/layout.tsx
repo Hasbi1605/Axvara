@@ -1,5 +1,6 @@
 import { isPaymentMaintenanceEnabled } from "@/lib/payment-maintenance";
 import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { BuyerAccountProvider } from "@/components/shared/BuyerAccountContext";
 import { PaymentMaintenanceNotice } from "@/components/shared/PaymentMaintenanceNotice";
 import { Navbar } from "@/components/storefront/Navbar";
 import { Footer } from "@/components/storefront/Footer";
@@ -46,11 +47,13 @@ export const metadata: Metadata = {
 // Layout toko pusat (2026-10-08): chrome toko yang dulu di root layout.
 // Hanya berlaku untuk route (shop) — Pedia punya layout sendiri.
 export default function ShopLayout({ children }: { children: React.ReactNode }) {
+  const buyerAccountEnabled = isBuyerAccountEnabled();
   return (
+    <BuyerAccountProvider enabled={buyerAccountEnabled}>
     <ToastProvider>
       <DisplayPreferencesProvider>
       <Spotlight />
-      <Navbar buyerAccountEnabled={isBuyerAccountEnabled()} />
+      <Navbar buyerAccountEnabled={buyerAccountEnabled} />
       {isPaymentMaintenanceEnabled() && <PaymentMaintenanceNotice />}
       <CartDrawer />
       <Suspense fallback={null}>
@@ -64,5 +67,6 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
       <PendingOrderReminder />
       </DisplayPreferencesProvider>
     </ToastProvider>
+    </BuyerAccountProvider>
   );
 }

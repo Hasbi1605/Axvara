@@ -14,7 +14,15 @@ import { usePediaPrices } from "@/components/pedia/usePediaPrices";
 import { ArrowLeft, ArrowRight, Check, ChevronUp, ShieldCheck, X } from "lucide-react";
 import { NeedPicker } from "@/components/pedia/NeedPicker";
 import { PlatformIcon } from "@/components/pedia/PlatformGrid";
-import { PaymentMethodPicker } from "@/components/storefront/PaymentMethodPicker";
+import { PaymentMethodPicker, WalletPaymentCard, type WalletPaymentSlot } from "@/components/storefront/PaymentMethodPicker";
+import { useBuyerAccountEnabled } from "@/components/shared/BuyerAccountContext";
+import {
+  buildBuyerPortalHref,
+  hasBuyerSessionHint,
+  isCrossSubdomainHost,
+  notifyMemberNavSessionChanged,
+  useMemberNavSession,
+} from "@/hooks/useMemberNavSession";
 import { parsePayOptions, reconcileSelection, type PayOption } from "@/lib/payment-ui";
 import { pediaPlatform, pediaTargetExample } from "@/lib/pedia/platforms";
 import { useDisplayLocale, useDisplayPrices } from "@/hooks/useDisplayPrices";
@@ -66,6 +74,17 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   // Picker dimuat saat pembeli membuka bagian metode (QRIS tetap bawaan).
   const [methodsOpen, setMethodsOpen] = useState(false);
   const previousMethodLabel = useRef<string | null>(null);
+  const buyerAccountEnabled = useBuyerAccountEnabled();
+  const memberSession = useMemberNavSession(buyerAccountEnabled || hasBuyerSessionHint());
+  const memberWallet = useMemo(
+    () =>
+      memberSession.status === "member"
+        ? { shopping: memberSession.shopping, hasPin: memberSession.hasPin }
+        : null,
+    [memberSession],
+  );
+  const [walletPin, setWalletPin] = useState("");
+  const userPickedMethod = useRef(false);
   const tier = product.tiers.find((t) => t.id === tierId);
   const productCopy = product.description_md?.trim() ?? "";
   const productDescription = productCopy === `${product.name}. Pilih layanan dan jumlah, gunakan link yang sesuai, lalu lanjutkan ke pembayaran QRIS.` ? "" : pediaServiceText(productCopy, locale);
@@ -118,6 +137,55 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   const comparisonPrices = comparison?.prices ?? {};
   const quantityValid = !!tier && qty != null && Number.isSafeInteger(qty) && qty >= (tier.min_qty ?? 1) && qty <= (tier.max_qty ?? Infinity) && qty % (tier.quantity_step ?? product.step) === 0;
   const packageTotal = tier && qty && quantityValid ? (comparisonPrices[tier.id] ?? tier.prices[String(qty)] ?? 0) : 0;
+  const effectiveWalletTotal = currentQuote?.total ?? packageTotal;
+  const isWalletMethod = method === "wallet";
+  const walletCanPay = Boolean(memberWallet && effectiveWalletTotal > 0 && memberWallet.shopping >= effectiveWalletTotal);
+
+  useEffect(() => {
+    if (memberSession.status !== "member") return;
+    if (memberSession.user.email) setEmail((prev) => (prev.trim() ? prev : memberSession.user.email));
+    if (memberSession.user.whatsapp) setWa((prev) => (prev.trim() ? prev : memberSession.user.whatsapp));
+  }, [memberSession]);
+
+  useEffect(() => {
+    if (stage !== 3) return;
+    if (walletCanPay) {
+      if (!userPickedMethod.current && method === "qris") {
+        setMethod("wallet");
+      }
+    } else if (method === "wallet") {
+      setMethod("qris");
+    }
+  }, [stage, walletCanPay, method]);
+
+  const walletSlot: WalletPaymentSlot | null = useMemo(() => {
+    if (!buyerAccountEnabled && !memberWallet) return null;
+    const crossHost = isCrossSubdomainHost();
+    if (!memberWallet) {
+      const returnTarget = `/pedia/o/${product.slug}`;
+      return {
+        status: "guest",
+        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
+        crossHost,
+      };
+    }
+    if (effectiveWalletTotal <= 0 || memberWallet.shopping < effectiveWalletTotal) {
+      return {
+        status: "insufficient",
+        balance: memberWallet.shopping,
+        shortfall: Math.max(0, effectiveWalletTotal - memberWallet.shopping),
+        topupHref: buildBuyerPortalHref("/akun/topup"),
+        crossHost,
+      };
+    }
+    return {
+      status: "ready",
+      balance: memberWallet.shopping,
+      hasPin: memberWallet.hasPin,
+      pin: walletPin,
+      onPinChange: setWalletPin,
+    };
+  }, [buyerAccountEnabled, memberWallet, product.slug, effectiveWalletTotal, walletPin]);
   // Nominal tampilan (USD hanya tampilan; quote/charge tetap IDR/QRIS).
   const display = useDisplayPrices([packageTotal, currentQuote?.total ?? 0, currentQuote?.payable ?? 0].filter((value) => value > 0));
   const money = (value: number) => (display.currency === "USD" ? display.text(value) : rupiah(value, locale));
@@ -195,8 +263,9 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   // Pilihan mengikuti daftar bertanda tangan; QRIS dipilih eksplisit bila pilihan hilang.
   useEffect(() => {
     if (!methodOptions.length) return;
+    if (method === "wallet" && walletCanPay) return;
     const previous = methodOptions.find((option) => option.id === method);
-    const result = reconcileSelection(methodOptions, method, previousMethodLabel.current);
+    const result = reconcileSelection(methodOptions, method === "wallet" ? null : method, previousMethodLabel.current);
     previousMethodLabel.current = previous?.label ?? previousMethodLabel.current;
     if (result.selectedId !== method) setMethod(result.selectedId);
     setSelectionNotice(result.notice
@@ -239,6 +308,16 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
 
   const pay = async () => {
     if (!ordersEnabled || inFlight.current || !validate()) return;
+    if (method === "wallet") {
+      if (!walletCanPay) {
+        setError(locale === "en" ? "Insufficient Shopping Balance. Choose another payment method or top up first." : "Saldo Belanja tidak mencukupi. Pilih metode lain atau isi saldo terlebih dahulu.");
+        return;
+      }
+      if (memberWallet?.hasPin && !/^\d{6}$/.test(walletPin)) {
+        setError(locale === "en" ? "Enter your 6-digit Transaction PIN to pay with AXVARA Balance." : "Masukkan 6 digit PIN Transaksi untuk membayar dengan Saldo AXVARA.");
+        return;
+      }
+    }
     inFlight.current = true;
     const requestKey = key;
     const controller = new AbortController();
@@ -276,11 +355,25 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
       // An uncertain response must retry this token and these locked contact details.
       orderStarted = true;
       setAttempted(true);
-      setBusy(locale === "en" ? "Opening payment..." : "Membuka pembayaran...");
-      const response = await fetchWithTimeout("/api/pedia/orders", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ customer_wa: wa.trim(), customer_email: email.trim(), quote_token: readyQuote.quote_token, payment_method: method ?? "qris" }),
-      }, 60_000);
+      setBusy(method === "wallet"
+        ? (locale === "en" ? "Charging AXVARA Balance..." : "Memproses Saldo AXVARA...")
+        : (locale === "en" ? "Opening payment..." : "Membuka pembayaran..."));
+      const response = method === "wallet"
+        ? await fetchWithTimeout("/api/account/pedia/pay-wallet", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              customer_wa: wa.trim(),
+              customer_email: email.trim(),
+              quote_token: readyQuote.quote_token,
+              ...(memberWallet?.hasPin ? { pin: walletPin } : {}),
+            }),
+          }, 60_000)
+        : await fetchWithTimeout("/api/pedia/orders", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ customer_wa: wa.trim(), customer_email: email.trim(), quote_token: readyQuote.quote_token, payment_method: method ?? "qris" }),
+          }, 60_000);
       const data = await response.json();
       if (!response.ok) {
         // Rail gateway/crypto bermasalah (kontrak Market): JANGAN pindah ke
@@ -321,6 +414,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
         const list = Array.isArray(stored) ? stored : [];
         localStorage.setItem("axp-orders", JSON.stringify([{ code: data.code, name: product.name }, ...list.filter((o) => o.code !== data.code)].slice(0, 20)));
       } catch { /* Device history is optional. */ }
+      if (method === "wallet") notifyMemberNavSessionChanged();
       rememberPediaContact(data.code, email.trim());
       location.assign(orderCheckoutPath(`/pedia/pesanan/${data.code}`, data.code, data.buyer_access_session));
       navigating = true;
@@ -474,10 +568,33 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
                 {!methodsOpen && <button type="button" disabled={attempted} onClick={() => setMethodsOpen(true)} className="min-h-11 text-[13px] font-semibold text-[#00E5FF] underline underline-offset-4 disabled:opacity-40">{t.orderMethodsOther}</button>}
               </div>
               {!methodsOpen
-                ? <p className="mt-1 text-xs leading-5 text-white/55">{t.orderMethodsQrisDefault}</p>
+                ? (
+                  <div className="mt-2 space-y-2.5">
+                    {walletSlot && (
+                      <WalletPaymentCard
+                        wallet={walletSlot}
+                        selected={isWalletMethod}
+                        disabled={attempted}
+                        onSelect={() => {
+                          userPickedMethod.current = true;
+                          setSelectionNotice(null);
+                          setMethod("wallet");
+                        }}
+                        locale={locale}
+                      />
+                    )}
+                    <p className="text-xs leading-5 text-white/55">
+                      {isWalletMethod
+                        ? (locale === "en"
+                            ? "AXVARA Balance is selected (instant, zero fee). Open other methods to use QRIS, VA, E-Wallet, or Crypto."
+                            : "Saldo AXVARA dipilih (instan, tanpa biaya admin). Buka metode lain untuk QRIS, VA, E-Wallet, atau Crypto.")
+                        : t.orderMethodsQrisDefault}
+                    </p>
+                  </div>
+                )
                 : methodsBusy && methodOptions.length === 0 ? <p role="status" className="mt-2 text-xs text-white/55">{t.orderMethodsLoading}</p>
                 : methodsError ? <div role="alert" className="mt-2 rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-xs leading-5 text-red-200">{methodsError} <button type="button" onClick={() => setMethodsAttempt((value) => value + 1)} className="min-h-11 font-semibold text-[#00E5FF] underline underline-offset-4">{t.orderMethodsRetry}</button></div>
-                : methodOptions.length > 0 ? <div className="mt-2"><PaymentMethodPicker options={methodOptions} selectedId={method} onSelect={(id) => { setSelectionNotice(null); setMethod(id); }} locale={locale} disabled={attempted} notice={selectionNotice} /></div>
+                : methodOptions.length > 0 ? <div className="mt-2"><PaymentMethodPicker options={methodOptions} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; setSelectionNotice(null); setMethod(id); }} locale={locale} disabled={attempted} notice={selectionNotice} wallet={walletSlot} /></div>
                 : <p className="mt-2 text-xs text-white/55">{t.orderMethodsNone} <button type="button" onClick={() => setMethodsAttempt((value) => value + 1)} className="min-h-11 font-semibold text-[#00E5FF] underline underline-offset-4">{t.orderMethodsRetry}</button></p>}
             </div>
             <div className="ax-glass-card rounded-2xl p-3.5 text-[13px] leading-6 text-white/70 sm:col-span-2">{termLines.length > 0 && <><h3 className="text-sm font-bold text-white">{t.orderTermsTitle}</h3><ul className="mt-2 space-y-1.5">{shownTerms.map((l, i) => <li key={i} className="flex gap-2 break-words"><span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-[#00E5FF]" /><span>{pediaServiceText(l, locale)}</span></li>)}</ul>{moreTerms.length > 0 && <details className="mt-1.5"><summary className="flex min-h-9 cursor-pointer list-none items-center text-[13px] font-semibold text-[#00E5FF] [&::-webkit-details-marker]:hidden">{fill(t.orderTermsAll, { count: pediaNumber(termLines.length, locale) })}</summary><ul className="space-y-1.5">{moreTerms.map((l, i) => <li key={i} className="flex gap-2 break-words"><span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-white/40" /><span>{pediaServiceText(l, locale)}</span></li>)}</ul></details>}</>}<div className={termLines.length > 0 ? "mt-3 border-t border-white/10 pt-2" : ""}><label className="flex min-h-11 cursor-pointer items-start gap-3 text-[13px] leading-6 text-white/80 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#00E5FF]"><input id="pedia-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="peer sr-only" /><span aria-hidden="true" className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-white/40 text-transparent transition peer-checked:border-[#00E5FF] peer-checked:bg-[#00E5FF] peer-checked:text-[#080C1E]"><Check size={12} strokeWidth={3} /></span><span>{agreeBefore}<a href="/pedia/ketentuan" target="_blank" rel="noopener noreferrer" className="text-[#00E5FF] underline underline-offset-4">{t.orderAgreeLink}</a>{agreeAfter}</span></label>{inlineError("agree")}</div></div>

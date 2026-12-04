@@ -4,7 +4,7 @@ import { marketRefundNotice } from "@/lib/warranty-policy";
 import { isPaymentMaintenanceEnabled } from "@/lib/payment-maintenance";
 import { ManualOrderPanel } from "@/components/shared/PaymentMaintenanceNotice";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { Eye, EyeOff, Info, Lock, Wallet } from "lucide-react";
+import { Eye, EyeOff, Info, Lock } from "lucide-react";
 import { checkoutContactKey } from "@/components/storefront/WrCredentialsPanel";
 import { orderCheckoutPath, rememberCheckoutCredentialGrant, rememberDeviceForOrder } from "@/lib/order-access-client";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -12,7 +12,15 @@ import Link from "next/link";
 import { estimatedUnitPrice, useCart } from "@/stores/cart";
 import { bulkCopy, quoteTotalSavings, quoteVariantQty, tierPriceChanges, usableBulkTiers, type BulkVariantFields, type TierExpectation } from "@/lib/bulk-display";
 import type { BulkTier } from "@/lib/bulk-pricing";
-import { PaymentMethodPicker } from "@/components/storefront/PaymentMethodPicker";
+import { PaymentMethodPicker, type WalletPaymentSlot } from "@/components/storefront/PaymentMethodPicker";
+import { useBuyerAccountEnabled } from "@/components/shared/BuyerAccountContext";
+import {
+  buildBuyerPortalHref,
+  hasBuyerSessionHint,
+  isCrossSubdomainHost,
+  notifyMemberNavSessionChanged,
+  useMemberNavSession,
+} from "@/hooks/useMemberNavSession";
 import { asPayLocale, isAvailableGateway, parsePayOptions, payCopy, reconcileSelection, usdFor, usdPreferenceCopy, usdPreferenceView, type PayLocale, type SelectionResult, type UsdPreferenceView } from "@/lib/payment-ui";
 import { deriveNameFromEmail, formatRupiah } from "@/lib/utils";
 import type { Product } from "@/lib/products";
@@ -281,42 +289,24 @@ function CheckoutInner() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [agreed, setAgreed] = useState(false);
-  const [memberWallet, setMemberWallet] = useState<{ shopping: number; hasPin: boolean } | null>(null);
+  const buyerAccountEnabled = useBuyerAccountEnabled();
+  const memberSession = useMemberNavSession(buyerAccountEnabled || hasBuyerSessionHint());
+  const memberWallet = useMemo(
+    () =>
+      memberSession.status === "member"
+        ? { shopping: memberSession.shopping, hasPin: memberSession.hasPin }
+        : null,
+    [memberSession],
+  );
   const [walletPin, setWalletPin] = useState("");
+  const userPickedMethodRef = React.useRef(false);
+  const walletAutoSelectedRef = React.useRef(false);
 
   useEffect(() => {
-    let hasHint = false;
-    try {
-      hasHint =
-        /(?:^|;\s*)__client_uat=[1-9]\d*/.test(document.cookie) ||
-        Boolean(sessionStorage.getItem("axvara-console-profile"));
-    } catch {
-      hasHint = false;
-    }
-    if (!hasHint) return;
-    let active = true;
-    const controller = new AbortController();
-    void Promise.all([
-      fetch("/api/account/session", { cache: "no-store", credentials: "same-origin", signal: controller.signal }),
-      fetch("/api/account/wallet", { cache: "no-store", credentials: "same-origin", signal: controller.signal }),
-    ])
-      .then(async ([sRes, wRes]) => {
-        if (!active || !sRes.ok || !wRes.ok) return;
-        const [sData, wData] = await Promise.all([
-          sRes.json().catch(() => null) as Promise<{ user?: { email?: string; whatsapp?: string; hasPin?: boolean } } | null>,
-          wRes.json().catch(() => null) as Promise<{ shopping?: number } | null>,
-        ]);
-        if (!active || !sData?.user || typeof wData?.shopping !== "number") return;
-        setMemberWallet({ shopping: wData.shopping, hasPin: Boolean(sData.user.hasPin) });
-        if (sData.user.email) setEmail((prev) => (prev.trim() ? prev : sData.user!.email!));
-        if (sData.user.whatsapp) setWa((prev) => (prev.trim() ? prev : sData.user!.whatsapp!));
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
+    if (memberSession.status !== "member") return;
+    if (memberSession.user.email) setEmail((prev) => (prev.trim() ? prev : memberSession.user.email));
+    if (memberSession.user.whatsapp) setWa((prev) => (prev.trim() ? prev : memberSession.user.whatsapp));
+  }, [memberSession]);
 
   // --- Fix 1: Authoritative checkout quote ---
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -647,6 +637,52 @@ function CheckoutInner() {
   const automaticPixelOnly = automaticItems.length > 0 && automaticItems.every((qi) => Boolean(qi.buyer_fields?.pv_fingerprint));
   const displaySubtotal = quotedItems.length > 0 ? quotedSubtotal : subtotal;
   const walletCanPay = Boolean(memberWallet && displaySubtotal > 0 && memberWallet.shopping >= displaySubtotal);
+  useEffect(() => {
+    if (!quoteToken) return;
+    if (walletCanPay) {
+      if (!userPickedMethodRef.current && !explicitDeselectRef.current && !walletAutoSelectedRef.current) {
+        walletAutoSelectedRef.current = true;
+        setSelectionNotice(null);
+        setMethod("wallet");
+      }
+    } else if (method === "wallet") {
+      walletAutoSelectedRef.current = false;
+      const result = reconcileSelection(payOptions, null, null);
+      setMethod(result.selectedId);
+    }
+  }, [walletCanPay, quoteToken, method, payOptions]);
+  const checkoutReturnHref = useMemo(() => {
+    const qs = searchParams.toString();
+    const back = qs ? `/checkout?${qs}` : "/checkout";
+    return `/masuk?redirect_url=${encodeURIComponent(back)}`;
+  }, [searchParams]);
+  const walletSlot: WalletPaymentSlot | null = useMemo(() => {
+    if (!buyerAccountEnabled && !memberWallet) return null;
+    const crossHost = isCrossSubdomainHost();
+    if (!memberWallet) {
+      return {
+        status: "guest",
+        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : checkoutReturnHref,
+        crossHost,
+      };
+    }
+    if (!walletCanPay) {
+      return {
+        status: "insufficient",
+        balance: memberWallet.shopping,
+        shortfall: Math.max(0, displaySubtotal - memberWallet.shopping),
+        topupHref: buildBuyerPortalHref("/akun/topup"),
+        crossHost,
+      };
+    }
+    return {
+      status: "ready",
+      balance: memberWallet.shopping,
+      hasPin: memberWallet.hasPin,
+      pin: walletPin,
+      onPinChange: setWalletPin,
+    };
+  }, [buyerAccountEnabled, memberWallet, walletCanPay, displaySubtotal, checkoutReturnHref, walletPin]);
   // Total dan biaya metode terpilih: angka dari quote server saja, tanpa
   // penjumlahan/gross-up lokal. Gateway hanya bila estimasinya dihitung dari
   // subtotal quote yang sama (gagal-tertutup); crypto menampilkan USD server.
@@ -869,7 +905,9 @@ function CheckoutInner() {
       }
       if (!r.ok) throw new Error(j.error || `Gagal buat pesanan (${r.status})`);
       const code = j.code as string;
-      if (!isWalletMethod && memberWallet) {
+      if (isWalletMethod) {
+        notifyMemberNavSessionChanged();
+      } else if (memberWallet) {
         void fetch("/api/account/orders/claim", {
           method: "POST",
           credentials: "same-origin",
@@ -971,75 +1009,18 @@ function CheckoutInner() {
       ) : (
         <>
       <div className="mt-3 space-y-3">
-        {memberWallet && (
-          <div
-            className={`rounded-2xl border p-3.5 transition ${
-              isWalletMethod
-                ? "border-[#00E5FF]/60 bg-[#00E5FF]/[0.08]"
-                : "border-white/10 bg-white/[0.03]"
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={loading || methodLocked || !walletCanPay}
-                aria-pressed={isWalletMethod}
-                onClick={() => {
-                  explicitDeselectRef.current = false;
-                  setSelectionNotice(null);
-                  setMethod(isWalletMethod ? null : "wallet");
-                }}
-                className="flex flex-1 items-center gap-3 text-left disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/15 text-[#00E5FF]">
-                  <Wallet className="h-4 w-4" aria-hidden />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-white">
-                    {text("Saldo Belanja AXVARA", "AXVARA Shopping Balance")}
-                  </span>
-                  <span className="block text-xs text-white/60 tabular-nums">
-                    {text("Tersedia:", "Available:")} {formatRupiah(memberWallet.shopping)}
-                    {!walletCanPay ? ` · ${text("Saldo kurang", "Insufficient balance")}` : ` · ${text("Instan tanpa biaya admin", "Instant, zero fee")}`}
-                  </span>
-                </span>
-              </button>
-              {!walletCanPay && (
-                <Link
-                  prefetch={false}
-                  href="/akun/topup"
-                  className="shrink-0 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2.5 py-1.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20"
-                >
-                  {text("Top up", "Top up")}
-                </Link>
-              )}
-            </div>
-            {isWalletMethod && memberWallet.hasPin && (
-              <div className="mt-3 border-t border-white/10 pt-3">
-                <label htmlFor="checkout-wallet-pin" className="mb-1 block text-xs font-medium text-white/75">
-                  {text("PIN Transaksi (6 digit)", "Transaction PIN (6 digits)")}
-                </label>
-                <input
-                  id="checkout-wallet-pin"
-                  type="password"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  maxLength={6}
-                  placeholder="••••••"
-                  value={walletPin}
-                  onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ""))}
-                  className="h-10 w-full max-w-[180px] rounded-xl border border-white/15 bg-white/[0.06] px-3 text-center font-mono text-sm tracking-[0.35em] text-white placeholder:text-white/30 focus:border-[#00E5FF]/60 focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
-        )}
         <PaymentMethodPicker
           options={payOptions}
-          selectedId={isWalletMethod ? null : method}
-          onSelect={(id) => { explicitDeselectRef.current = id === null; setSelectionNotice(null); setMethod(id); }}
+          selectedId={method}
+          onSelect={(id) => {
+            userPickedMethodRef.current = true;
+            explicitDeselectRef.current = id === null;
+            setSelectionNotice(null);
+            setMethod(id);
+          }}
           locale={uiLocale}
           disabled={loading || methodLocked}
+          wallet={walletSlot}
           notice={methodLocked ? copyForLocale.locked : selectionNotice ? (selectionNotice.kind === "fallback" ? (selectionNotice.unavailable ? copyForLocale.unavailableForTotalNotice(selectionNotice.fromLabel) : copyForLocale.fallbackNotice(selectionNotice.fromLabel)) : copyForLocale.clearedNotice) : null}
         />
       </div>

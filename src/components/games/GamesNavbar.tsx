@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { IosIcon, type IosIconName } from "@/components/ui/IosIcon";
 import { ServicesMenu } from "@/components/shared/ServicesMenu";
 import { PreferenceControls } from "@/components/storefront/PreferenceControls";
+import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { gamesCopy } from "@/lib/games/copy";
 import type { GamesCatalogGame } from "@/lib/games/catalog";
@@ -13,7 +14,7 @@ import { GameImage } from "./GameImage";
 import { GamesCategorySheet, requestGamesGenre } from "./GamesCategorySheet";
 import { GAMES_GENRES, GAMES_GENRE_BY_SLUG, type GamesGenre } from "@/lib/games/genres";
 
-export function GamesNavbar({ games }: { games: GamesCatalogGame[] }) {
+export function GamesNavbar({ games, buyerAccountEnabled = false }: { games: GamesCatalogGame[]; buyerAccountEnabled?: boolean }) {
   const t = gamesCopy(useDisplayLocale());
   const [mobileSearch, setMobileSearch] = useState(false);
   const [query, setQuery] = useState("");
@@ -61,6 +62,7 @@ export function GamesNavbar({ games }: { games: GamesCatalogGame[] }) {
         <button ref={mobileToggle} type="button" onClick={() => { if (mobileSearch) setQuery(""); setMobileSearch(!mobileSearch); }} className="lg:hidden shrink-0 w-11 h-11 rounded-full ax-glass max-md:![backdrop-filter:none] max-md:![-webkit-backdrop-filter:none] flex items-center justify-center text-white/70" aria-label={t.searchToggle} aria-expanded={mobileSearch}>{mobileSearch ? <X className="w-4 h-4" /> : <IosIcon name="search" size={16} tint="white" />}</button>
         <nav aria-label={t.navigation} className="hidden items-center gap-1 text-sm text-white/70 xl:flex"><Link prefetch={false} href="/games/lacak" className="rounded-full px-3 py-2 transition hover:bg-white/10 hover:text-white">{t.trackFull}</Link><Link prefetch={false} href="/games/bantuan" className="rounded-full px-3 py-2 transition hover:bg-white/10 hover:text-white">{t.help}</Link></nav>
         <PreferenceControls />
+        <AccountNavMenu enabled={buyerAccountEnabled} />
       </div>
     </div>{mobileSearch && <div ref={mobilePanel} className="lg:hidden px-4 pb-3">{search(true)}</div>}
   </header>;

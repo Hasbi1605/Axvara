@@ -7,6 +7,8 @@ import { requestLocale } from "@/lib/i18n/server-locale";
 import { gamesCopy } from "@/lib/games/copy";
 import { getGamesCatalog } from "@/lib/games/catalog";
 import { gamesMetadata } from "@/lib/games/metadata";
+import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { BuyerAccountProvider } from "@/components/shared/BuyerAccountContext";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = gamesCopy(await requestLocale());
@@ -17,7 +19,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function GamesLayout({ children }: { children: React.ReactNode }) {
   const games = await getGamesCatalog();
-  return <DisplayPreferencesProvider><div className="min-h-screen overflow-x-clip bg-[#080C1E] text-[#F1F5FF]">
-    <GamesNavbar games={games} /><main className="pb-10">{children}</main><Footer gamesLayout /><GamesBottomNav games={games} /><CrossAppTransition />
-  </div></DisplayPreferencesProvider>;
+  const buyerAccountEnabled = isBuyerAccountEnabled();
+  return <BuyerAccountProvider enabled={buyerAccountEnabled}><DisplayPreferencesProvider><div className="min-h-screen overflow-x-clip bg-[#080C1E] text-[#F1F5FF]">
+    <GamesNavbar games={games} buyerAccountEnabled={buyerAccountEnabled} /><main className="pb-10">{children}</main><Footer gamesLayout /><GamesBottomNav games={games} /><CrossAppTransition />
+  </div></DisplayPreferencesProvider></BuyerAccountProvider>;
 }

@@ -361,6 +361,7 @@ function buildCategoryGridRows(
 
 export function homeKeyboard(
   locale: "id" | "en" = "id",
+  opts?: { walletBalance?: number | null },
 ): InlineKeyboardMarkup {
   const en = locale === "en";
   return {
@@ -374,7 +375,14 @@ export function homeKeyboard(
         { text: en ? "📦 My Orders" : "📦 Pesanan Saya", callback_data: cb.myOrders(), style: "primary" },
         { text: en ? "💬 Help" : "💬 Bantuan", url: TG_SUPPORT_URL, style: "primary" },
       ],
-      ...(isBuyerAccountEnabled() ? [[{ text: "👛 Wallet", callback_data: "wl:home" }]] : []),
+      ...(isBuyerAccountEnabled()
+        ? [[{
+            text: typeof opts?.walletBalance === "number"
+              ? `👛 Wallet · ${buttonPrice(opts.walletBalance)}`
+              : "👛 Wallet",
+            callback_data: "wl:home",
+          }]]
+        : []),
       [
         { text: en ? "🇬🇧 Language" : "🇮🇩 Bahasa", callback_data: cb.settings() },
         { text: "🌐 Web", url: SITE.webUrl },
@@ -1169,16 +1177,43 @@ function formatCryptoButtonAmount(amount: string, locale: Locale): string {
   return amount;
 }
 
-/** R1 frozen offer keyboard: ordered by locale (ID: QRIS then Crypto;
- * EN: Crypto then QRIS). Preserves exact frozen pm:<nonce>:<originalIndex>
- * callbacks and pmc:<nonce> coin-menu entry. */
+export type OfferWalletView =
+  | { status: "unlinked" }
+  | { status: "insufficient"; balance: number }
+  | { status: "ready"; balance: number };
+
+/** R1 frozen offer keyboard: wallet (when enabled) at top, then ordered by locale
+ * (ID: QRIS then Crypto; EN: Crypto then QRIS). Preserves exact frozen
+ * pm:<nonce>:<originalIndex> callbacks and pmc:<nonce> coin-menu entry. */
 export function paymentMethodOfferKeyboard(
-  state: { nonce: string; methods: OfferMethodView[]; source?: Payq1OfferSource; idrSubtotal?: number },
+  state: { nonce: string; methods: OfferMethodView[]; source?: Payq1OfferSource; idrSubtotal?: number; wallet?: OfferWalletView },
   ctx?: TgLocaleCtx,
 ): InlineKeyboardMarkup {
   const locale: Locale = ctx?.locale ?? "id";
   const en = locale === "en";
   const rpTotal = state.idrSubtotal != null ? buttonPrice(state.idrSubtotal) : null;
+  const walletRows: InlineKeyboardButton[][] = [];
+  if (state.wallet) {
+    if (state.wallet.status === "unlinked") {
+      walletRows.push([{
+        text: en ? "🔒 AXVARA Balance · Link account" : "🔒 Saldo AXVARA · Hubungkan akun",
+        callback_data: `pmw:${state.nonce}:link`,
+      }]);
+    } else if (state.wallet.status === "insufficient") {
+      const bal = buttonPrice(state.wallet.balance);
+      walletRows.push([{
+        text: en ? `👛 AXVARA Balance · ${bal} (Low)` : `👛 Saldo AXVARA · ${bal} (Kurang)`,
+        callback_data: `pmw:${state.nonce}:low`,
+      }]);
+    } else {
+      const bal = buttonPrice(state.wallet.balance);
+      walletRows.push([{
+        text: en ? `⚡ AXVARA Balance · ${bal}` : `⚡ Saldo AXVARA · ${bal}`,
+        callback_data: `pmw:${state.nonce}:pay`,
+        style: "success",
+      }]);
+    }
+  }
   const qrisRows: InlineKeyboardButton[][] = [];
   const gatewayRows: InlineKeyboardButton[][] = [];
 
@@ -1213,8 +1248,8 @@ export function paymentMethodOfferKeyboard(
   }
 
   const rows: InlineKeyboardButton[][] = en
-    ? [...cryptoRows, ...gatewayRows, ...qrisRows]
-    : [...qrisRows, ...gatewayRows, ...cryptoRows];
+    ? [...walletRows, ...cryptoRows, ...gatewayRows, ...qrisRows]
+    : [...walletRows, ...qrisRows, ...gatewayRows, ...cryptoRows];
 
   if (state.source?.kind === "single") {
     rows.push([

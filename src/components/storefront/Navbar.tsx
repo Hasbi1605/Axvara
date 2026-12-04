@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { UserRound, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useCart } from "@/stores/cart";
 import { useSearch } from "@/stores/search";
 import { useState, useEffect, useRef, type FormEvent } from "react";
@@ -9,6 +9,7 @@ import { IosIcon } from "@/components/ui/IosIcon";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { ServicesMenu } from "@/components/shared/ServicesMenu";
 import { PreferenceControls } from "@/components/storefront/PreferenceControls";
+import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { catalogCopy } from "@/lib/i18n/catalog-copy";
 
@@ -103,17 +104,7 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
             <Link prefetch={false} href="/artikel" className="px-3 py-2 rounded-full hover:text-white hover:bg-white/10 transition">{t.navArticles}</Link>
           </nav>
           <PreferenceControls />
-          {buyerAccountEnabled && (
-            <Link
-              prefetch={false}
-              href="/akun"
-              aria-label={displayLocale === "en" ? "Member Account" : "Akun Member"}
-              className="h-11 px-3 sm:px-3.5 rounded-full ax-glass border border-white/15 hover:border-white/30 hover:bg-white/10 text-white/85 hover:text-white flex items-center justify-center gap-1.5 text-sm font-medium transition"
-            >
-              <UserRound className="w-4 h-4 shrink-0" aria-hidden />
-              <span className="hidden sm:inline">{displayLocale === "en" ? "Account" : "Akun"}</span>
-            </Link>
-          )}
+          <AccountNavMenu enabled={buyerAccountEnabled} locale={displayLocale} />
           <button
             onClick={() => setDrawer(true)}
               className={`relative w-11 h-11 sm:w-auto sm:h-11 sm:px-4 rounded-full bg-[#00E5FF] text-[#080C1E] flex items-center justify-center gap-2 font-semibold text-sm shadow-[0_0_16px_rgba(0,229,255,0.35)] hover:shadow-[0_0_24px_rgba(0,229,255,0.45)] transition ${shake ? "motion-safe:animate-[cartShake_0.55s_cubic-bezier(0.34,1.56,0.64,1)]" : ""}`}

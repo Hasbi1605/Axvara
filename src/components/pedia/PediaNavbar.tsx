@@ -7,12 +7,13 @@ import { usePediaSearch } from "@/stores/pedia-search";
 import { IosIcon } from "@/components/ui/IosIcon";
 import { ServicesMenu } from "@/components/shared/ServicesMenu";
 import { PreferenceControls } from "@/components/storefront/PreferenceControls";
+import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { pediaCopy } from "@/lib/pedia/copy";
 import { SITE } from "@/lib/site";
 import { pediaRoutePath } from "@/lib/pedia/route-path";
 
-export function PediaNavbar() {
+export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: boolean } = {}) {
   // Subdomain memberi `/` dan `/lacak`; normalkan ke `/pedia...` agar pembandingan rute konsisten.
   const path = pediaRoutePath(usePathname());
   const router = useRouter();
@@ -87,6 +88,7 @@ export function PediaNavbar() {
               cookie axv_locale / axv_currency. Hanya tampilan; quote & pesanan tetap.
               Urutan 1:1 Market: setelah nav; Pedia tanpa keranjang. */}
           <PreferenceControls />
+          <AccountNavMenu enabled={buyerAccountEnabled} />
         </div>
       </div>
       {mobileSearch && (

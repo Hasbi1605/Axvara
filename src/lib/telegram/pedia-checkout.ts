@@ -9,6 +9,7 @@
 
 import { createDatabaseAccess, type DatabaseAccess } from "@/lib/db-access";
 import { getD1, transitionPendingOrder } from "@/lib/db";
+import { walletPostingStatements } from "@/lib/wallet";
 import { generateOrderCode } from "@/lib/security";
 import { isPediaProvider } from "@/lib/pedia/proxy";
 import { pediaBounds } from "@/lib/pedia/bounds";
@@ -231,6 +232,7 @@ export type CreatePediaTelegramOrderResult =
         | "price_changed"
         | "duplicate_active_order"
         | "pending_order_exists"
+        | "insufficient_funds"
         | "db_unavailable"
         | "create_failed";
       existingOrderCode?: string;
@@ -250,6 +252,8 @@ export async function createPediaTelegramOrderAtomic(params: {
   paymentMethod: string;
   paymentAccount: string;
   orderWindowMinutes: number;
+  buyerUserId?: string | null;
+  payWithWalletBuyerId?: string | null;
 }): Promise<CreatePediaTelegramOrderResult> {
   const db = createDatabaseAccess();
 
@@ -327,39 +331,86 @@ export async function createPediaTelegramOrderAtomic(params: {
   const stmt = (sql: string, ...args: unknown[]) => d1.prepare(sql).bind(...args);
   const owned = `EXISTS(SELECT 1 FROM orders WHERE code=? AND quote_id=?)`;
 
+  const isWalletPaid = Boolean(params.payWithWalletBuyerId);
+  const ownerBuyerId = params.payWithWalletBuyerId ?? params.buyerUserId ?? null;
+  const walletGuardId = `${params.idempotencyKey}:wallet:pedia:${code}`;
   let claimed = false;
   try {
-    const result = await d1.batch([
-      stmt(
-        `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale)
-         SELECT ?,?,?,'',NULL,?,?,?,?,?,'telegram','pedia',?,?,'pending',NULL,datetime('now',?),0,'code26',?
-          WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES})
-            AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
-        code, params.idempotencyKey, params.customerName, itemsJson, pre.total,
-        params.paymentMethod, params.paymentAccount, "pending", params.chatId, params.ownerUserId,
-        expiryModifier, params.locale,
-        params.source.targetNormalized, pre.productId,
-        params.chatId,
-      ),
-      stmt(
-        `INSERT INTO pedia_order_items(order_code,product_id,tier_id,snapshot_json,target_raw,target_normalized,quantity,unit_price,total,credit_used,supplier,supplier_service_id,supplier_rate_snapshot,status,submit_attempts)
-         SELECT ?,?,?,?,?,?,?,?,?,0,?,?,?,'queued',0 WHERE ${owned}`,
-        code, pre.productId, pre.tierId, snapshotJson, params.source.targetRaw.slice(0, 600),
-        params.source.targetNormalized, pre.qty, pre.unitPrice, pre.total,
-        pre.supplier, pre.supplierServiceId, pre.supplierRateSnapshot,
-        code, params.idempotencyKey,
-      ),
-    ]);
+    const batch = isWalletPaid && params.payWithWalletBuyerId
+      ? [
+          stmt(
+            `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale,buyer_user_id)
+             SELECT ?,?,?,'',NULL,?,?,'wallet','Saldo Belanja','lunas','telegram','pedia',?,?,'paid',datetime('now'),datetime('now',?),0,'code26',?,?
+              WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES})
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+            code, params.idempotencyKey, params.customerName, itemsJson, pre.total,
+            params.chatId, params.ownerUserId, expiryModifier, params.locale, ownerBuyerId,
+            params.source.targetNormalized, pre.productId,
+            params.chatId,
+          ),
+          stmt(
+            `INSERT INTO operation_guards(operation_id, valid) SELECT ?, CASE WHEN ${owned} THEN 1 ELSE 0 END`,
+            walletGuardId, code, params.idempotencyKey,
+          ),
+          stmt(
+            `INSERT INTO pedia_order_items(order_code,product_id,tier_id,snapshot_json,target_raw,target_normalized,quantity,unit_price,total,credit_used,supplier,supplier_service_id,supplier_rate_snapshot,status,submit_attempts)
+             SELECT ?,?,?,?,?,?,?,?,?,0,?,?,?,'queued',0 WHERE ${owned}`,
+            code, pre.productId, pre.tierId, snapshotJson, params.source.targetRaw.slice(0, 600),
+            params.source.targetNormalized, pre.qty, pre.unitPrice, pre.total,
+            pre.supplier, pre.supplierServiceId, pre.supplierRateSnapshot,
+            code, params.idempotencyKey,
+          ),
+          ...walletPostingStatements(d1, "debit", {
+            identity: { kind: "buyer", id: params.payWithWalletBuyerId },
+            wallet: "shopping",
+            amount: pre.total,
+            reason: "purchase",
+            reference: code,
+            idempotencyKey: `wallet:order:${code}`,
+          }),
+          stmt(`DELETE FROM operation_guards WHERE operation_id=?`, walletGuardId),
+        ]
+      : [
+          stmt(
+            `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale)
+             SELECT ?,?,?,'',NULL,?,?,?,?,?,'telegram','pedia',?,?,'pending',NULL,datetime('now',?),0,'code26',?
+              WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES})
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+            code, params.idempotencyKey, params.customerName, itemsJson, pre.total,
+            params.paymentMethod, params.paymentAccount, "pending", params.chatId, params.ownerUserId,
+            expiryModifier, params.locale,
+            params.source.targetNormalized, pre.productId,
+            params.chatId,
+          ),
+          stmt(
+            `INSERT INTO pedia_order_items(order_code,product_id,tier_id,snapshot_json,target_raw,target_normalized,quantity,unit_price,total,credit_used,supplier,supplier_service_id,supplier_rate_snapshot,status,submit_attempts)
+             SELECT ?,?,?,?,?,?,?,?,?,0,?,?,?,'queued',0 WHERE ${owned}`,
+            code, pre.productId, pre.tierId, snapshotJson, params.source.targetRaw.slice(0, 600),
+            params.source.targetNormalized, pre.qty, pre.unitPrice, pre.total,
+            pre.supplier, pre.supplierServiceId, pre.supplierRateSnapshot,
+            code, params.idempotencyKey,
+          ),
+        ];
+    const result = await d1.batch(batch);
     claimed = Number(result[0]?.meta?.changes) === 1;
   } catch (error) {
-    console.error("[tg-pedia-orders] claim batch failed", {
-      product_id: pre.productId,
-      tier_id: pre.tierId,
-      error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
-    });
+    const errMsg = error instanceof Error ? error.message : String(error);
+    if (errMsg.includes("wallet_insufficient_funds")) {
+      return { ok: false, reason: "insufficient_funds" };
+    }
+    if (!/operation_guards|CHECK constraint/i.test(errMsg)) {
+      console.error("[tg-pedia-orders] claim batch failed", {
+        product_id: pre.productId,
+        tier_id: pre.tierId,
+        error: errMsg.slice(0, 200),
+      });
+    }
     const winner = await db.queryFirst(`SELECT code, subtotal FROM orders WHERE quote_id=?`, params.idempotencyKey).catch(() => null);
     if (winner) return { ok: true, code: String(winner.code), isExisting: true, subtotal: Number(winner.subtotal ?? pre.total), summary: pre.summary };
-    return { ok: false, reason: "create_failed" };
+    if (!/operation_guards|CHECK constraint/i.test(errMsg)) {
+      return { ok: false, reason: "create_failed" };
+    }
+    claimed = false;
   }
 
   if (!claimed) {

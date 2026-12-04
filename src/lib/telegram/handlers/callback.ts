@@ -140,7 +140,7 @@ export async function handleCallback(
   // R2 note: pm/pgo/gconsent/pmentry handlers each enforce chatId===from.id
   // + owned telegram_user_id before any DB read/write (private only).
   const ownerBound = new Set([
-    "pay", "pm", "pmc", "pmb", "pgo", "gconsent", "pmentry", "qinput", "epay", "eedit",
+    "pay", "pm", "pmc", "pmb", "pmw", "pgo", "gconsent", "pmentry", "qinput", "epay", "eedit",
     "cancel", "cancelok", "refresh", "order", "cred", "wainput", "qrenew",
     "gmv", "gmu", "gme", "pds", "pdl", "pdn", "pdni", "pdrf",
   ]);
@@ -409,11 +409,13 @@ export async function handleCallback(
         });
         break;
       }
+      const { readLinkedTelegramBuyerWallet } = await import("@/lib/telegram/wallet-checkout");
+      const linkedWallet = await readLinkedTelegramBuyerWallet(String(from.id)).catch(() => null);
       await replaceWithText({
         chat_id: chatId, message_id: messageId,
         text: homeWelcome(homeCtx.locale, from.first_name),
         parse_mode: "HTML",
-        reply_markup: homeKeyboard(homeCtx.locale),
+        reply_markup: homeKeyboard(homeCtx.locale, { walletBalance: linkedWallet?.shopping ?? null }),
       }, sourceMeta);
       break;
     }
@@ -497,6 +499,12 @@ export async function handleCallback(
       // Sub-menu koin crypto (buka / kembali): render dari array beku, tanpa mutasi.
       const { handlePayCryptoMenu } = await import("./payment-methods");
       await handlePayCryptoMenu(chatId, messageId, String(data), from, callbackId);
+      break;
+    }
+
+    case "pmw": {
+      const { handlePayWalletAction } = await import("@/lib/telegram/wallet-checkout");
+      await handlePayWalletAction(chatId, messageId, String(data), from, callbackId);
       break;
     }
 

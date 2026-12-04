@@ -11,8 +11,13 @@ import {
   isD1Mode,
   getD1,
   StockReservationError,
+  WalletInsufficientFundsError,
   D1Statement,
 } from "@/lib/db";
+import { walletPostingStatements } from "@/lib/wallet";
+import { PAID_ORDER_COST_SNAPSHOT_SQL } from "@/lib/orders/cost-snapshot";
+import { trackPaidOrder } from "@/lib/analytics/funnel";
+import { incrementSoldCountForOrder } from "@/lib/db/orders-transition";
 import { getActiveVariant, type VariantSummary, formatDuration, buyerWarrantyLabel } from "@/lib/catalog";
 import { bulkOwnerFromJoinedRow, bulkOwnerFromProductRow, isManualProductForBulk, resolveBulkPriceForProduct, type BulkProductOwner } from "@/lib/bulk-pricing";
 import { generateOrderCode } from "@/lib/security";
@@ -87,6 +92,8 @@ export type AtomicChannelOrderInput = {
   paymentAccount: string;
   fulfillmentStatus: string;
   orderWindowMinutes?: number;
+  buyerUserId?: string | null;
+  payWithWalletBuyerId?: string | null;
 };
 
 /**
@@ -512,40 +519,104 @@ async function reserveChannelOrder(
   const orderLocale: "id" | "en" = input.salesChannel === "telegram"
     ? (input.locale === "en" ? "en" : "id")
     : "id";
+  const isWalletPaid = Boolean(input.payWithWalletBuyerId);
+  const ownerBuyerId = input.payWithWalletBuyerId ?? input.buyerUserId ?? null;
+  const withBuyerId = isWalletPaid || ownerBuyerId != null;
   statements.push(
     d1.prepare(
-      `INSERT INTO orders (
-         code, customer_name, customer_wa, customer_email, items, subtotal,
-         payment_method, payment_account, proof_url, status, sales_channel,
-         channel_conversation_id, channel_member_id, telegram_chat_id, telegram_user_id,
-         payment_status, fulfillment_status, variant_id, variant_snapshot,
-         quote_id, expires_at, locale, buyer_access_version, buyer_access_format
-       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,'pin6')`,
+      isWalletPaid
+        ? `INSERT INTO orders (
+             code, customer_name, customer_wa, customer_email, items, subtotal,
+             payment_method, payment_account, proof_url, status, sales_channel,
+             channel_conversation_id, channel_member_id, telegram_chat_id, telegram_user_id,
+             payment_status, paid_at, fulfillment_status, variant_id, variant_snapshot,
+             quote_id, expires_at, locale, buyer_access_version, buyer_access_format, buyer_user_id
+           ) VALUES (?,?,?,?,?,?,?,?,?,'lunas',?,?,?,?,?,'paid',datetime('now'),?,?,?,?,?,?,1,'pin6',?)`
+        : withBuyerId
+          ? `INSERT INTO orders (
+               code, customer_name, customer_wa, customer_email, items, subtotal,
+               payment_method, payment_account, proof_url, status, sales_channel,
+               channel_conversation_id, channel_member_id, telegram_chat_id, telegram_user_id,
+               payment_status, fulfillment_status, variant_id, variant_snapshot,
+               quote_id, expires_at, locale, buyer_access_version, buyer_access_format, buyer_user_id
+             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,'pin6',?)`
+          : `INSERT INTO orders (
+               code, customer_name, customer_wa, customer_email, items, subtotal,
+               payment_method, payment_account, proof_url, status, sales_channel,
+               channel_conversation_id, channel_member_id, telegram_chat_id, telegram_user_id,
+               payment_status, fulfillment_status, variant_id, variant_snapshot,
+               quote_id, expires_at, locale, buyer_access_version, buyer_access_format
+             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,'pin6')`,
     ).bind(
-      input.orderCode,
-      input.customerName,
-      input.customerWa || "",
-      input.customerEmail ?? null,
-      JSON.stringify(orderItems),
-      input.subtotal,
-      input.paymentMethod,
-      input.paymentAccount,
-      null,
-      "pending",
-      input.salesChannel,
-      input.conversationId ?? null,
-      input.channelMemberId ?? null,
-      input.telegramChatId ?? null,
-      input.telegramUserId ?? null,
-      "pending",
-      input.fulfillmentStatus,
-      input.primaryVariantId,
-      input.variantSnapshot,
-      input.idempotencyKey ?? null,
-      expiresAtIso,
-      orderLocale,
+      ...(isWalletPaid
+        ? [
+            input.orderCode,
+            input.customerName,
+            input.customerWa || "",
+            input.customerEmail ?? null,
+            JSON.stringify(orderItems),
+            input.subtotal,
+            "wallet",
+            "Saldo Belanja",
+            null,
+            input.salesChannel,
+            input.conversationId ?? null,
+            input.channelMemberId ?? null,
+            input.telegramChatId ?? null,
+            input.telegramUserId ?? null,
+            input.fulfillmentStatus,
+            input.primaryVariantId,
+            input.variantSnapshot,
+            input.idempotencyKey ?? null,
+            expiresAtIso,
+            orderLocale,
+            ownerBuyerId,
+          ]
+        : [
+            input.orderCode,
+            input.customerName,
+            input.customerWa || "",
+            input.customerEmail ?? null,
+            JSON.stringify(orderItems),
+            input.subtotal,
+            input.paymentMethod,
+            input.paymentAccount,
+            null,
+            "pending",
+            input.salesChannel,
+            input.conversationId ?? null,
+            input.channelMemberId ?? null,
+            input.telegramChatId ?? null,
+            input.telegramUserId ?? null,
+            "pending",
+            input.fulfillmentStatus,
+            input.primaryVariantId,
+            input.variantSnapshot,
+            input.idempotencyKey ?? null,
+            expiresAtIso,
+            orderLocale,
+            ...(withBuyerId ? [ownerBuyerId] : []),
+          ]),
     ),
   );
+  if (isWalletPaid && input.payWithWalletBuyerId) {
+    statements.push(
+      ...walletPostingStatements(d1, "debit", {
+        identity: { kind: "buyer", id: input.payWithWalletBuyerId },
+        wallet: "shopping",
+        amount: input.subtotal,
+        reason: "purchase",
+        reference: input.orderCode,
+        idempotencyKey: `wallet:order:${input.orderCode}`,
+      }),
+      d1.prepare(
+        `INSERT OR IGNORE INTO fulfillment_jobs
+          (order_code, variant_id, inventory_id, sales_channel, status, attempt_count, next_attempt_at)
+         VALUES (?, ?, NULL, ?, 'queued', 0, datetime('now'))`,
+      ).bind(input.orderCode, input.primaryVariantId, input.salesChannel),
+      d1.prepare(PAID_ORDER_COST_SNAPSHOT_SQL).bind(input.orderCode),
+    );
+  }
   statements.push(...pixelInputStatements);
 
   for (const guardId of guardIds) {
@@ -557,8 +628,16 @@ async function reserveChannelOrder(
     const orderId = results[orderInsertIndex]?.meta?.last_row_id ?? 0;
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("market", d1);
+    if (isWalletPaid) {
+      trackPaidOrder(input.orderCode, d1);
+      await incrementSoldCountForOrder(input.orderCode, d1);
+    }
     return { code: input.orderCode, orderId, subtotal: input.subtotal, isExisting: false };
   } catch (error) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    if (errMsg.includes("wallet_insufficient_funds")) {
+      throw new WalletInsufficientFundsError();
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (input.salesChannel === "telegram" && input.telegramChatId && /operation_guards|CHECK constraint/i.test(message)) {
       const winner = await queryFirst(`SELECT id,code,subtotal FROM orders WHERE sales_channel='telegram'

@@ -46,6 +46,15 @@ export function getClerkFrontendApiOrigin(
   }
 }
 
+const SAFE_BUYER_REDIRECT_PREFIXES = [
+  "/akun",
+  "/checkout",
+  "/produk",
+  "/lacak-pesanan",
+  "/games",
+  "/pedia",
+] as const;
+
 export function safeBuyerRedirectPath(raw: string | null | undefined): string {
   if (!raw || typeof raw !== "string") return "/akun";
   const trimmed = raw.trim();
@@ -60,7 +69,13 @@ export function safeBuyerRedirectPath(raw: string | null | undefined): string {
   try {
     const parsed = new URL(trimmed, "https://axvara.internal");
     if (parsed.origin !== "https://axvara.internal") return "/akun";
-    if (parsed.pathname !== "/akun" && !parsed.pathname.startsWith("/akun/")) {
+    const pathname = parsed.pathname;
+    const allowed =
+      pathname === "/" ||
+      SAFE_BUYER_REDIRECT_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+      );
+    if (!allowed) {
       return "/akun";
     }
     return `${parsed.pathname}${parsed.search}`;

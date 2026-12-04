@@ -471,7 +471,12 @@ export async function sendTgHome(params: {
 }): Promise<void> {
   const photoUrl = tgBannerUrl("tg-welcome.jpg", TG_WELCOME_BANNER_VERSION);
   const caption = welcomeMessageLocalized(params.locale, params.firstName);
-  const keyboard = homeKeyboard(params.locale);
+  const linkedWallet = params.userId
+    ? await (await import("@/lib/telegram/wallet-checkout"))
+        .readLinkedTelegramBuyerWallet(String(params.userId))
+        .catch(() => null)
+    : null;
+  const keyboard = homeKeyboard(params.locale, { walletBalance: linkedWallet?.shopping ?? null });
 
   const canReplace = Boolean(params.replaceMessageId && !params.sourceMeta?.isProtected);
   const photoRes = await (canReplace

@@ -9,7 +9,15 @@ import { ItemIcon } from "@/components/games/detail/ItemIcon";
 import { InstantBadge } from "@/components/games/detail/InstantBadge";
 import { gamesFocus as focus } from "@/components/games/storefront";
 import { GamesRail } from "@/components/games/GamesRail";
-import { PaymentMethodPicker } from "@/components/storefront/PaymentMethodPicker";
+import { PaymentMethodPicker, type WalletPaymentSlot } from "@/components/storefront/PaymentMethodPicker";
+import { useBuyerAccountEnabled } from "@/components/shared/BuyerAccountContext";
+import {
+  buildBuyerPortalHref,
+  hasBuyerSessionHint,
+  isCrossSubdomainHost,
+  notifyMemberNavSessionChanged,
+  useMemberNavSession,
+} from "@/hooks/useMemberNavSession";
 import { useDisplayLocale, useDisplayPrices } from "@/hooks/useDisplayPrices";
 import { gamesCopy } from "@/lib/games/copy";
 import { gamesItemIcon } from "@/lib/games/item-icons";
@@ -80,6 +88,17 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
   const manualCheck = useRef(false);
   const [search, setSearch] = useState("");
   const [wa, setWa] = useState(""); const [email, setEmail] = useState("");
+  const buyerAccountEnabled = useBuyerAccountEnabled();
+  const memberSession = useMemberNavSession(buyerAccountEnabled || hasBuyerSessionHint());
+  const memberWallet = useMemo(
+    () =>
+      memberSession.status === "member"
+        ? { shopping: memberSession.shopping, hasPin: memberSession.hasPin }
+        : null,
+    [memberSession],
+  );
+  const [walletPin, setWalletPin] = useState("");
+  const userPickedMethod = useRef(false);
   const [quote, setQuote] = useState<{ token: string; total: number; options: PayOption[]; key: string; expires: number } | null>(null);
   const [method, setMethod] = useState<string | null>(null);
   const [retry, setRetry] = useState(0); const [busy, setBusy] = useState(false);
@@ -100,10 +119,59 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
   const quoteKey = JSON.stringify([game.slug, sku, fields, nickname.state === "ok" ? nickname.value : null, locale]);
   const displayPrices = useDisplayPrices([...(selected ? [selected.price] : []), ...(quote ? [quote.total, ...quote.options.flatMap((p) => p.kind === "gateway" && p.totalIdr !== null && p.feeIdr !== null ? [p.totalIdr, p.feeIdr] : [])] : []), ...products.map((p) => p.price), 0]);
   const prices = { ...displayPrices, text: (amount: number) => displayPrices.text(amount).replace(/^Rp\s+/, "Rp") };
-  const option = quote?.options.find((p) => p.id === method);
-  const total = option?.kind === "gateway" ? option.totalIdr : quote?.total;
+  const isWalletMethod = method === "wallet";
+  const walletCanPay = Boolean(memberWallet && quote && quote.total > 0 && memberWallet.shopping >= quote.total);
+  const option = isWalletMethod ? undefined : quote?.options.find((p) => p.id === method);
+  const total = isWalletMethod ? quote?.total : option?.kind === "gateway" ? option.totalIdr : quote?.total;
   const totalText = option?.kind === "crypto" ? `US$${option.usdText}` : total != null ? prices.text(total) : selected && selected.price > 0 ? prices.text(selected.price) : "—";
-  const feeText = option?.kind === "gateway" ? option.feeIdr === null ? "—" : prices.text(option.feeIdr) : option?.kind === "qris" ? prices.text(0) : option?.kind === "crypto" && option.surchargeText ? `US$${option.surchargeText}` : "—";
+  const feeText = isWalletMethod ? prices.text(0) : option?.kind === "gateway" ? option.feeIdr === null ? "—" : prices.text(option.feeIdr) : option?.kind === "qris" ? prices.text(0) : option?.kind === "crypto" && option.surchargeText ? `US$${option.surchargeText}` : "—";
+
+  useEffect(() => {
+    if (memberSession.status !== "member") return;
+    if (memberSession.user.email) setEmail((prev) => (prev.trim() ? prev : memberSession.user.email));
+    if (memberSession.user.whatsapp) setWa((prev) => (prev.trim() ? prev : memberSession.user.whatsapp));
+  }, [memberSession]);
+
+  useEffect(() => {
+    if (!quote) return;
+    if (walletCanPay) {
+      if (!userPickedMethod.current && method === null) {
+        setMethod("wallet");
+      }
+    } else if (method === "wallet") {
+      setMethod(null);
+    }
+  }, [quote, walletCanPay, method]);
+
+  const walletSlot: WalletPaymentSlot | null = useMemo(() => {
+    if (!buyerAccountEnabled && !memberWallet) return null;
+    const crossHost = isCrossSubdomainHost();
+    if (!memberWallet) {
+      const returnTarget = `/games/${game.slug}`;
+      return {
+        status: "guest",
+        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
+        crossHost,
+      };
+    }
+    const required = quote?.total ?? selected?.price ?? 0;
+    if (required <= 0 || memberWallet.shopping < required) {
+      return {
+        status: "insufficient",
+        balance: memberWallet.shopping,
+        shortfall: Math.max(0, required - memberWallet.shopping),
+        topupHref: buildBuyerPortalHref("/akun/topup"),
+        crossHost,
+      };
+    }
+    return {
+      status: "ready",
+      balance: memberWallet.shopping,
+      hasPin: memberWallet.hasPin,
+      pin: walletPin,
+      onPinChange: setWalletPin,
+    };
+  }, [buyerAccountEnabled, memberWallet, game.slug, quote?.total, selected?.price, walletPin]);
 
   // Pilih varian SK yang tersedia lebih dulu; kontrak field mengikuti varian ini.
   useEffect(() => {
@@ -236,12 +304,29 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
     if (!orderingOpen || inFlight.current) return;
     if (!valid) { setTouched(true); scrollTo("game-account"); return; }
     if (!selected || !selected.available) { scrollTo("game-nominal"); return; }
-    if (!quote || (!attempted.current && (quote.key !== quoteKey || quote.expires < Date.now())) || !method || !option?.available) { setError(t.methodRequired); scrollTo("game-payment"); return; }
+    if (!quote || (!attempted.current && (quote.key !== quoteKey || quote.expires < Date.now())) || !method || (method === "wallet" ? !walletCanPay : !option?.available)) { setError(t.methodRequired); scrollTo("game-payment"); return; }
+    if (method === "wallet" && memberWallet?.hasPin && !/^\d{6}$/.test(walletPin)) {
+      setError(locale === "en" ? "Enter your 6-digit Transaction PIN to pay with AXVARA Balance." : "Masukkan 6 digit PIN Transaksi untuk membayar dengan Saldo AXVARA.");
+      scrollTo("game-payment");
+      return;
+    }
     if (!/^(\+62|62|0)8\d{8,13}$/.test(wa.replace(/[\s-]/g, "")) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError(t.contactError); scrollTo("game-contact"); return; }
     inFlight.current = true; setBusy(true); setError("");
     const payload = attempted.current ?? { token: quote.token, method, wa: wa.trim(), email: email.trim() }; attempted.current = payload;
     try {
-      const res = await fetch("/api/games/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ quote_token: payload.token, payment_method: payload.method, whatsapp: payload.wa, email: payload.email }) });
+      const res = payload.method === "wallet"
+        ? await fetch("/api/account/games/pay-wallet", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              quote_token: payload.token,
+              whatsapp: payload.wa,
+              email: payload.email,
+              ...(memberWallet?.hasPin ? { pin: walletPin } : {}),
+            }),
+          })
+        : await fetch("/api/games/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ quote_token: payload.token, payment_method: payload.method, whatsapp: payload.wa, email: payload.email }) });
       const data = await res.json();
       if (!res.ok) {
         if (res.status >= 500 && typeof data.code === "string" && /^AXG-\d{8}-[A-Z0-9]{8}$/.test(data.code)) { setRecoveryCode(data.code); rememberOrderContact(data.code, payload.email); }
@@ -250,6 +335,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
         throw new Error(data.message || data.error || t.orderError);
       }
       if (typeof data.code !== "string" || !/^AXG-\d{8}-[A-Z0-9]{8}$/.test(data.code)) throw new Error(t.orderError);
+      if (payload.method === "wallet") notifyMemberNavSessionChanged();
       rememberOrderContact(data.code, payload.email); rememberGamesDeviceOrder(data.code, [game.name, selected?.name].filter(Boolean).join(" — ")); router.push(`/games/pesanan/${data.code}`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : t.orderError); }
     finally { inFlight.current = false; setBusy(false); }
@@ -261,7 +347,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
     setActiveType(type);
     if (!selected?.available || (type !== "all" && (selected.type_label ?? "other") !== type)) setSku(firstVariant(products, type)?.buyer_sku_code ?? null);
   };
-  const payLabel = !orderingOpen ? t.opensSoon : busy ? t.processing : option ? `${t.payAmount} ${totalText}` : t.pay;
+  const payLabel = !orderingOpen ? t.opensSoon : busy ? t.processing : (option || isWalletMethod) ? `${t.payAmount} ${totalText}` : t.pay;
   const payDisabled = !orderingOpen || busy || !selected?.available;
   const payClass = `min-h-12 rounded-xl bg-[#00E5FF] px-4 text-sm font-bold text-[#080C1E] disabled:opacity-40 ${focus}`;
   return <>{!orderingOpen && <p role="status" className="border-b border-white/10 bg-white/[.03] px-4 py-3 text-center text-sm text-white/70">{t.notice}</p>}
@@ -290,7 +376,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
           <div role="radiogroup" aria-label={t.categories[category]} className="mt-2.5 grid grid-cols-2 gap-2.5 md:grid-cols-3">{items.map(({ p, iconSrc }) => <NominalCard locale={locale} key={p.buyer_sku_code} p={p} on={sku === p.buyer_sku_code && p.available} locked={!!attempted.current} category={category} iconSrc={iconSrc} priceText={p.price > 0 ? prices.text(p.price) : "—"} showType={activeType === "all"} t={t} onPick={pickSku} onPointer={notePointer} />)}</div>
         </div>)}
       </div></section>
-      <section id="game-payment" className={`${stepCard} scroll-mt-24`}><StepHeader n={3} title={t.payment} /><div className="px-4 py-4 sm:px-5">{quote ? <><PaymentMethodPicker options={quote.options} selectedId={method} onSelect={setMethod} locale={locale} disabled={!!attempted.current} /></> : quoteBusy ? <div role="status" aria-label={t.loading} className="space-y-3 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-white/5" /><div className="h-14 rounded-xl bg-white/5" /><span className="sr-only">{t.loading}</span></div> : <p className="text-sm text-white/60">{!orderingOpen ? t.previewPayment : t.paymentHint}</p>}</div></section>
+      <section id="game-payment" className={`${stepCard} scroll-mt-24`}><StepHeader n={3} title={t.payment} /><div className="px-4 py-4 sm:px-5">{quote ? <><PaymentMethodPicker options={quote.options} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; setMethod(id); }} locale={locale} disabled={!!attempted.current} wallet={walletSlot} /></> : quoteBusy ? <div role="status" aria-label={t.loading} className="space-y-3 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-white/5" /><div className="h-14 rounded-xl bg-white/5" /><span className="sr-only">{t.loading}</span></div> : <p className="text-sm text-white/60">{!orderingOpen ? t.previewPayment : t.paymentHint}</p>}</div></section>
       <section id="game-contact" className={stepCard}><StepHeader n={4} title={t.contact} /><div className="px-4 py-4 sm:px-5"><p className="text-xs text-white/55">{t.contactHint}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-white/70">{t.whatsappLabel}<input type="tel" autoComplete="tel" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={wa} onChange={(e) => setWa(e.target.value)} /></label><label className="text-xs font-medium text-white/70">{t.emailLabel}<input type="email" autoComplete="email" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={email} onChange={(e) => setEmail(e.target.value)} /></label></div></div></section>
       {error && <div role="alert" className="rounded-xl border border-[#EF4444]/30 p-4 text-sm text-white/80">{error}{!quote && !quoteBusy && <button type="button" onClick={() => { setError(""); setRetry((n) => n + 1); }} className={`ml-3 min-h-11 text-[#00E5FF] ${focus}`}>{t.retry}</button>}</div>}
       {recoveryCode && <Link href={`/games/pesanan/${recoveryCode}`} className="inline-flex min-h-11 items-center text-sm text-[#00E5FF]">{t.recoveryOrder} · {recoveryCode}</Link>}
@@ -300,7 +386,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
         <dl className="space-y-2 border-t border-white/10 pt-4 text-xs"><div className="flex justify-between gap-4"><dt className="text-white/50">{t.typeLabel}</dt><dd>{gamesTypeLabelForLocale(selected.type_label, locale) ?? t.categories.other}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/50">{t.process}</dt><dd>{t.auto}</dd></div></dl>
         {plainDescription && <div className="mt-3 text-xs leading-6 text-white/60"><p ref={descriptionRef} className={descriptionExpanded ? "" : "line-clamp-2"}>{plainDescription}</p>{descriptionClamped && <button type="button" onClick={() => setDescriptionExpanded(!descriptionExpanded)} aria-expanded={descriptionExpanded} className={`min-h-11 text-[#00E5FF] ${focus}`}>{descriptionExpanded ? t.detailsLess : t.detailsMore}</button>}</div>}
       </>}
-      <dl className="mt-4 space-y-4 border-t border-white/10 pt-5 text-sm"><div className="flex justify-between gap-4"><dt className="shrink-0 text-white/55">{t.accountId}</dt><dd className="min-w-0 break-words text-right">{contract.map((field) => fields[field.key]).filter(Boolean).join(" / ") || "—"}{account && <span className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-xs text-white/70"><span className="min-w-0 break-words">{account.name}</span>{accountRegion && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[.05] px-2 py-0.5 text-[11px] text-white/70">{accountFlag && <span aria-hidden="true">{accountFlag}</span>}{accountRegion}</span>}</span>}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.method}</dt><dd className="text-right">{option?.label ?? "—"}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.price}</dt><dd className="font-display tabular-nums">{selected && selected.price > 0 ? prices.text(selected.price) : "—"}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.fee}</dt><dd className="font-display tabular-nums">{feeText}</dd></div><div className="flex items-center justify-between gap-3 border-t border-white/10 pt-4"><dt className="font-semibold">{t.total}</dt><dd className="font-display text-xl font-bold tabular-nums">{totalText}</dd></div></dl>
+      <dl className="mt-4 space-y-4 border-t border-white/10 pt-5 text-sm"><div className="flex justify-between gap-4"><dt className="shrink-0 text-white/55">{t.accountId}</dt><dd className="min-w-0 break-words text-right">{contract.map((field) => fields[field.key]).filter(Boolean).join(" / ") || "—"}{account && <span className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-xs text-white/70"><span className="min-w-0 break-words">{account.name}</span>{accountRegion && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[.05] px-2 py-0.5 text-[11px] text-white/70">{accountFlag && <span aria-hidden="true">{accountFlag}</span>}{accountRegion}</span>}</span>}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.method}</dt><dd className="text-right">{isWalletMethod ? (locale === "en" ? "AXVARA Balance" : "Saldo AXVARA") : (option?.label ?? "—")}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.price}</dt><dd className="font-display tabular-nums">{selected && selected.price > 0 ? prices.text(selected.price) : "—"}</dd></div><div className="flex justify-between gap-4"><dt className="text-white/55">{t.fee}</dt><dd className="font-display tabular-nums">{feeText}</dd></div><div className="flex items-center justify-between gap-3 border-t border-white/10 pt-4"><dt className="font-semibold">{t.total}</dt><dd className="font-display text-xl font-bold tabular-nums">{totalText}</dd></div></dl>
       <button onClick={pay} disabled={payDisabled} className={`mt-5 hidden w-full lg:block ${payClass}`}>{payLabel}</button><a href={SITE.webUrl + waHubLink()} className={`mt-3 flex min-h-11 items-center justify-center gap-2 text-sm text-white/60 ${focus}`}><Info size={18} strokeWidth={1.75} />{t.whatsapp}</a>
     </aside></div>
     <div data-game-bottom-bar className="ax-glass-strong ax-glass-lite-mobile fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-center gap-3 border-t border-white/10 px-4 pb-[env(safe-area-inset-bottom)] lg:hidden"><div className="min-w-0 flex-1"><p className="text-xs text-white/55">{t.total}</p><p className="font-display text-base font-bold tabular-nums">{totalText}</p></div><button onClick={pay} disabled={payDisabled} className={`my-2 max-w-[65%] ${payClass}`}>{payLabel}</button></div>

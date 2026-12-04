@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
 import { Collapse } from "@/components/ui/Collapse";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Wallet } from "lucide-react";
 import { isAvailableGateway, payCopy, type CryptoOption, type GatewayOption, type PayLocale, type PayOption, type QrisOption } from "@/lib/payment-ui";
 import { gatewayShortName, methodLogo, methodMonogram } from "@/lib/payments/method-logos";
 import { formatRupiah } from "@/lib/utils";
@@ -21,6 +22,27 @@ import { formatRupiah } from "@/lib/utils";
  * (subgrup Populer/Stablecoin, baris logo+simbol+jaringan; koin di bawah minimum nonaktif dengan "Min. US$x"). Semua metode tanpa pencarian.
  * Satu grup radio native (`name="checkout-pay"`): radio di panel tersembunyi tidak bisa difokus.
  */
+export type WalletPaymentSlot =
+  | {
+      status: "guest";
+      loginHref: string;
+      crossHost?: boolean;
+    }
+  | {
+      status: "insufficient";
+      balance: number;
+      shortfall: number;
+      topupHref: string;
+      crossHost?: boolean;
+    }
+  | {
+      status: "ready";
+      balance: number;
+      hasPin: boolean;
+      pin: string;
+      onPinChange: (value: string) => void;
+    };
+
 type Props = {
   options: PayOption[];
   selectedId: string | null;
@@ -32,6 +54,8 @@ type Props = {
   /** Teks status di bawah picker (mis. pemberitahuan pergantian ke QRIS atau kunci metode). */
   notice?: string | null;
   describedBy?: string;
+  /** Kartu Saldo AXVARA urutan #1 (opsional, dikontrol server flag BUYER_ACCOUNT_ENABLED). */
+  wallet?: WalletPaymentSlot | null;
 };
 
 type Copy = ReturnType<typeof payCopy>;
@@ -44,6 +68,145 @@ const GATEWAY_CHIPS = 4;
 
 function RadioDot({ checked }: { checked: boolean }) {
   return <span aria-hidden className={`h-5 w-5 shrink-0 rounded-full border-2 flex items-center justify-center ${checked ? "border-[#00E5FF] bg-[#00E5FF]" : "border-white/20"}`}>{checked && <span className="h-2 w-2 rounded-full bg-[#080C1E]" />}</span>;
+}
+
+/**
+ * Kartu Saldo AXVARA — urutan #1 di metode pembayaran dengan anatomi identik kartu QRIS.
+ * - Guest: permukaan tenang non-selectable + tombol `Masuk` di kanan (tanpa radio disabled).
+ * - Saldo kurang: saldo + selisih amber lembut + tombol `Isi saldo` (buka tab baru agar form tetap aman).
+ * - Saldo cukup: kartu radio native penuh + badge `Instan` + input PIN 6 digit inline bila aktif.
+ */
+export function WalletPaymentCard({
+  wallet,
+  selected,
+  disabled = false,
+  onSelect,
+  locale = "id",
+}: {
+  wallet: WalletPaymentSlot;
+  selected: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  locale?: PayLocale;
+}) {
+  const en = locale === "en";
+  const pinInputId = useId();
+  const title = en ? "AXVARA Balance" : "Saldo AXVARA";
+
+  if (wallet.status === "guest") {
+    const actionClass = `inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/[0.08] px-3 text-xs font-semibold text-white transition hover:border-[#00E5FF]/50 hover:bg-[#00E5FF]/12 hover:text-[#7DF3FF] ${HEADER_FOCUS}`;
+    return (
+      <div
+        data-wallet-card="guest"
+        className={`grid min-h-[64px] grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left ${SURFACE} border-white/10 opacity-90`}
+      >
+        <span aria-hidden className="flex h-9 w-14 shrink-0 items-center justify-center rounded-md bg-white/10 text-white/60">
+          <Wallet className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-[14px] font-semibold leading-5 text-white/80">{title}</span>
+          <span className="mt-0.5 block text-[12px] leading-4 text-white/55">
+            {en ? "Instant checkout with zero fee" : "Bayar instan tanpa biaya admin"}
+          </span>
+        </span>
+        {wallet.crossHost ? (
+          <a href={wallet.loginHref} className={actionClass}>
+            {en ? "Sign in" : "Masuk"}
+          </a>
+        ) : (
+          <Link prefetch={false} href={wallet.loginHref} className={actionClass}>
+            {en ? "Sign in" : "Masuk"}
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  if (wallet.status === "insufficient") {
+    const actionClass = `inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-3 text-xs font-semibold text-[#7DF3FF] transition hover:bg-[#00E5FF]/20 ${HEADER_FOCUS}`;
+    return (
+      <div
+        data-wallet-card="insufficient"
+        className={`grid min-h-[64px] grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left ${SURFACE} border-white/10`}
+      >
+        <span aria-hidden className="flex h-9 w-14 shrink-0 items-center justify-center rounded-md bg-white/10 text-white/65">
+          <Wallet className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-[14px] font-semibold leading-5 text-white/85">{title}</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] leading-4 tabular-nums text-white/60">
+            <span>{en ? `Available ${formatRupiah(wallet.balance)}` : `Tersedia ${formatRupiah(wallet.balance)}`}</span>
+            <span aria-hidden>·</span>
+            <span className="text-[#FFD66B]">
+              {en ? `Short ${formatRupiah(wallet.shortfall)}` : `Kurang ${formatRupiah(wallet.shortfall)}`}
+            </span>
+          </span>
+        </span>
+        <a href={wallet.topupHref} target="_blank" rel="noreferrer" className={actionClass}>
+          {en ? "Top up" : "Isi saldo"}
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-wallet-card="ready"
+      className={`${SURFACE} transition ${selected ? "border-[#00E5FF]/50" : "border-white/10"} ${disabled ? "opacity-60" : ""}`}
+    >
+      <label
+        className={`grid min-h-[64px] grid-cols-[56px_minmax(0,1fr)_20px] items-center gap-3 px-3 py-3 text-left transition ${FOCUS} ${disabled ? "cursor-not-allowed" : `cursor-pointer ${selected ? "" : "hover:bg-white/10"}`} rounded-2xl`}
+      >
+        <input
+          type="radio"
+          name="checkout-pay"
+          value="wallet"
+          checked={selected}
+          disabled={disabled}
+          onChange={() => {
+            if (!disabled) onSelect();
+          }}
+          className="sr-only"
+        />
+        <span aria-hidden className="flex h-9 w-14 shrink-0 items-center justify-center rounded-md bg-[#00E5FF]/14 text-[#00E5FF] ring-1 ring-[#00E5FF]/25">
+          <Wallet className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="inline-flex flex-wrap items-center gap-2 text-[14px] font-semibold leading-5 text-white">
+            <span>{title}</span>
+            <span className="rounded-full bg-[#00E5FF] px-2 py-0.5 text-[10px] font-bold leading-4 text-[#080C1E]">
+              {en ? "Instant" : "Instan"}
+            </span>
+          </span>
+          <span className="mt-0.5 block text-[12px] leading-4 tabular-nums text-white/60">
+            {en
+              ? `Available ${formatRupiah(wallet.balance)} · Zero fee`
+              : `Tersedia ${formatRupiah(wallet.balance)} · Tanpa biaya admin`}
+          </span>
+        </span>
+        <RadioDot checked={selected} />
+      </label>
+      {selected && wallet.hasPin && (
+        <div className="border-t border-white/10 px-3 pb-3 pt-2.5">
+          <label htmlFor={pinInputId} className="mb-1.5 block text-xs font-medium text-white/75">
+            {en ? "Transaction PIN (6 digits)" : "PIN Transaksi (6 digit)"}
+          </label>
+          <input
+            id={pinInputId}
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={6}
+            placeholder="••••••"
+            disabled={disabled}
+            value={wallet.pin}
+            onChange={(e) => wallet.onPinChange(e.target.value.replace(/\D/g, ""))}
+            className="h-10 w-full max-w-[180px] rounded-xl border border-white/15 bg-white/[0.06] px-3 text-center font-mono text-sm tracking-[0.35em] text-white placeholder:text-white/30 focus:border-[#00E5FF]/60 focus:outline-none disabled:opacity-60"
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 
 const CHEVRON_MOTION = "transition-transform duration-[220ms] ease-out motion-reduce:transition-none";
@@ -470,7 +633,7 @@ function GroupSection({ group, open, onToggle, selected, shared }: { group: Grou
   );
 }
 
-export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "id", disabled = false, notice = null, describedBy }: Props) {
+export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "id", disabled = false, notice = null, describedBy, wallet = null }: Props) {
   const copy = payCopy(locale);
   const [openGroup, setOpenGroup] = useState<GroupKey | null>(null);
   const seeded = useRef(false);
@@ -524,10 +687,19 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
     <div>
       <fieldset aria-describedby={describedBy} className="grid gap-3 border-0 p-0">
         <legend className="sr-only">{copy.legendMethod}</legend>
+        {wallet && (
+          <WalletPaymentCard
+            wallet={wallet}
+            selected={selectedId === "wallet"}
+            disabled={disabled}
+            onSelect={() => onSelect("wallet")}
+            locale={locale}
+          />
+        )}
         {qris.length > 0 && (
           <div className="grid gap-2">
             {qris.map((option, index) => (
-              <QrisCard key={option.id} option={option} {...shared} badge={index === 0 ? copy.fastest : undefined} />
+              <QrisCard key={option.id} option={option} {...shared} badge={index === 0 && wallet?.status !== "ready" ? copy.fastest : undefined} />
             ))}
           </div>
         )}

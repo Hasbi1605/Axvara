@@ -1,4 +1,6 @@
 import { isPaymentMaintenanceEnabled } from "@/lib/payment-maintenance";
+import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { BuyerAccountProvider } from "@/components/shared/BuyerAccountContext";
 import { faviconIcons } from "@/lib/favicons";
 import { PaymentMaintenanceNotice } from "@/components/shared/PaymentMaintenanceNotice";
 // src/app/pedia/layout.tsx — Layout Pedia (PEDIA-PRD §9.2).
@@ -30,11 +32,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function PediaLayout({ children }: { children: React.ReactNode }) {
+  const buyerAccountEnabled = isBuyerAccountEnabled();
   return (
+    <BuyerAccountProvider enabled={buyerAccountEnabled}>
     <DisplayPreferencesProvider>
       <div className="pedia-root min-h-screen overflow-x-clip bg-[#080C1E] text-[#F1F5FF]">
       <Spotlight />
-      <PediaNavbar />
+      <PediaNavbar buyerAccountEnabled={buyerAccountEnabled} />
       {isPaymentMaintenanceEnabled() && <PaymentMaintenanceNotice />}
       {/* 2026-10-12: <main> TANPA max-width/padding 1:1 Market (dulu
           max-w-1280 + px-4/sm:px-6/lg:px-8 di sini → padding GANDA 64px
@@ -47,5 +51,6 @@ export default function PediaLayout({ children }: { children: React.ReactNode })
       <PediaBottomNav />
       </div>
     </DisplayPreferencesProvider>
+    </BuyerAccountProvider>
   );
 }

@@ -8,6 +8,7 @@
 
 import { createDatabaseAccess, type DatabaseAccess } from "@/lib/db-access";
 import { getD1, queryFirst, transitionPendingOrder } from "@/lib/db";
+import { walletPostingStatements } from "@/lib/wallet";
 import { generateOrderCode } from "@/lib/security";
 import { gamesMaxPrice, GAMES_QRIS_EXPIRY_MINUTES } from "@/lib/games/checkout";
 import { gamesOrderingOpen, gamesPreviewMessage } from "@/lib/games/ordering";
@@ -172,7 +173,7 @@ export async function preflightGamesSource(
 
 export type CreateGamesTelegramOrderResult =
   | { ok: true; code: string; isExisting: boolean; subtotal: number; summary: string }
-  | { ok: false; reason: "ordering_closed" | "unavailable" | "price_changed" | "duplicate_active_order" | "pending_order_exists" | "db_unavailable" | "create_failed"; existingOrderCode?: string };
+  | { ok: false; reason: "ordering_closed" | "unavailable" | "price_changed" | "duplicate_active_order" | "pending_order_exists" | "insufficient_funds" | "db_unavailable" | "create_failed"; existingOrderCode?: string };
 
 /** Buat order Games + games_order_items atomik untuk kanal Telegram (QRIS maupun Crypto). */
 export async function createGamesTelegramOrderAtomic(params: {
@@ -188,6 +189,8 @@ export async function createGamesTelegramOrderAtomic(params: {
   paymentMethod: string;
   paymentAccount: string;
   orderWindowMinutes: number;
+  buyerUserId?: string | null;
+  payWithWalletBuyerId?: string | null;
 }): Promise<CreateGamesTelegramOrderResult> {
   const db = createDatabaseAccess();
   // 1. Reuse by quote_id (idempotent replay)
@@ -244,42 +247,94 @@ export async function createGamesTelegramOrderAtomic(params: {
   const owned = `EXISTS(SELECT 1 FROM orders WHERE code=? AND quote_id=?)`;
   const summary = `${pre.product.game_name} — ${pre.product.package_name}`;
 
+  const isWalletPaid = Boolean(params.payWithWalletBuyerId);
+  const ownerBuyerId = params.payWithWalletBuyerId ?? params.buyerUserId ?? null;
+  const walletGuardId = `${params.idempotencyKey}:wallet:games:${code}`;
   let claimed = false;
   try {
-    const result = await d1.batch([
-      stmt(
-        `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,payment_status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,expires_at,buyer_access_version,buyer_access_format,locale)
-         SELECT ?,?,?,'',NULL,'[]',?,?,?,'pending','pending','telegram','games',?,?,datetime('now',?),0,'code26',?
-          WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
-            AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
-            AND required_fields_json=? AND sell_price=? AND cost=?
-            AND NOT EXISTS(SELECT 1 FROM games_meta gm WHERE gm.slug=games_products.game_slug AND gm.hidden=1))
-            AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_GAMES_ITEM_STATUSES})
-            AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
-        code, params.idempotencyKey, params.customerName, price,
-        params.paymentMethod, params.paymentAccount, params.chatId, params.ownerUserId, expiryModifier, params.locale,
-        pre.product.id, pre.product.buyer_sku_code, pre.product.game_slug, pre.product.sk_variant_id,
-        pre.product.required_fields_json, price, pre.product.cost,
-        pre.display, pre.product.buyer_sku_code,
-        params.chatId,
-      ),
-      stmt(
-        `INSERT INTO games_order_items(order_code,product_id,buyer_sku_code,customer_no,customer_nickname,quantity,unit_price,total,cost_snapshot,max_price,status,attempt_no,supplier,sk_variant_id,target_snapshot,fields_snapshot,supplier_ref)
-         SELECT ?,?,?,?,?,1,?,?,?,?,'awaiting_payment',1,'sekalipay',?,?,?,? WHERE ${owned}`,
-        code, pre.product.id, pre.product.buyer_sku_code, pre.display, pre.nickname,
-        price, price, pre.product.cost, maxPrice, pre.product.sk_variant_id, targetJson, fieldsJson, supplierRef,
-        code, params.idempotencyKey,
-      ),
-    ]);
+    const batch = isWalletPaid && params.payWithWalletBuyerId
+      ? [
+          stmt(
+            `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,payment_status,paid_at,sales_channel,order_kind,telegram_chat_id,telegram_user_id,expires_at,buyer_access_version,buyer_access_format,locale,buyer_user_id)
+             SELECT ?,?,?,'',NULL,'[]',?,'wallet','Saldo Belanja','lunas','paid',datetime('now'),'telegram','games',?,?,datetime('now',?),0,'code26',?,?
+              WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
+                AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
+                AND required_fields_json=? AND sell_price=? AND cost=?
+                AND NOT EXISTS(SELECT 1 FROM games_meta gm WHERE gm.slug=games_products.game_slug AND gm.hidden=1))
+                AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_GAMES_ITEM_STATUSES})
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+            code, params.idempotencyKey, params.customerName, price,
+            params.chatId, params.ownerUserId, expiryModifier, params.locale, ownerBuyerId,
+            pre.product.id, pre.product.buyer_sku_code, pre.product.game_slug, pre.product.sk_variant_id,
+            pre.product.required_fields_json, price, pre.product.cost,
+            pre.display, pre.product.buyer_sku_code,
+            params.chatId,
+          ),
+          stmt(
+            `INSERT INTO operation_guards(operation_id, valid) SELECT ?, CASE WHEN ${owned} THEN 1 ELSE 0 END`,
+            walletGuardId, code, params.idempotencyKey,
+          ),
+          stmt(
+            `INSERT INTO games_order_items(order_code,product_id,buyer_sku_code,customer_no,customer_nickname,quantity,unit_price,total,cost_snapshot,max_price,status,attempt_no,supplier,sk_variant_id,target_snapshot,fields_snapshot,supplier_ref)
+             SELECT ?,?,?,?,?,1,?,?,?,?,'queued',1,'sekalipay',?,?,?,? WHERE ${owned}`,
+            code, pre.product.id, pre.product.buyer_sku_code, pre.display, pre.nickname,
+            price, price, pre.product.cost, maxPrice, pre.product.sk_variant_id, targetJson, fieldsJson, supplierRef,
+            code, params.idempotencyKey,
+          ),
+          ...walletPostingStatements(d1, "debit", {
+            identity: { kind: "buyer", id: params.payWithWalletBuyerId },
+            wallet: "shopping",
+            amount: price,
+            reason: "purchase",
+            reference: code,
+            idempotencyKey: `wallet:order:${code}`,
+          }),
+          stmt(`DELETE FROM operation_guards WHERE operation_id=?`, walletGuardId),
+        ]
+      : [
+          stmt(
+            `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,payment_status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,expires_at,buyer_access_version,buyer_access_format,locale)
+             SELECT ?,?,?,'',NULL,'[]',?,?,?,'pending','pending','telegram','games',?,?,datetime('now',?),0,'code26',?
+              WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
+                AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
+                AND required_fields_json=? AND sell_price=? AND cost=?
+                AND NOT EXISTS(SELECT 1 FROM games_meta gm WHERE gm.slug=games_products.game_slug AND gm.hidden=1))
+                AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_GAMES_ITEM_STATUSES})
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+            code, params.idempotencyKey, params.customerName, price,
+            params.paymentMethod, params.paymentAccount, params.chatId, params.ownerUserId, expiryModifier, params.locale,
+            pre.product.id, pre.product.buyer_sku_code, pre.product.game_slug, pre.product.sk_variant_id,
+            pre.product.required_fields_json, price, pre.product.cost,
+            pre.display, pre.product.buyer_sku_code,
+            params.chatId,
+          ),
+          stmt(
+            `INSERT INTO games_order_items(order_code,product_id,buyer_sku_code,customer_no,customer_nickname,quantity,unit_price,total,cost_snapshot,max_price,status,attempt_no,supplier,sk_variant_id,target_snapshot,fields_snapshot,supplier_ref)
+             SELECT ?,?,?,?,?,1,?,?,?,?,'awaiting_payment',1,'sekalipay',?,?,?,? WHERE ${owned}`,
+            code, pre.product.id, pre.product.buyer_sku_code, pre.display, pre.nickname,
+            price, price, pre.product.cost, maxPrice, pre.product.sk_variant_id, targetJson, fieldsJson, supplierRef,
+            code, params.idempotencyKey,
+          ),
+        ];
+    const result = await d1.batch(batch);
     claimed = Number(result[0]?.meta?.changes) === 1;
   } catch (error) {
-    console.error("[tg-games-orders] claim batch failed", {
-      product_id: pre.product.id,
-      error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
-    });
+    const errMsg = error instanceof Error ? error.message : String(error);
+    if (errMsg.includes("wallet_insufficient_funds")) {
+      return { ok: false, reason: "insufficient_funds" };
+    }
+    if (!/operation_guards|CHECK constraint/i.test(errMsg)) {
+      console.error("[tg-games-orders] claim batch failed", {
+        product_id: pre.product.id,
+        error: errMsg.slice(0, 200),
+      });
+    }
     const winner = await db.queryFirst(`SELECT code, subtotal FROM orders WHERE quote_id=?`, params.idempotencyKey).catch(() => null);
     if (winner) return { ok: true, code: String(winner.code), isExisting: true, subtotal: Number(winner.subtotal ?? price), summary };
-    return { ok: false, reason: "create_failed" };
+    if (!/operation_guards|CHECK constraint/i.test(errMsg)) {
+      return { ok: false, reason: "create_failed" };
+    }
+    claimed = false;
   }
 
   if (!claimed) {
