@@ -14,4 +14,4 @@ export const PAID_ORDER_COST_SNAPSHOT_SQL = `INSERT OR IGNORE INTO order_item_co
   LEFT JOIN wr_variants wv ON wv.wr_variant_id=pv.wr_variant_id
   LEFT JOIN sk_products sp ON sp.sk_variant_id=pv.sk_variant_id
   WHERE o.code=? AND o.status='lunas' AND o.payment_status='paid'
-    AND COALESCE(o.order_kind,'market')!='pedia'`;
+    AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','wallet_topup')`;

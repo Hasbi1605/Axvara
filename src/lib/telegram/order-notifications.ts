@@ -75,7 +75,7 @@ export async function telegramPaidDeliveryProfile(
   order: Row,
   database: DatabaseAccess,
 ): Promise<{ delivery: TelegramPaidDelivery; hasLocalManual: boolean }> {
-  if (["pedia", "games"].includes(String(order.order_kind))) return { delivery: "queued", hasLocalManual: false };
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) return { delivery: "queued", hasLocalManual: false };
   const ids = parseItems<OrderItem>(order.items)
     .map((item) => Number((item as { variant_id?: unknown }).variant_id || 0))
     .filter((id) => Number.isInteger(id) && id > 0);
@@ -791,6 +791,7 @@ const reminderAge = msBetween("clock.now_jd", reminderStart);
 // The SQL issue timestamp has second precision; the ISO deadline has milliseconds.
 const shortQris = `(pt.provider IN ('gopay','klikqris') AND ${reminderLifetime} < 901000)`;
 const reminderDue = `o.sales_channel='telegram' AND o.status='pending'
+  AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND o.payment_status IN ('unpaid','pending') AND COALESCE(o.telegram_chat_id,'')!=''
   AND pt.status='pending' AND pt.provider IS NOT NULL AND pt.provider!='dana' AND ${reminderLeft} > 60000
   AND ${reminderAge} >= MAX(480000, ${reminderLifetime} * 0.6)

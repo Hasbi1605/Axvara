@@ -143,10 +143,22 @@ export async function runMaintenanceCleanup(db: DatabaseAccess) {
           AND o.status IN ('kadaluarsa','dibatalkan')
         LIMIT 200)`,
   ));
+  // Hapus token undangan/tantangan tautan Wallet yang sudah kadaluarsa.
+  const walletLinkPruned = await prune(db, () => db.execRun(
+    `DELETE FROM wallet_link_requests WHERE telegram_user_id IN (
+      SELECT telegram_user_id FROM wallet_link_requests
+      WHERE julianday(expires_at) < julianday('now','-1 day')
+      LIMIT ${PRUNE_BATCH})`,
+  )) + await prune(db, () => db.execRun(
+    `DELETE FROM wallet_link_challenges WHERE id IN (
+      SELECT id FROM wallet_link_challenges
+      WHERE julianday(expires_at) < julianday('now','-7 days')
+      LIMIT ${PRUNE_BATCH})`,
+  ));
   // Failed deletes leave the marker unchanged so the next tick can recover.
   if (db.canSpend(1)) await db.execRun(`INSERT INTO store_settings(key,value,updated_at)
     VALUES('maintenance_cleanup_at',datetime('now'),datetime('now'))
     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`);
   const whatsapp = Number(sessions.changes || 0) + Number(inbox.changes || 0);
-  return { rows_cleaned: whatsapp + Number(events.changes || 0) + Number(revoked.changes || 0) + Number(claims.changes || 0) + Number(attempts.changes || 0) + Number(login.changes || 0) + Number(security.changes || 0) + syncLogs + balanceLogs + telegram + broadcasts + restockBroadcasts + dlqMarkers + zombieJobs + pixelPurged, whatsapp_rows_cleaned: whatsapp };
+  return { rows_cleaned: whatsapp + Number(events.changes || 0) + Number(revoked.changes || 0) + Number(claims.changes || 0) + Number(attempts.changes || 0) + Number(login.changes || 0) + Number(security.changes || 0) + syncLogs + balanceLogs + telegram + broadcasts + restockBroadcasts + dlqMarkers + zombieJobs + pixelPurged + walletLinkPruned, whatsapp_rows_cleaned: whatsapp };
 }

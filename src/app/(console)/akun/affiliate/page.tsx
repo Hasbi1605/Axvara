@@ -1,84 +1,209 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, Check, Copy, Link2, Wallet } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, Copy, Link2, Wallet } from "lucide-react";
 import { CxIcon } from "@/components/console/CxIcon";
 import styles from "@/components/console/AffiliateHero.module.css";
-import { DUMMY_REFERRALS, DUMMY_USER, type ReferralRow } from "@/lib/console/dummy";
-import { englishFixture, formatRp } from "@/lib/console/dummy-format";
-import { walletAmount } from "@/lib/i18n/wallet";
-import { Badge, Segmented } from "@/components/console/ui";
+import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
+import { formatWibDateTime } from "@/lib/console/orders";
+import { FieldError, Panel, Sheet } from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { useConsoleWallet } from "@/components/console/useConsoleWallet";
+import { useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { useOptionalToast } from "@/components/ui/Toast";
+import type { WalletLedgerEntry, WalletView } from "@/lib/wallet/link";
 
-type StateFilter = "semua" | ReferralRow["state"];
-
-const STATE_META = {
-  cair: { label: ["Sudah cair", "Paid out"], tone: "success" as const },
-  menunggu: { label: ["Menunggu garansi", "Awaiting warranty"], tone: "gold" as const },
-  dibatalkan: { label: ["Dibatalkan", "Cancelled"], tone: "danger" as const },
+type AffiliateResponse = {
+  ok: boolean;
+  referralCode: string;
+  referralLink: string;
+  affiliateBalance: number;
+  referredCount: number;
+  referrals: Array<{
+    id: string;
+    name: string;
+    emailMasked: string;
+    joinedAt: string;
+  }>;
+  history: WalletLedgerEntry[];
 };
 
 function initialsOf(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0] ?? "")
-    .join("")
-    .toUpperCase();
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? "")
+      .join("")
+      .toUpperCase() || "AX"
+  );
 }
 
 export default function ConsoleAffiliatePage() {
   const { t, locale } = useConsolePreferences();
-  const { wallet } = useConsoleWallet();
+  const { wallet, refresh: refreshWallet, setWallet } = useConsoleWallet();
+  const { profile } = useConsoleProfile();
   const toast = useOptionalToast();
-  const [copied, setCopied] = useState<"link" | "code" | null>(null);
-  const [stateFilter, setStateFilter] = useState<StateFilter>("semua");
 
-  const totals = useMemo(() => {
-    const cair = DUMMY_REFERRALS.filter((r) => r.state === "cair").reduce((s, r) => s + r.commission, 0);
-    const spent = DUMMY_REFERRALS.reduce((s, r) => s + r.spent, 0);
-    const orders = DUMMY_REFERRALS.reduce((s, r) => s + r.orders, 0);
-    const pending = DUMMY_REFERRALS.filter((r) => r.state === "menunggu").reduce((s, r) => s + r.commission, 0);
-    return { cair, pending, spent, orders, people: DUMMY_REFERRALS.length };
+  const [data, setData] = useState<AffiliateResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [copied, setCopied] = useState<"link" | "code" | null>(null);
+
+  // Affiliate → Shopping transfer sheet
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferAmount, setTransferAmount] = useState("");
+  const [transferPin, setTransferPin] = useState("");
+  const [transferError, setTransferError] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  const loadAffiliate = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await fetch("/api/account/affiliate", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!res.ok) throw new Error("affiliate_failed");
+      const payload = (await res.json()) as AffiliateResponse;
+      setData(payload);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const referrals = useMemo(
-    () => (stateFilter === "semua" ? DUMMY_REFERRALS : DUMMY_REFERRALS.filter((row) => row.state === stateFilter)),
-    [stateFilter],
-  );
+  useEffect(() => {
+    void loadAffiliate();
+  }, [loadAffiliate]);
 
-  const translated = (value: string) => (locale === "en" ? englishFixture(value) : value);
+  const referralCode = data?.referralCode || profile?.referralCode || "";
+  const referralLink =
+    data?.referralLink || (referralCode ? `https://axvara.tech/r/${encodeURIComponent(referralCode)}` : "");
+  const affiliateBalance = wallet ? wallet.affiliate : data?.affiliateBalance ?? null;
+
+  const totalEarned = useMemo(() => {
+    const hist = data?.history ?? [];
+    return hist.reduce((sum, item) => (item.amount > 0 ? sum + item.amount : sum), 0);
+  }, [data]);
 
   const copy = async (kind: "link" | "code") => {
-    const text = kind === "link" ? DUMMY_USER.referralLink : DUMMY_USER.referralCode;
+    const text = kind === "link" ? referralLink : referralCode;
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(kind);
-      toast.success(kind === "link" ? t("Link referral tersalin.", "Referral link copied.") : t("Kode referral tersalin.", "Referral code copied."));
+      toast.success(
+        kind === "link"
+          ? t("Link referral tersalin.", "Referral link copied.")
+          : t("Kode referral tersalin.", "Referral code copied."),
+      );
       window.setTimeout(() => setCopied(null), 2000);
     } catch {
       toast.error(t("Gagal menyalin. Salin manual: ", "Copy failed. Copy manually: ") + text);
     }
   };
 
+  const closeTransfer = () => {
+    setTransferOpen(false);
+    setTransferAmount("");
+    setTransferPin("");
+    setTransferError("");
+  };
+
+  const submitTransfer = async () => {
+    const parsedAmt = Math.floor(Number(transferAmount.replace(/\D/g, "")));
+    if (!Number.isSafeInteger(parsedAmt) || parsedAmt < 1_000) {
+      setTransferError(t("Minimal pemindahan Rp1.000.", "Minimum transfer is Rp1,000."));
+      return;
+    }
+    if (affiliateBalance != null && parsedAmt > affiliateBalance) {
+      setTransferError(t("Nominal melebihi Saldo Affiliate tersedia.", "Amount exceeds available Affiliate Balance."));
+      return;
+    }
+    if (profile?.hasPin && !/^\d{6}$/.test(transferPin)) {
+      setTransferError(t("Masukkan PIN Transaksi 6 angka.", "Enter your 6-digit Transaction PIN."));
+      return;
+    }
+    setTransferBusy(true);
+    setTransferError("");
+    try {
+      const res = await fetch("/api/account/wallet/transfer", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          amount: parsedAmt,
+          ...(profile?.hasPin ? { pin: transferPin } : {}),
+        }),
+      });
+      const resBody = (await res.json().catch(() => null)) as {
+        error?: string;
+        reason?: string;
+        wallet?: WalletView;
+      } | null;
+      if (!res.ok) {
+        if (resBody?.reason === "invalid_pin") {
+          setTransferError(t("PIN Transaksi tidak cocok.", "Transaction PIN does not match."));
+        } else if (resBody?.reason === "locked") {
+          setTransferError(t("Terlalu banyak percobaan PIN salah. Tunggu 15 menit.", "Too many wrong PIN attempts. Wait 15 minutes."));
+        } else {
+          setTransferError(resBody?.error || t("Pemindahan saldo gagal.", "Transfer failed."));
+        }
+        return;
+      }
+      if (resBody?.wallet) setWallet(resBody.wallet);
+      else refreshWallet();
+      closeTransfer();
+      toast.success(t("Saldo Affiliate dipindahkan ke Saldo Belanja.", "Affiliate Balance transferred to Shopping Balance."));
+      void loadAffiliate();
+    } catch {
+      setTransferError(t("Layanan tidak tersedia. Coba lagi.", "Service unavailable. Try again."));
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const amount = (v: number) => walletAmount(v, locale);
+  const inputCls =
+    "h-10 w-full rounded-lg border border-stone-200 bg-stone-50 px-3 text-[13px] text-stone-900 placeholder:text-stone-500";
+
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-stone-900 sm:text-[30px]">Affiliate</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-stone-900 sm:text-[30px]">
+          Affiliate
+        </h1>
         <div className="flex flex-wrap gap-2">
-          <Link href="/akun/saldo?wallet=affiliate" className="inline-flex min-h-10 items-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700">
-            <CxIcon icon={Wallet} size={14} /> {t("Kelola Saldo Affiliate", "Manage Affiliate Balance")}
-          </Link>
-          <Link href="/akun/saldo?wallet=affiliate#mutasi-title" className="inline-flex min-h-10 items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900">
-            {t("Lihat mutasi komisi", "View commission activity")} <CxIcon icon={ArrowRight} size={14} />
+          {affiliateBalance != null && affiliateBalance >= 1_000 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setTransferAmount(String(affiliateBalance));
+                setTransferPin("");
+                setTransferError("");
+                setTransferOpen(true);
+              }}
+              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700"
+            >
+              <ArrowRightLeft size={14} aria-hidden />
+              {t("Pindah ke Saldo Belanja", "Transfer to Shopping Balance")}
+            </button>
+          ) : null}
+          <Link
+            href="/akun/saldo"
+            className="inline-flex min-h-10 items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
+          >
+            <CxIcon icon={Wallet} size={14} /> {t("Kelola Saldo & Mutasi", "Manage Wallet & Activity")}
           </Link>
         </div>
       </div>
 
       <section aria-labelledby="affiliate-code-title" className={styles.hero}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/console/axvara-mascot-affiliate.webp" alt="" aria-hidden="true" className={styles.mascot} />
         <div className={styles.content}>
           <div className={styles.heroHeader}>
@@ -88,9 +213,10 @@ export default function ConsoleAffiliatePage() {
             </h2>
 
             <div className={styles.codeRow}>
-              <span className={`${styles.codeValue} cx-num`}>{DUMMY_USER.referralCode}</span>
+              <span className={`${styles.codeValue} cx-num`}>{referralCode || "—"}</span>
               <button
                 type="button"
+                disabled={!referralCode}
                 onClick={() => void copy("code")}
                 className={styles.codeCopy}
               >
@@ -101,15 +227,18 @@ export default function ConsoleAffiliatePage() {
           </div>
 
           <p className="mt-3.5 max-w-[520px] text-[13px] leading-relaxed text-[#dfd5c8]">
-            {t("Komisi masuk ke Saldo Affiliate setelah masa garansi pesanan selesai.", "Commission enters your Affiliate Balance after the order warranty period ends.")}
+            {t(
+              "Bagikan link referral Anda. Saldo Affiliate yang masuk bisa langsung dipindahkan ke Saldo Belanja kapan saja (minimal Rp1.000).",
+              "Share your referral link. Credited Affiliate Balance can be transferred to your Shopping Balance anytime (min. Rp1,000).",
+            )}
           </p>
 
           <div className={styles.linkBar}>
             <div className={styles.linkInput}>
               <CxIcon icon={Link2} className="shrink-0 text-[#e5cca8]" />
-              <span className={`${styles.linkText} cx-num`}>{DUMMY_USER.referralLink}</span>
+              <span className={`${styles.linkText} cx-num`}>{referralLink || "—"}</span>
             </div>
-            <button type="button" onClick={() => void copy("link")} className={styles.heroPrimary}>
+            <button type="button" disabled={!referralLink} onClick={() => void copy("link")} className={styles.heroPrimary}>
               {copied === "link" ? <CxIcon icon={Check} size={16} /> : <CxIcon icon={Copy} size={16} />}
               {copied === "link" ? t("Tersalin", "Copied") : t("Salin link", "Copy link")}
             </button>
@@ -117,173 +246,197 @@ export default function ConsoleAffiliatePage() {
         </div>
       </section>
 
-      <section aria-label={t("Ringkasan affiliate", "Affiliate summary")} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Link href="/akun/saldo?wallet=affiliate" className="cx-panel flex min-w-0 flex-col p-4 transition-colors hover:border-stone-400 sm:p-5">
+      <section aria-label={t("Ringkasan affiliate", "Affiliate summary")} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Link href="/akun/saldo" className="cx-panel flex min-w-0 flex-col p-4 transition-colors hover:border-stone-400 sm:p-5">
           <span className="flex items-center justify-between gap-2 text-[13px] font-medium text-stone-700">
             <span>{t("Saldo Affiliate tersedia", "Available Affiliate Balance")}</span>
             <CxIcon icon={ArrowUpRight} size={14} className="shrink-0 text-stone-500" />
           </span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">{wallet ? walletAmount(wallet.affiliate, locale) : "—"}</strong>
-          <span className="mt-1.5 text-xs text-stone-600">{t("Siap dipindah atau ditarik", "Ready to transfer or withdraw")}</span>
+          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+            {affiliateBalance != null ? amount(affiliateBalance) : "—"}
+          </strong>
+          <span className="mt-1.5 text-xs text-stone-600">
+            {t("Siap dipindah ke Saldo Belanja", "Ready to transfer to Shopping Balance")}
+          </span>
         </Link>
 
         <div className="cx-panel flex min-w-0 flex-col p-4 sm:p-5">
-          <span className="text-[13px] font-medium text-stone-700">{t("Menunggu garansi", "Awaiting warranty")}</span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-amber-800 sm:text-[26px]">{formatRp(totals.pending)}</strong>
-          <span className="mt-1.5 text-xs text-stone-600">{t("Otomatis cair usai garansi", "Released after warranty")}</span>
-        </div>
-
-        <div className="cx-panel flex min-w-0 flex-col p-4 sm:p-5">
           <span className="text-[13px] font-medium text-stone-700">{t("Teman bergabung", "Friends joined")}</span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">{totals.people} {t("orang", "people")}</strong>
-          <span className="mt-1.5 text-xs text-stone-600">{totals.orders} {t("pesanan referral tercatat", "referral orders recorded")}</span>
+          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+            {loading ? "—" : `${data?.referredCount ?? 0} ${t("orang", "people")}`}
+          </strong>
+          <span className="mt-1.5 text-xs text-stone-600">
+            {t("Terdaftar lewat kode referral Anda", "Registered with your referral code")}
+          </span>
         </div>
 
         <div className="cx-panel flex min-w-0 flex-col p-4 sm:p-5">
-          <span className="text-[13px] font-medium text-stone-700">{t("Belanja referral", "Referral spending")}</span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">{formatRp(totals.spent)}</strong>
-          <span className="mt-1.5 text-xs text-stone-600">{t("Komisi cair", "Paid out commissions")} {formatRp(totals.cair)}</span>
+          <span className="text-[13px] font-medium text-stone-700">{t("Total komisi masuk", "Total commission credited")}</span>
+          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+            {loading ? "—" : amount(totalEarned)}
+          </strong>
+          <span className="mt-1.5 text-xs text-stone-600">
+            {t("Berdasarkan mutasi Saldo Affiliate", "Based on Affiliate Balance ledger")}
+          </span>
         </div>
       </section>
 
-      <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_360px]">
-        <section aria-labelledby="referral-title" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-6">
-            <div>
-              <h2 id="referral-title" className="text-base font-semibold tracking-tight text-stone-900">{t("Referral terakhir", "Recent referrals")}</h2>
+      {failed ? (
+        <Panel>
+          <p className="text-sm text-stone-700">{t("Data Affiliate belum bisa dimuat.", "Could not load affiliate data.")}</p>
+          <button type="button" onClick={() => void loadAffiliate()} className="mt-2 min-h-10 cursor-pointer text-sm underline">
+            {t("Coba lagi", "Try again")}
+          </button>
+        </Panel>
+      ) : (
+        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+          <section aria-labelledby="referral-title" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
+            <div className="border-b border-stone-200 px-5 py-4 sm:px-6">
+              <h2 id="referral-title" className="text-base font-semibold tracking-tight text-stone-900">
+                {t("Teman yang bergabung", "Referred friends")}
+              </h2>
             </div>
-            <Segmented
-              label={t("Filter status referral", "Filter referral status")}
-              value={stateFilter}
-              onChange={setStateFilter}
-              options={[
-                { value: "semua", label: t("Semua", "All") },
-                { value: "cair", label: t("Sudah cair", "Paid out") },
-                { value: "menunggu", label: t("Menunggu garansi", "Awaiting warranty") },
-                { value: "dibatalkan", label: t("Dibatalkan", "Cancelled") },
-              ]}
+
+            {loading ? (
+              <div className="px-6 py-10 text-center text-sm text-stone-500">{t("Memuat daftar referral…", "Loading referrals…")}</div>
+            ) : !data || data.referrals.length === 0 ? (
+              <div className="px-6 py-10 text-center">
+                <p className="text-sm font-medium text-stone-900">{t("Belum ada teman yang mendaftar.", "No referred sign-ups yet.")}</p>
+                <p className="mt-1 text-xs text-stone-600">
+                  {t("Salin dan bagikan link referral Anda di atas untuk mulai mengundang.", "Copy and share your referral link above to invite friends.")}
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-stone-200">
+                {data.referrals.map((row) => (
+                  <li key={row.id} className="flex items-center justify-between gap-3 px-5 py-3.5 sm:px-6">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        aria-hidden
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-stone-200 bg-stone-50 text-[11px] font-semibold text-stone-700"
+                      >
+                        {initialsOf(row.name)}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-stone-900">{row.name}</p>
+                        <p className="truncate text-xs text-stone-500">{row.emailMasked}</p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-xs text-stone-500">{formatWibDateTime(row.joinedAt, locale)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section aria-labelledby="affiliate-ledger-title" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
+            <div className="flex items-center justify-between gap-2 border-b border-stone-200 px-5 py-4 sm:px-6">
+              <h2 id="affiliate-ledger-title" className="text-base font-semibold tracking-tight text-stone-900">
+                {t("Mutasi Saldo Affiliate", "Affiliate Balance activity")}
+              </h2>
+              <Link href="/akun/saldo" className="inline-flex items-center gap-1 text-xs font-medium text-teal-800 hover:underline">
+                {t("Semua mutasi", "All activity")} <CxIcon icon={ArrowRight} size={14} />
+              </Link>
+            </div>
+
+            {loading ? (
+              <div className="px-6 py-10 text-center text-sm text-stone-500">{t("Memuat mutasi…", "Loading activity…")}</div>
+            ) : !data || data.history.length === 0 ? (
+              <div className="px-6 py-10 text-center">
+                <p className="text-sm font-medium text-stone-900">{t("Belum ada mutasi Affiliate.", "No Affiliate activity yet.")}</p>
+                <p className="mt-1 text-xs text-stone-600">
+                  {t("Komisi yang masuk maupun pemindahan ke Saldo Belanja akan tercatat di sini.", "Credited commissions and transfers to Shopping Balance appear here.")}
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-stone-200">
+                {data.history.map((entry) => (
+                  <li key={entry.id} className="flex items-baseline justify-between gap-3 px-5 py-3.5 text-sm sm:px-6">
+                    <div className="min-w-0">
+                      <p className="font-medium text-stone-900">{walletActivityLabel(entry.reason, locale)}</p>
+                      <p className="mt-0.5 break-all text-xs text-stone-500">
+                        {entry.reference ? `${entry.reference} · ` : ""}
+                        {formatWibDateTime(entry.created_at, locale)}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <strong className={`cx-num ${entry.amount > 0 ? "text-emerald-700" : "text-stone-900"}`}>
+                        {entry.amount > 0 ? "+" : entry.amount < 0 ? "−" : ""}
+                        {amount(Math.abs(entry.amount))}
+                      </strong>
+                      <p className="cx-num text-xs text-stone-500">{amount(entry.balance_after)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      <Sheet
+        open={transferOpen}
+        onClose={closeTransfer}
+        title={t("Pindah ke Saldo Belanja", "Transfer to Shopping Balance")}
+        desc={t(
+          "Saldo Affiliate yang dipindahkan langsung masuk ke Saldo Belanja dan siap dipakai checkout.",
+          "Transferred Affiliate Balance is credited immediately to your Shopping Balance.",
+        )}
+        footer={
+          <>
+            <button type="button" onClick={closeTransfer} className="cx-order-secondary cursor-pointer">
+              {t("Batal", "Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={transferBusy}
+              onClick={() => void submitTransfer()}
+              className="cx-order-action cx-primary cursor-pointer"
+            >
+              {transferBusy ? t("Memproses…", "Processing…") : t("Konfirmasi pindah", "Confirm transfer")}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-700">
+            {t("Saldo Affiliate tersedia:", "Available Affiliate Balance:")}{" "}
+            <strong className="cx-num text-stone-900">{affiliateBalance != null ? amount(affiliateBalance) : "—"}</strong>
+          </div>
+          <div>
+            <label htmlFor="aff-transfer-amount" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("Nominal (Rp)", "Amount (IDR)")}
+            </label>
+            <input
+              id="aff-transfer-amount"
+              inputMode="numeric"
+              value={transferAmount}
+              onChange={(e) => { setTransferAmount(e.target.value.replace(/\D/g, "")); setTransferError(""); }}
+              placeholder="10000"
+              className={`${inputCls} cx-num`}
             />
           </div>
-
-          {referrals.length === 0 ? (
-            <div className="border-t border-stone-200 px-6 py-12 text-center">
-              <p className="text-[13px] font-medium text-stone-900">{t("Belum ada referral pada status ini.", "No referrals with this status.")}</p>
-              <button
-                type="button"
-                onClick={() => setStateFilter("semua")}
-                className="mt-3 inline-flex min-h-9 items-center rounded-md border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-700 hover:bg-stone-100"
-              >
-                {t("Atur ulang filter", "Reset filters")}
-              </button>
+          {profile?.hasPin && (
+            <div>
+              <label htmlFor="aff-transfer-pin" className="mb-1.5 block text-xs font-medium text-stone-900">
+                {t("PIN Transaksi (6 angka)", "Transaction PIN (6 digits)")}
+              </label>
+              <input
+                id="aff-transfer-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={6}
+                placeholder="••••••"
+                value={transferPin}
+                onChange={(e) => { setTransferPin(e.target.value.replace(/\D/g, "")); setTransferError(""); }}
+                className={`${inputCls} cx-num text-center font-mono tracking-[0.35em]`}
+              />
             </div>
-          ) : (
-            <>
-              <ul className="divide-y divide-stone-200 border-t border-stone-200 md:hidden">
-                {referrals.map((row) => {
-                  const meta = STATE_META[row.state];
-                  return (
-                    <li key={row.name} className="px-5 py-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-stone-200 bg-stone-50 text-[11px] font-semibold text-stone-700">
-                            {initialsOf(row.name)}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-stone-900">{row.name}</p>
-                            <p className="mt-0.5 text-xs text-stone-500">
-                              {t("Bergabung", "Joined")} {translated(row.joinedLabel)} · {row.orders} {t("order", "orders")}
-                            </p>
-                          </div>
-                        </div>
-                        <Badge tone={meta.tone}>{t(meta.label[0], meta.label[1])}</Badge>
-                      </div>
-                      <div className="mt-3 flex items-baseline justify-between border-t border-stone-200 pt-2.5 text-xs">
-                        <span className="text-stone-600">{t("Belanja", "Spending")}: <strong className="cx-num text-stone-900">{formatRp(row.spent)}</strong></span>
-                        <span className="text-stone-600">{t("Komisi", "Commission")}: <strong className="cx-num text-stone-900">{formatRp(row.commission)}</strong></span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              <div className="hidden overflow-x-auto border-t border-stone-200 md:block">
-                <table className="w-full min-w-[680px] text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-stone-200 text-[11px] uppercase tracking-[0.08em] text-stone-500">
-                      <th scope="col" className="px-6 py-3 font-medium">{t("Teman", "Friend")}</th>
-                      <th scope="col" className="px-3 py-3 font-medium">{t("Order", "Orders")}</th>
-                      <th scope="col" className="px-3 py-3 font-medium">{t("Belanja", "Spending")}</th>
-                      <th scope="col" className="px-3 py-3 text-right font-medium">{t("Komisi", "Commission")}</th>
-                      <th scope="col" className="px-6 py-3 font-medium">{t("Status", "Status")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-200">
-                    {referrals.map((row) => {
-                      const meta = STATE_META[row.state];
-                      return (
-                        <tr key={row.name} className="transition hover:bg-stone-50">
-                          <td className="px-6 py-3.5">
-                            <div className="flex items-center gap-3">
-                              <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-stone-200 bg-stone-50 text-[11px] font-semibold text-stone-700">
-                                {initialsOf(row.name)}
-                              </span>
-                              <div>
-                                <p className="font-medium text-stone-900">{row.name}</p>
-                                <p className="mt-0.5 text-xs text-stone-500">{t("Bergabung", "Joined")} {translated(row.joinedLabel)}</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="cx-num px-3 py-3.5 text-stone-700">{row.orders}</td>
-                          <td className="cx-num px-3 py-3.5 text-stone-700">{formatRp(row.spent)}</td>
-                          <td className="cx-num px-3 py-3.5 text-right font-semibold text-stone-900">{formatRp(row.commission)}</td>
-                          <td className="px-6 py-3.5"><Badge tone={meta.tone}>{t(meta.label[0], meta.label[1])}</Badge></td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
           )}
-          <p className="border-t border-stone-200 px-6 py-3.5 text-xs text-stone-500">{t("Total belanja referral", "Total referral spending")} {formatRp(totals.spent)} {t("dari", "from")} {totals.orders} {t("pesanan", "orders")}.</p>
-        </section>
-
-        <section aria-labelledby="cara-title" className="cx-panel p-5 sm:p-6">
-          <h2 id="cara-title" className="text-base font-semibold tracking-tight text-stone-900">{t("Cara kerja", "How it works")}</h2>
-          <ol className="relative mt-5 space-y-5 before:absolute before:bottom-3 before:left-[11px] before:top-3 before:w-px before:bg-stone-200">
-            {[
-              {
-                title: t("Bagikan link atau kode", "Share your link or code"),
-                body: t(`Teman daftar melalui link atau kode ${DUMMY_USER.referralCode}.`, `Friends sign up through your link or the code ${DUMMY_USER.referralCode}.`),
-              },
-              {
-                title: t("Teman belanja", "Friends shop"),
-                body: t("Semua lini tercatat sebagai referral.", "Purchases across all stores count as referrals."),
-              },
-              {
-                title: t("Komisi masuk Saldo Affiliate", "Commission enters Affiliate Balance"),
-                body: t("Saat ini saldo hanya dapat dilihat. Saldo tidak bisa dipindah atau ditarik.", "Your balance is currently read-only. It cannot be transferred or withdrawn."),
-              },
-            ].map((step, i) => (
-              <li key={step.title} className="relative flex gap-3.5">
-                <span aria-hidden className="cx-num relative z-[1] grid h-6 w-6 shrink-0 place-items-center rounded-full border border-stone-200 bg-stone-50 text-[11px] font-semibold text-stone-700">
-                  {i + 1}
-                </span>
-                <div className="min-w-0 pt-0.5">
-                  <p className="text-sm font-medium text-stone-900">{step.title}</p>
-                  <p className="mt-1 text-[13px] leading-relaxed text-stone-600">{step.body}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-6 border-t border-stone-200 pt-4">
-            <p className="text-[13px] leading-relaxed text-stone-600">{t("Persentase mengikuti margin produk. Rincian ada di mutasi Affiliate.", "The percentage follows the product margin. Details are in Affiliate transactions.")}</p>
-            <Link href="/akun/saldo?wallet=affiliate#mutasi-title" className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-[8px] px-2 text-[13px] font-medium text-teal-800 transition hover:bg-stone-100 hover:text-stone-900">
-              {t("Buka mutasi saldo", "View balance activity")} <CxIcon icon={ArrowRight} size={14} />
-            </Link>
-          </div>
-        </section>
-      </div>
+          {transferError && <FieldError id="aff-transfer-err">{transferError}</FieldError>}
+        </div>
+      </Sheet>
     </div>
   );
 }

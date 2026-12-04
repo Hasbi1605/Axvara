@@ -1,4 +1,5 @@
 import { isPaymentMaintenanceEnabled } from "@/lib/payment-maintenance";
+import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
 import { PaymentMaintenanceNotice } from "@/components/shared/PaymentMaintenanceNotice";
 import { Navbar } from "@/components/storefront/Navbar";
 import { Footer } from "@/components/storefront/Footer";
@@ -49,7 +50,7 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
     <ToastProvider>
       <DisplayPreferencesProvider>
       <Spotlight />
-      <Navbar />
+      <Navbar buyerAccountEnabled={isBuyerAccountEnabled()} />
       {isPaymentMaintenanceEnabled() && <PaymentMaintenanceNotice />}
       <CartDrawer />
       <Suspense fallback={null}>

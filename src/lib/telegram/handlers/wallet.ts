@@ -62,7 +62,7 @@ export async function handleWalletScreen(params:string[],chatId:number,from?:{id
       await show([t("Riwayat Wallet","Wallet activity"),...lines.length?lines:[t("Belum ada transaksi.","No transactions yet.")]].join("\n\n"),[back]); return;
     }
     if (action==="pay" && (method==="qris" || method==="crypto")) {
-      await displayBill(await getOrCreateWalletTopup(db,tg,Number(arg),method,intent)); return;
+      await displayBill(await getOrCreateWalletTopup(db,tg,Number(arg),method,intent,locale)); return;
     }
     if (action==="refresh") {
       const bill=await refreshWalletTopup(db,tg,arg);

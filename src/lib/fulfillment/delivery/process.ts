@@ -77,7 +77,7 @@ export async function processJobItems(
   if (order.status !== "lunas" || order.payment_status !== "paid") return empty("not_paid");
   // Pedia/Games never run through the Market job engine: stale false jobs (if any)
   // are left inert for history, never processed or re-materialized here.
-  if (["pedia", "games"].includes(String(order.order_kind))) return empty("no_work");
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) return empty("no_work");
   const orderCode = String(order.code);
   const channel = String(order.sales_channel || "telegram");
   if (!database.canSpend(COST_PER_JOB_FRAME)) return empty("budget_yield");
@@ -173,7 +173,7 @@ export async function processJob(
   deadlineMs?: number,
 ): Promise<boolean> {
   if (deadlineMs !== undefined && Date.now() >= deadlineMs) return false;
-  if (["pedia", "games"].includes(String(order.order_kind))) return false;
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) return false;
   // Dev's in-memory adapter has no per-item table; preserve its existing path.
   if (!database.d1) {
     if (order.status !== "lunas" || order.payment_status !== "paid") return false;

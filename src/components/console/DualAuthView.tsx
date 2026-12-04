@@ -171,7 +171,7 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
                   path="/daftar"
                   routing="path"
                   signInUrl={redirectTarget === "/akun" ? "/masuk" : `/masuk?redirect_url=${encodeURIComponent(redirectTarget)}`}
-                  fallbackRedirectUrl={redirectTarget}
+                  forceRedirectUrl={redirectTarget}
                   appearance={clerkAppearance}
                 />
               ) : (
@@ -179,7 +179,7 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
                   path="/masuk"
                   routing="path"
                   signUpUrl={redirectTarget === "/akun" ? "/daftar" : `/daftar?redirect_url=${encodeURIComponent(redirectTarget)}`}
-                  fallbackRedirectUrl={redirectTarget}
+                  forceRedirectUrl={redirectTarget}
                   appearance={clerkAppearance}
                 />
               )}
@@ -192,12 +192,12 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
             >
               <ShieldCheck size={24} className="mx-auto text-teal-800" aria-hidden />
               <p className="mt-2.5 text-sm font-semibold text-stone-900">
-                {t("Autentikasi Clerk belum dikonfigurasi", "Clerk authentication is not configured")}
+                {t("Layanan akun sedang tidak tersedia", "Account sign-in is temporarily unavailable")}
               </p>
               <p className="mt-1 text-[13px] text-stone-600">
                 {t(
-                  "Tambahkan NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY dan CLERK_SECRET_KEY untuk mengaktifkan login.",
-                  "Configure NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY to enable sign-in.",
+                  "Sistem login member belum aktif. Anda tetap bisa berbelanja langsung melalui checkout tamu.",
+                  "Member sign-in is not enabled yet. You can continue shopping directly via guest checkout.",
                 )}
               </p>
             </div>

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { localeFromCookieHeader, type Locale } from "./locale";
+import { consoleThemeFromCookieHeader, localeFromCookieHeader, type ConsoleTheme, type Locale } from "./locale";
 
 /**
  * Locale pembeli dari cookie `axv_locale` untuk Server Component Market.
@@ -11,5 +11,13 @@ export async function requestLocale(): Promise<Locale> {
     return localeFromCookieHeader((await cookies()).toString());
   } catch {
     return "id";
+  }
+}
+
+export async function requestConsoleTheme(): Promise<ConsoleTheme> {
+  try {
+    return consoleThemeFromCookieHeader((await cookies()).toString()) ?? "light";
+  } catch {
+    return "light";
   }
 }

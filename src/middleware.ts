@@ -17,6 +17,26 @@ const GAMES_HOST = (process.env.GAMES_HOST || "games.axvara.tech").toLowerCase()
 
 let cachedClerkMiddleware: NextMiddleware | null = null;
 
+function buildPublicUrl(req: NextRequest, pathname: string, search = ""): URL {
+  const rawHost =
+    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    req.headers.get("host")?.trim() ||
+    req.nextUrl.host;
+  const hostOnly = rawHost.toLowerCase().split(":")[0];
+  const isLoopback = hostOnly === "localhost" || hostOnly === "127.0.0.1" || hostOnly === "[::1]";
+  const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const proto =
+    fwdProto === "https" || fwdProto === "http"
+      ? `${fwdProto}:`
+      : !isLoopback && process.env.NODE_ENV === "production"
+        ? "https:"
+        : req.nextUrl.protocol || "http:";
+  const url = new URL(`${proto}//${rawHost}`);
+  url.pathname = pathname;
+  url.search = search;
+  return url;
+}
+
 function getBuyerClerkMiddleware(): NextMiddleware {
   if (!cachedClerkMiddleware) {
     cachedClerkMiddleware = clerkMiddleware(
@@ -28,16 +48,20 @@ function getBuyerClerkMiddleware(): NextMiddleware {
         ) {
           const origin = request.headers.get("origin");
           const h = request.headers.get("host");
+          const fetchSite = request.headers.get("sec-fetch-site");
+          if (process.env.NODE_ENV === "production" && !origin && !fetchSite) {
+            return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
+          }
           if (origin && h) {
             try {
-              if (new URL(origin).host !== h) {
+              const parsedOrigin = new URL(origin);
+              if (parsedOrigin.host !== h || (process.env.NODE_ENV === "production" && parsedOrigin.protocol !== "https:")) {
                 return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
               }
             } catch {
               return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
             }
           }
-          const fetchSite = request.headers.get("sec-fetch-site");
           if (fetchSite && !["same-origin", "none"].includes(fetchSite)) {
             return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
           }
@@ -46,16 +70,14 @@ function getBuyerClerkMiddleware(): NextMiddleware {
         if (p === "/akun" || p.startsWith("/akun/")) {
           const { userId } = await auth();
           if (!userId) {
-            const loginUrl = request.nextUrl.clone();
-            const reqHost = request.headers.get("host");
-            if (reqHost) loginUrl.host = reqHost;
-            loginUrl.pathname = "/masuk";
-            loginUrl.search = "";
+            const loginUrl = buildPublicUrl(request, "/masuk");
             loginUrl.searchParams.set(
               "redirect_url",
               safeBuyerRedirectPath(`${p}${request.nextUrl.search}`),
             );
-            return NextResponse.redirect(loginUrl, 307);
+            const res = NextResponse.redirect(loginUrl, 307);
+            res.headers.set("Cache-Control", "no-store");
+            return res;
           }
         }
 
@@ -83,7 +105,7 @@ export async function middleware(req: NextRequest, event?: NextFetchEvent) {
 }
 
 async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
-  const host = (req.headers.get("host") || "").toLowerCase().split(":")[0] || "";
+  const host = (req.headers.get("host") || req.nextUrl.hostname || "").toLowerCase().split(":")[0] || "";
   const path = req.nextUrl.pathname;
   if (process.env.NODE_ENV === "production" && (path === "/admin" || path.startsWith("/admin/")) && host !== "axvara.tech") {
     const url = new URL("https://axvara.tech/admin");
@@ -107,16 +129,49 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
     path === "/daftar" ||
     path.startsWith("/daftar/");
   const isAccountConsolePage = path === "/akun" || path.startsWith("/akun/");
-  if (isAccountApi || isAccountAuthPage || isAccountConsolePage) {
+  const isReferralRedirect = path.startsWith("/r/");
+  if (isAccountApi || isAccountAuthPage || isAccountConsolePage || isReferralRedirect) {
     if (!isBuyerAccountEnabled()) {
       return isAccountApi
         ? NextResponse.json({ error: "not_found" }, { status: 404 })
         : new NextResponse("Not Found", { status: 404 });
     }
+    const isNonApexAxvaraHost =
+      host !== "axvara.tech" &&
+      (host === GAMES_HOST || host === PEDIA_HOST || host.endsWith(".axvara.tech") || host.endsWith(".pages.dev"));
+    if (process.env.NODE_ENV === "production" && isNonApexAxvaraHost) {
+      if (isAccountApi) {
+        return NextResponse.json({ error: "not_found" }, { status: 404 });
+      }
+      const apexUrl = new URL(`https://axvara.tech${path}`);
+      apexUrl.search = req.nextUrl.search;
+      apexUrl.searchParams.delete("sign_in_force_redirect_url");
+      apexUrl.searchParams.delete("sign_up_force_redirect_url");
+      const res = NextResponse.redirect(apexUrl, 307);
+      res.headers.set("Cache-Control", "no-store");
+      return res;
+    }
+    if (isReferralRedirect) {
+      return NextResponse.next();
+    }
+    // Strip untrusted Clerk force-redirect query parameters on /masuk and /daftar.
+    if (
+      isAccountAuthPage &&
+      req.method === "GET" &&
+      (req.nextUrl.searchParams.has("sign_in_force_redirect_url") ||
+        req.nextUrl.searchParams.has("sign_up_force_redirect_url"))
+    ) {
+      const clean = buildPublicUrl(req, path, req.nextUrl.search);
+      clean.searchParams.delete("sign_in_force_redirect_url");
+      clean.searchParams.delete("sign_up_force_redirect_url");
+      const res = NextResponse.redirect(clean, 307);
+      res.headers.set("Cache-Control", "no-store");
+      return res;
+    }
     // A fresh browser starts in the bot's language, including the login redirect.
     // An explicit web preference wins. The hint is never part of account approval.
     if ((process.env.NODE_ENV !== "production" || isClerkConfigured()) && req.method === "GET" && path === "/akun/telegram" && req.nextUrl.searchParams.has("lang")) {
-      const clean = req.nextUrl.clone();
+      const clean = buildPublicUrl(req, path, req.nextUrl.search);
       const hint = clean.searchParams.get("lang");
       clean.searchParams.delete("lang");
       const res = NextResponse.redirect(clean, 307);
@@ -137,16 +192,14 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
         return NextResponse.json({ error: "unauthorized" }, { status: 401 });
       }
       if (isAccountConsolePage) {
-        const loginUrl = req.nextUrl.clone();
-        const reqHost = req.headers.get("host");
-        if (reqHost) loginUrl.host = reqHost;
-        loginUrl.pathname = "/masuk";
-        loginUrl.search = "";
+        const loginUrl = buildPublicUrl(req, "/masuk");
         loginUrl.searchParams.set(
           "redirect_url",
           safeBuyerRedirectPath(`${path}${req.nextUrl.search}`),
         );
-        return NextResponse.redirect(loginUrl, 307);
+        const res = NextResponse.redirect(loginUrl, 307);
+        res.headers.set("Cache-Control", "no-store");
+        return res;
       }
       return NextResponse.next();
     }
@@ -249,7 +302,7 @@ function securityHeaders(res: Response, req: NextRequest) {
   const csp = isAdmin
     ? `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval}; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com data:; font-src 'self' data:; connect-src 'self'; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
     : isBuyerClerkRoute
-      ? `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com${clerkHostToken} https://challenges.cloudflare.com https://*.protect.clerk.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos https://img.clerk.com data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com${clerkHostToken} https://*.protect.clerk.com:* https://clerk-telemetry.com; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.protect.clerk.com${clerkHostToken}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'${clerkHostToken}`
+      ? `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com${clerkHostToken} https://challenges.cloudflare.com https://*.protect.clerk.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos https://img.clerk.com data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com${clerkHostToken} https://*.protect.clerk.com https://clerk-telemetry.com; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.protect.clerk.com${clerkHostToken}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'${clerkHostToken}`
       : `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
 
   if (!res.headers.has("Content-Security-Policy")) res.headers.set("Content-Security-Policy", csp);

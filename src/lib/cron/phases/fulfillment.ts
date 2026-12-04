@@ -31,7 +31,7 @@ export async function run(ctx: OperationsContext): Promise<void> {
           const orphans = await queryAll(
             `SELECT o.code FROM orders o LEFT JOIN fulfillment_jobs fj ON fj.order_code=o.code
              WHERE o.status='lunas' AND o.payment_status='paid' AND fj.order_code IS NULL
-               AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+               AND COALESCE(o.order_kind,'apps')='apps'
              ORDER BY o.created_at ASC LIMIT ?`, FULFILLMENT_PER_RUN,
           );
           for (const orphan of orphans) {
@@ -47,7 +47,7 @@ export async function run(ctx: OperationsContext): Promise<void> {
             : await queryAll(
               `SELECT fj.* FROM fulfillment_jobs fj JOIN orders o ON o.code=fj.order_code
                WHERE fj.status IN ('queued','retry') AND o.status='lunas' AND o.payment_status='paid'
-                 AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+                 AND COALESCE(o.order_kind,'apps')='apps'
                  AND (fj.locked_until IS NULL OR datetime(fj.locked_until)<datetime('now'))
                  AND (SELECT COUNT(*) FROM fulfillment_items fi WHERE fi.order_code=o.code)
                    < ${DELIVERY_LINE_COUNT_SQL}

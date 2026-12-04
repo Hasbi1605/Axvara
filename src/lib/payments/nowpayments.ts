@@ -733,7 +733,7 @@ export async function reconcileNowpaymentsPayment(orderCode: string): Promise<st
   const overpaid = compareDecimalText(parseDecimalParts(actuallyPaid)!, parseDecimalParts(expected)!) > 0;
   const changed = await transitionPendingPaymentToPaid(orderCode,
     String(status.updated_at ?? status.updatedAt ?? new Date().toISOString()),
-    tx.order_kind === "pedia" || tx.order_kind === "games" ? null : {
+    ["pedia", "games", "wallet_topup"].includes(String(tx.order_kind)) ? null : {
       variantId: tx.variant_id == null ? null : Number(tx.variant_id),
       inventoryId: tx.inventory_id == null ? null : Number(tx.inventory_id),
       salesChannel: String(tx.sales_channel),

@@ -210,7 +210,8 @@ describe("buyer Clerk config, redirects & scoped middleware security", () => {
     expect(daftarRes.headers.get("set-cookie")).toContain("HttpOnly");
     const daftarCsp = daftarRes.headers.get("Content-Security-Policy") || "";
     expect(daftarCsp).toContain("https://funky-kitten-4401.clerk.accounts.dev");
-    expect(daftarCsp).toContain("https://*.protect.clerk.com:*");
+    expect(daftarCsp).toContain("https://*.protect.clerk.com");
+    expect(daftarCsp).not.toContain("https://*.protect.clerk.com:*");
     expect(daftarCsp).toContain("https://img.clerk.com");
   });
 });

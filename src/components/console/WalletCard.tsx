@@ -65,7 +65,7 @@ export function WalletCard({
       </div>
 
       <p className={styles.description}>{description}</p>
-      <div className={styles.actions}>{children}</div>
+      {children ? <div className={styles.actions}>{children}</div> : null}
     </section>
   );
 }

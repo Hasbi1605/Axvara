@@ -56,7 +56,7 @@ export async function ensureFulfillmentItems(
   const orderCode = String(order.code);
   // Pedia/Games never materialize Market fulfillment rows. Return whatever
   // exists (false rows stay inert) so callers reconcile safely without writes.
-  if (["pedia", "games"].includes(String(order.order_kind))) {
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) {
     return queryAll(`SELECT * FROM fulfillment_items WHERE order_code=? ORDER BY item_index ASC`, orderCode);
   }
   const items = parseOrderItems(order.items);

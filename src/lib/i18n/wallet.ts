@@ -11,6 +11,10 @@ export function walletActivityLabel(reason: string, locale: Locale): string {
     case "topup": case "topup_qris": case "topup_crypto": return en ? "Top up" : "Isi Saldo";
     case "order": case "purchase": return en ? "Purchase" : "Pembelian";
     case "refund": return en ? "Refund" : "Pengembalian dana";
+    case "affiliate_commission": return en ? "Affiliate commission" : "Komisi Affiliate";
+    case "affiliate_transfer": return en ? "Transfer to Shopping" : "Pindah ke Saldo Belanja";
+    case "admin_adjustment": return en ? "Admin adjustment" : "Penyesuaian Admin";
+    case "withdrawal": return en ? "Withdrawal" : "Penarikan Saldo";
     default: return en ? "Wallet transaction" : "Transaksi Wallet";
   }
 }

@@ -7,7 +7,11 @@ import { wrNewSaleSql } from "@/lib/warung-rebahan/new-sales";
 // tunggal supaya tidak ada salinan store yang desinkron.
 
 import { getD1, getSharedMem, getOrderMem } from "./client";
-import { StockReservationError } from "./errors";
+import { StockReservationError, WalletInsufficientFundsError } from "./errors";
+import { walletPostingStatements } from "@/lib/wallet";
+import { PAID_ORDER_COST_SNAPSHOT_SQL } from "@/lib/orders/cost-snapshot";
+import { trackPaidOrder } from "@/lib/analytics/funnel";
+import { incrementSoldCountForOrder } from "./orders-transition";
 import { expectsTunvnDelivery } from "@/lib/tunvn/identity";
 import { assertSameBuyerCode, buyerSnapshotMatches, expectsAivaultDelivery, expectsPixelverifDelivery, aivaultEligibility, miraiEligibility, pixelverifEligibility, resolveBuyerFieldKey, storebatEligibility, tunvnEligibility, validateBuyerFields } from "@/lib/buyer-fields";
 import type { D1Statement, AtomicOrderItem } from "./types";
@@ -28,6 +32,8 @@ type AtomicOrderInput = {
   proofUrl: string | null;
   locale?: "id" | "en";
   adminPaymentTest?: boolean;
+  buyerUserId?: string | null;
+  payWithWalletBuyerId?: string | null;
 };
 
 export async function createOrderWithStock(input: AtomicOrderInput): Promise<void> {
@@ -288,26 +294,68 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
         pub.pixelverif_fingerprint = fingerprint;
       }
     }
+    const isWalletPaid = Boolean(input.payWithWalletBuyerId);
+    const ownerBuyerId = input.payWithWalletBuyerId ?? input.buyerUserId ?? null;
     statements.push(
       d1.prepare(
-        `INSERT INTO orders (code,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,proof_url,status,sales_channel,variant_id,quote_id,expires_at,locale,buyer_access_version,buyer_access_format,supplier_purchase_disabled) VALUES (?,?,?,?,?,?,?,?,?,?,'web',?,?,datetime('now','+${minutes} minutes'),?,1,'pin6',?)`,
+        isWalletPaid
+          ? `INSERT INTO orders (code,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,proof_url,status,payment_status,paid_at,sales_channel,variant_id,quote_id,expires_at,locale,buyer_access_version,buyer_access_format,supplier_purchase_disabled,buyer_user_id) VALUES (?,?,?,?,?,?,?,?,?,'lunas','paid',datetime('now'),'web',?,?,datetime('now','+${minutes} minutes'),?,1,'pin6',?,?)`
+          : `INSERT INTO orders (code,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,proof_url,status,sales_channel,variant_id,quote_id,expires_at,locale,buyer_access_version,buyer_access_format,supplier_purchase_disabled,buyer_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,'web',?,?,datetime('now','+${minutes} minutes'),?,1,'pin6',?,?)`,
       ).bind(
-        input.code,
-        input.customerName,
-        input.customerWa,
-        input.customerEmail,
-        JSON.stringify(orderItems),
-        input.subtotal,
-        input.paymentMethod,
-        input.paymentAccount,
-        input.proofUrl,
-        "pending",
-        primaryVariantId,
-        input.quoteId,
-        input.locale === "en" ? "en" : "id",
-        input.adminPaymentTest ? 1 : 0,
+        ...(isWalletPaid
+          ? [
+              input.code,
+              input.customerName,
+              input.customerWa,
+              input.customerEmail,
+              JSON.stringify(orderItems),
+              input.subtotal,
+              "wallet",
+              "Saldo Belanja",
+              null,
+              primaryVariantId,
+              input.quoteId,
+              input.locale === "en" ? "en" : "id",
+              input.adminPaymentTest ? 1 : 0,
+              ownerBuyerId,
+            ]
+          : [
+              input.code,
+              input.customerName,
+              input.customerWa,
+              input.customerEmail,
+              JSON.stringify(orderItems),
+              input.subtotal,
+              input.paymentMethod,
+              input.paymentAccount,
+              input.proofUrl,
+              "pending",
+              primaryVariantId,
+              input.quoteId,
+              input.locale === "en" ? "en" : "id",
+              input.adminPaymentTest ? 1 : 0,
+              ownerBuyerId,
+            ]),
       ),
     );
+    if (isWalletPaid && input.payWithWalletBuyerId) {
+      statements.push(
+        ...walletPostingStatements(d1, "debit", {
+          identity: { kind: "buyer", id: input.payWithWalletBuyerId },
+          wallet: "shopping",
+          amount: input.subtotal,
+          reason: "purchase",
+          reference: input.code,
+          idempotencyKey: `wallet:order:${input.code}`,
+        }),
+        d1.prepare(
+          `INSERT OR IGNORE INTO fulfillment_jobs
+            (order_code, variant_id, inventory_id, sales_channel, status, attempt_count, next_attempt_at)
+           VALUES (?, ?, NULL, 'web', 'queued', 0, datetime('now'))`,
+        ).bind(input.code, primaryVariantId),
+        d1.prepare(PAID_ORDER_COST_SNAPSHOT_SQL).bind(input.code),
+      );
+    }
     statements.push(...pixelInputStatements);
     guardIds.forEach((guardId) => {
       statements.push(d1.prepare("DELETE FROM operation_guards WHERE operation_id=?").bind(guardId));
@@ -317,9 +365,14 @@ export async function createOrderWithStock(input: AtomicOrderInput): Promise<voi
       await d1.batch(statements);
       const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
       await bumpCatalogRevision("market", d1);
+      if (isWalletPaid) {
+        trackPaidOrder(input.code, d1);
+        await incrementSoldCountForOrder(input.code, d1);
+      }
       return;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("wallet_insufficient_funds")) throw new WalletInsufficientFundsError();
       if (/operation_guards|CHECK constraint/i.test(message)) throw new StockReservationError();
       throw error;
     }

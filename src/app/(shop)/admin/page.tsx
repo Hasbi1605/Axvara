@@ -48,8 +48,9 @@ const ProductsSectionLazy = lazy(() => import("@/components/admin/sections/Produ
 const ExpensesManagerLazy = lazy(() => import("@/components/admin/finance/ExpensesManager").then((m) => ({ default: m.ExpensesManager })));
 const ExpenseFormSheetLazy = lazy(() => import("@/components/admin/finance/ExpenseFormSheet").then((m) => ({ default: m.ExpenseFormSheet })));
 const ProductEditorModalLazy = lazy(() => import("@/components/admin/ProductEditorModal").then((m) => ({ default: m.ProductEditorModal })));
+const MembersManagerLazy = lazy(() => import("@/components/admin/MembersManager").then((m) => ({ default: m.MembersManager })));
 
-const ADMIN_SECTIONS: AdminSection[] = ["summary","expenses","products","orders","categories","payments","topup","warung","sekalipay","tunvn","aivault","storebat","mirai","pixelverif","pairs","links","pedia","games","articles","banners","broadcasts","subscribers","bot","agent","settings"];
+const ADMIN_SECTIONS: AdminSection[] = ["summary","expenses","products","orders","members","categories","payments","topup","warung","sekalipay","tunvn","aivault","storebat","mirai","pixelverif","pairs","links","pedia","games","articles","banners","broadcasts","subscribers","bot","agent","settings"];
 
 export default function AdminPage() {
   const toast = useToast();
@@ -163,6 +164,7 @@ export default function AdminPage() {
         onSaved={(result) => { toast.success(result.recurring ? "Pengeluaran dicatat dan akan berulang tiap bulan." : "Pengeluaran dicatat."); void loadOverview(); }} /></Suspense>}
       {tab==="expenses" && <Suspense fallback={sectionFallback("pengeluaran")}><ExpensesManagerLazy onChanged={loadOverview} /></Suspense>}
       {tab==="orders" && <OrdersManager onChanged={loadOverview} />}
+      {tab==="members" && <Suspense fallback={sectionFallback("member & wallet")}><MembersManagerLazy /></Suspense>}
       {tab==="categories" && <Suspense fallback={sectionFallback("kategori")}>{<CategoryManagerLazy />}</Suspense>}
       {tab==="payments" && <Suspense fallback={sectionFallback("pembayaran")}>{<PaymentMethodsManagerLazy onChanged={loadOverview} />}</Suspense>}
       {tab==="topup" && <Suspense fallback={sectionFallback("saldo supplier")}><SupplierTopupManagerLazy /></Suspense>}

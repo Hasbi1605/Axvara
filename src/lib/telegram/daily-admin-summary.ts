@@ -256,6 +256,7 @@ export async function collectDailyAdminSummaryData(
      LEFT JOIN payment_transactions pt ON pt.order_code = o.code
      LEFT JOIN pedia_order_items pi ON pi.order_code = o.code
      WHERE o.status = 'lunas'
+       AND COALESCE(o.order_kind, 'apps') != 'wallet_topup'
        AND o.paid_at >= ?
        AND o.paid_at <= ?
        AND date(datetime(COALESCE(pt.paid_at, o.paid_at, (
@@ -273,6 +274,7 @@ export async function collectDailyAdminSummaryData(
        COALESCE(SUM(CASE WHEN o.status='dibatalkan' THEN 1 ELSE 0 END), 0) AS cancelled_orders
      FROM orders o INDEXED BY idx_orders_created_at
      WHERE o.created_at >= ?
+       AND COALESCE(o.order_kind, 'apps') != 'wallet_topup'
        AND o.status IN ('kadaluarsa', 'dibatalkan')
        AND date(datetime(o.updated_at, '+7 hours')) = ?`,
     wib.cancelledLowerBound,
@@ -287,7 +289,7 @@ export async function collectDailyAdminSummaryData(
        CROSS JOIN orders o ON o.code = fj.order_code
        WHERE fj.status IN ('queued','sending','retry','failed','manual_required')
          AND o.status = 'lunas' AND o.payment_status = 'paid'
-         AND COALESCE(o.order_kind, 'apps') NOT IN ('pedia', 'games')
+         AND COALESCE(o.order_kind, 'apps') = 'apps'
          AND o.fulfillment_status != 'delivered'
          AND datetime(COALESCE(o.paid_at, o.created_at)) <= datetime(?, '-30 minutes')
        UNION ALL
@@ -296,7 +298,7 @@ export async function collectDailyAdminSummaryData(
        CROSS JOIN orders o ON o.code = fi.order_code
        WHERE fi.status IN ('queued','sending','retry','failed','manual_required')
          AND o.status = 'lunas' AND o.payment_status = 'paid'
-         AND COALESCE(o.order_kind, 'apps') NOT IN ('pedia', 'games')
+         AND COALESCE(o.order_kind, 'apps') = 'apps'
          AND datetime(COALESCE(o.paid_at, o.created_at)) <= datetime(?, '-30 minutes')
        UNION ALL
        SELECT wr.order_code, COALESCE(o.paid_at, o.created_at) AS paid_ts

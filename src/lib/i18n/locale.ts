@@ -8,7 +8,9 @@ export type Locale = "id" | "en";
 export const LOCALES = ["id", "en"] as const;
 export const LOCALE_COOKIE = "axv_locale" as const;
 export const CURRENCY_COOKIE = "axv_currency" as const;
+export const CONSOLE_THEME_COOKIE = "axv_console_theme" as const;
 export type DisplayCurrency = "IDR" | "USD";
+export type ConsoleTheme = "light" | "dark";
 
 function cookieValue(header: string | null | undefined, name: string, valid: readonly string[]): string | null {
   for (const part of (header ?? "").split(";")) {
@@ -43,4 +45,14 @@ export function normalizeLocale(value: unknown): Locale {
  */
 export function localeFromCookieHeader(cookieHeader: string | null | undefined): Locale {
   return resolveBuyerPreferences(cookieHeader).locale;
+}
+
+export function consoleThemeFromCookieHeader(cookieHeader: string | null | undefined): ConsoleTheme | null {
+  const val = cookieValue(cookieHeader, CONSOLE_THEME_COOKIE, ["light", "dark"]);
+  return val === "dark" || val === "light" ? val : null;
+}
+
+export function consoleThemeCookie(value: ConsoleTheme, https: boolean): string {
+  if (value !== "light" && value !== "dark") throw new Error("invalid_preference");
+  return `${CONSOLE_THEME_COOKIE}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${https ? "; Secure" : ""}`;
 }

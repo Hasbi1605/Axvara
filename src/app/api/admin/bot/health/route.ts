@@ -93,7 +93,7 @@ export async function GET(request: NextRequest) {
   // Stats
   try {
     const telegramOrders = await queryAll(
-      `SELECT status, COUNT(*) as count FROM orders WHERE sales_channel='telegram' GROUP BY status`,
+      `SELECT status, COUNT(*) as count FROM orders WHERE sales_channel='telegram' AND COALESCE(order_kind,'apps')!='wallet_topup' GROUP BY status`,
     );
     health.telegram_orders = telegramOrders;
 

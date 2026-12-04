@@ -16,3 +16,10 @@ export class OrderTransitionError extends Error {
     this.name = "OrderTransitionError";
   }
 }
+
+export class WalletInsufficientFundsError extends Error {
+  constructor() {
+    super("Saldo Belanja tidak mencukupi untuk menyelesaikan pesanan ini.");
+    this.name = "WalletInsufficientFundsError";
+  }
+}

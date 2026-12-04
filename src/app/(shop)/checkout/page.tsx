@@ -4,7 +4,7 @@ import { marketRefundNotice } from "@/lib/warranty-policy";
 import { isPaymentMaintenanceEnabled } from "@/lib/payment-maintenance";
 import { ManualOrderPanel } from "@/components/shared/PaymentMaintenanceNotice";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { Eye, EyeOff, Info, Lock } from "lucide-react";
+import { Eye, EyeOff, Info, Lock, Wallet } from "lucide-react";
 import { checkoutContactKey } from "@/components/storefront/WrCredentialsPanel";
 import { orderCheckoutPath, rememberCheckoutCredentialGrant, rememberDeviceForOrder } from "@/lib/order-access-client";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -281,6 +281,42 @@ function CheckoutInner() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [agreed, setAgreed] = useState(false);
+  const [memberWallet, setMemberWallet] = useState<{ shopping: number; hasPin: boolean } | null>(null);
+  const [walletPin, setWalletPin] = useState("");
+
+  useEffect(() => {
+    let hasHint = false;
+    try {
+      hasHint =
+        /(?:^|;\s*)__client_uat=[1-9]\d*/.test(document.cookie) ||
+        Boolean(sessionStorage.getItem("axvara-console-profile"));
+    } catch {
+      hasHint = false;
+    }
+    if (!hasHint) return;
+    let active = true;
+    const controller = new AbortController();
+    void Promise.all([
+      fetch("/api/account/session", { cache: "no-store", credentials: "same-origin", signal: controller.signal }),
+      fetch("/api/account/wallet", { cache: "no-store", credentials: "same-origin", signal: controller.signal }),
+    ])
+      .then(async ([sRes, wRes]) => {
+        if (!active || !sRes.ok || !wRes.ok) return;
+        const [sData, wData] = await Promise.all([
+          sRes.json().catch(() => null) as Promise<{ user?: { email?: string; whatsapp?: string; hasPin?: boolean } } | null>,
+          wRes.json().catch(() => null) as Promise<{ shopping?: number } | null>,
+        ]);
+        if (!active || !sData?.user || typeof wData?.shopping !== "number") return;
+        setMemberWallet({ shopping: wData.shopping, hasPin: Boolean(sData.user.hasPin) });
+        if (sData.user.email) setEmail((prev) => (prev.trim() ? prev : sData.user!.email!));
+        if (sData.user.whatsapp) setWa((prev) => (prev.trim() ? prev : sData.user!.whatsapp!));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   // --- Fix 1: Authoritative checkout quote ---
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -541,10 +577,12 @@ function CheckoutInner() {
   // setelah quote valid (token ada) agar pilihan tidak terhapus saat quote
   // sedang dimuat/ditolak. Hook ini HARUS sebelum early return (aturan hooks).
   const payOptions = useMemo(() => parsePayOptions(quotedPaymentMethods), [quotedPaymentMethods]);
-  const selectedOption = payOptions.find((option) => option.id === method) ?? null;
+  const isWalletMethod = method === "wallet";
+  const selectedOption = isWalletMethod ? null : payOptions.find((option) => option.id === method) ?? null;
   const copyForLocale = payCopy(uiLocale);
   useEffect(() => {
     if (!quoteToken) return;
+    if (method === "wallet") return;
     // Deselect eksplisit (menutup grup terpilih) TIDAK boleh di-reseed ke QRIS.
     if (method === null && explicitDeselectRef.current) return;
     const result = reconcileSelection(payOptions, method, selectedLabelRef.current);
@@ -608,6 +646,7 @@ function CheckoutInner() {
   const automaticNames = automaticItems.map((qi) => localLineName(qi.name, qi));
   const automaticPixelOnly = automaticItems.length > 0 && automaticItems.every((qi) => Boolean(qi.buyer_fields?.pv_fingerprint));
   const displaySubtotal = quotedItems.length > 0 ? quotedSubtotal : subtotal;
+  const walletCanPay = Boolean(memberWallet && displaySubtotal > 0 && memberWallet.shopping >= displaySubtotal);
   // Total dan biaya metode terpilih: angka dari quote server saja, tanpa
   // penjumlahan/gross-up lokal. Gateway hanya bila estimasinya dihitung dari
   // subtotal quote yang sama (gagal-tertutup); crypto menampilkan USD server.
@@ -712,7 +751,16 @@ function CheckoutInner() {
       setError("Pilih metode pembayaran terlebih dahulu");
       return;
     }
-    if (!selectedOption || !selectedOption.available) {
+    if (isWalletMethod) {
+      if (!walletCanPay) {
+        setError(text("Saldo Belanja tidak mencukupi. Pilih metode lain atau top up saldo terlebih dahulu.", "Insufficient Shopping Balance. Choose another method or top up first."));
+        return;
+      }
+      if (memberWallet?.hasPin && !/^\d{6}$/.test(walletPin)) {
+        setError(text("Masukkan 6 digit PIN Transaksi Anda untuk membayar dengan Saldo Belanja.", "Enter your 6-digit Transaction PIN to pay with Shopping Balance."));
+        return;
+      }
+    } else if (!selectedOption || !selectedOption.available) {
       setError("Pilih metode pembayaran terlebih dahulu");
       return;
     }
@@ -741,7 +789,7 @@ function CheckoutInner() {
     setLoading(true);
     // ID metode terpilih dari quote yang sama dengan quote_token; server
     // mencocokkannya dengan snapshot yang ditandatangani.
-    const payMethod = selectedOption.id;
+    const payMethod = isWalletMethod ? "wallet" : selectedOption!.id;
     // Nama dihapus dari form (revamp 2026-09-23 ala Sekalipay): fallback
     // dari prefix email agar kolom DB NOT NULL + notif admin tetap bernama.
     // Pixel credentials come from local form state only (quote response and
@@ -766,20 +814,30 @@ function CheckoutInner() {
     });
     let redirected = false;
     try {
-      // 60 dtk: jalur ini menunggu stok + QRIS + notifikasi admin di server.
-      const r = await fetchWithTimeout("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer_name: fallbackName,
-          customer_wa: wa.trim(),
-          customer_email: email.trim(),
-          items: payloadItems,
-          payment_method: payMethod,
-          proof_url: null,
-          quote_token: quoteToken,
-        }),
-      }, 60_000);
+      // 60 dtk: jalur ini menunggu stok + QRIS/Wallet + notifikasi admin di server.
+      const orderPayload = JSON.stringify({
+        customer_name: fallbackName,
+        customer_wa: wa.trim(),
+        customer_email: email.trim(),
+        items: payloadItems,
+        payment_method: payMethod,
+        proof_url: null,
+        quote_token: quoteToken,
+        ...(isWalletMethod && memberWallet?.hasPin ? { pin: walletPin } : {}),
+      });
+      const r = isWalletMethod
+        ? await fetchWithTimeout("/api/account/orders/pay-wallet", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: orderPayload,
+          }, 60_000)
+        : await fetchWithTimeout("/api/orders", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: orderPayload,
+          }, 60_000);
       const j = await r.json().catch(() => ({}));
       // Harga berubah antara quote dan submit: jangan sekadar melempar teks
       // error mentah. Ambil harga terbaru supaya pembeli melihat nominal baru
@@ -811,13 +869,21 @@ function CheckoutInner() {
       }
       if (!r.ok) throw new Error(j.error || `Gagal buat pesanan (${r.status})`);
       const code = j.code as string;
+      if (!isWalletMethod && memberWallet) {
+        void fetch("/api/account/orders/claim", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        }).catch(() => undefined);
+      }
       // Also keep a local copy for UX fallback (pesanan page can fetch from server if local missing)
       // Tanpa WA/email: perangkat bersama tidak boleh menyimpan kontak pembeli
       // secara permanen (server sudah menyamarkannya di setiap respons).
       try {
         // `qris` dari respons create: halaman pesanan langsung menampilkan QR
         // tanpa menunggu round-trip GET pertama.
-        const localOrder = { code, name: fallbackName, method: payMethod, items: displayItems, subtotal: j.subtotal ?? displaySubtotal, fileName: null, status: "pending", createdAt: new Date().toISOString(), qris: j.qris ?? null };
+        const localOrder = { code, name: fallbackName, method: payMethod, items: displayItems, subtotal: j.subtotal ?? displaySubtotal, fileName: null, status: isWalletMethod && j.paid ? "lunas" : "pending", createdAt: new Date().toISOString(), qris: j.qris ?? null };
         const existing = JSON.parse(localStorage.getItem("axvara-orders") || "[]");
         localStorage.setItem("axvara-orders", JSON.stringify([...existing, localOrder]));
       } catch {}
@@ -856,11 +922,11 @@ function CheckoutInner() {
   // tombol disabled tidak memanggil submit(), sehingga pesan "Centang
   // persetujuan…" di atas tidak pernah tampil dan sticky CTA mobile mati
   // tanpa penjelasan. Klik kini menjelaskan + membawa ke checkbox.
-  const ctaDisabled = loading || quoteLoading || !selectedOption || !selectedOption.available || !quoteToken || !quoteAccepted || quoteIssues.length > 0;
+  const ctaDisabled = loading || quoteLoading || (!isWalletMethod && (!selectedOption || !selectedOption.available)) || (isWalletMethod && !walletCanPay) || !quoteToken || !quoteAccepted || quoteIssues.length > 0;
   // Label bertahap: proses create (stok + QRIS) bisa belasan detik di
   // jaringan lambat; spinner dengan teks yang sama terlihat macet.
-  const submitLabel = submitStage === 0 ? text("Membuat pesanan…", "Creating order…") : submitStage === 1 ? (selectedOption && selectedOption.kind !== "qris" ? copyForLocale.stagePrepare : text("Menyiapkan QRIS…", "Preparing QRIS…")) : text("Koneksi lambat, tetap di halaman ini…", "Slow connection, please stay on this page…");
-  const ctaLabel = loading ? submitLabel : gatewaySel ? copyForLocale.ctaGateway(gatewaySel.totalIdr) : cryptoSel ? copyForLocale.ctaCrypto(cryptoSel.usdText) : copyForLocale.ctaQris(displaySubtotal);
+  const submitLabel = submitStage === 0 ? text("Membuat pesanan…", "Creating order…") : submitStage === 1 ? (isWalletMethod ? text("Memproses Saldo Belanja…", "Charging Shopping Balance…") : selectedOption && selectedOption.kind !== "qris" ? copyForLocale.stagePrepare : text("Menyiapkan QRIS…", "Preparing QRIS…")) : text("Koneksi lambat, tetap di halaman ini…", "Slow connection, please stay on this page…");
+  const ctaLabel = loading ? submitLabel : isWalletMethod ? text(`Bayar dengan Saldo · ${formatRupiah(displaySubtotal)}`, `Pay with Balance · ${formatRupiah(displaySubtotal)}`) : gatewaySel ? copyForLocale.ctaGateway(gatewaySel.totalIdr) : cryptoSel ? copyForLocale.ctaCrypto(cryptoSel.usdText) : copyForLocale.ctaQris(displaySubtotal);
 
   // --- Blok metode: SATU definisi, dirender di kolom kiri (revamp
   // 2026-09-23 ala Sekalipay: Metode ① → Data ②). Rail kanan desktop
@@ -904,10 +970,73 @@ function CheckoutInner() {
         </div>
       ) : (
         <>
-      <div className="mt-3">
+      <div className="mt-3 space-y-3">
+        {memberWallet && (
+          <div
+            className={`rounded-2xl border p-3.5 transition ${
+              isWalletMethod
+                ? "border-[#00E5FF]/60 bg-[#00E5FF]/[0.08]"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={loading || methodLocked || !walletCanPay}
+                aria-pressed={isWalletMethod}
+                onClick={() => {
+                  explicitDeselectRef.current = false;
+                  setSelectionNotice(null);
+                  setMethod(isWalletMethod ? null : "wallet");
+                }}
+                className="flex flex-1 items-center gap-3 text-left disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00E5FF]/15 text-[#00E5FF]">
+                  <Wallet className="h-4 w-4" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-white">
+                    {text("Saldo Belanja AXVARA", "AXVARA Shopping Balance")}
+                  </span>
+                  <span className="block text-xs text-white/60 tabular-nums">
+                    {text("Tersedia:", "Available:")} {formatRupiah(memberWallet.shopping)}
+                    {!walletCanPay ? ` · ${text("Saldo kurang", "Insufficient balance")}` : ` · ${text("Instan tanpa biaya admin", "Instant, zero fee")}`}
+                  </span>
+                </span>
+              </button>
+              {!walletCanPay && (
+                <Link
+                  prefetch={false}
+                  href="/akun/topup"
+                  className="shrink-0 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2.5 py-1.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20"
+                >
+                  {text("Top up", "Top up")}
+                </Link>
+              )}
+            </div>
+            {isWalletMethod && memberWallet.hasPin && (
+              <div className="mt-3 border-t border-white/10 pt-3">
+                <label htmlFor="checkout-wallet-pin" className="mb-1 block text-xs font-medium text-white/75">
+                  {text("PIN Transaksi (6 digit)", "Transaction PIN (6 digits)")}
+                </label>
+                <input
+                  id="checkout-wallet-pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  placeholder="••••••"
+                  value={walletPin}
+                  onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ""))}
+                  className="h-10 w-full max-w-[180px] rounded-xl border border-white/15 bg-white/[0.06] px-3 text-center font-mono text-sm tracking-[0.35em] text-white placeholder:text-white/30 focus:border-[#00E5FF]/60 focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+        )}
         <PaymentMethodPicker
           options={payOptions}
-          selectedId={method}
+          selectedId={isWalletMethod ? null : method}
           onSelect={(id) => { explicitDeselectRef.current = id === null; setSelectionNotice(null); setMethod(id); }}
           locale={uiLocale}
           disabled={loading || methodLocked}

@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { X } from "lucide-react";
 import { CxIcon } from "./CxIcon";
-import { ORDER_STATUS_META } from "@/lib/console/dummy-format";
-import type { OrderStatus } from "@/lib/console/dummy";
+import { orderStatusMeta } from "@/lib/console/orders";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -42,34 +41,13 @@ export function Badge({ tone = "neutral", dot = true, children, className }: { t
   );
 }
 
-export function StatusBadge({ status }: { status: OrderStatus }) {
+export function StatusBadge({ status, fulfillmentStatus }: { status: string; fulfillmentStatus?: string }) {
   const { t } = useConsolePreferences();
-  const meta = ORDER_STATUS_META[status];
+  const meta = orderStatusMeta(status, fulfillmentStatus);
   return (
     <Badge tone={meta.tone} dot>
       {t(meta.label, meta.english)}
     </Badge>
-  );
-}
-
-export function LineBadge({ line }: { line: "market" | "games" | "pedia" }) {
-  const meta = {
-    market: { label: "Market" },
-    games: { label: "Games" },
-    pedia: { label: "Pedia" },
-  }[line];
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-md border border-stone-200 bg-stone-50 px-1.5 py-[2px] text-[10px] font-medium uppercase tracking-[0.06em] text-stone-600">
-      {meta.label}
-    </span>
-  );
-}
-
-export function PrimaryLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
-  return (
-    <Link href={href} className={cx("inline-flex min-h-10 items-center justify-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700 active:translate-y-px", className)}>
-      {children}
-    </Link>
   );
 }
 

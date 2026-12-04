@@ -6,6 +6,7 @@ export const LEGACY_ADMIN_PAID_TIMEOUT_PREFIX = "admin-paid-timeout:";
 // rows without one may have been accepted and are quarantined.
 export const ADMIN_PAID_RETRY_DUE = `b.status='failed' AND julianday(b.access_retry_at) <= julianday('now')`;
 export const ADMIN_PAID_ORDER_WINDOW = `o.status='lunas' AND o.payment_status='paid'
+  AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND julianday(COALESCE(o.paid_at, o.updated_at)) >= julianday('now','-6 hours')`;
 export const ADMIN_PAID_RECOVERY_DUE = `b.access_attempts=0 AND julianday(b.updated_at) <= julianday('now','-30 minutes')
   AND (b.status<>'sending' OR b.access_retry_at IS NULL OR julianday(b.access_retry_at) <= julianday('now'))

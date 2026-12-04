@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import BuyerClerkProvider from "@/components/console/BuyerClerkProvider";
 import ConsoleShell from "@/components/console/ConsoleShell";
-import { requestLocale } from "@/lib/i18n/server-locale";
+import { requestConsoleTheme, requestLocale } from "@/lib/i18n/server-locale";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -17,9 +17,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
+  const [initialLocale, initialTheme] = await Promise.all([requestLocale(), requestConsoleTheme()]);
   return (
     <BuyerClerkProvider>
-      <ConsoleShell initialLocale={await requestLocale()}>{children}</ConsoleShell>
+      <ConsoleShell initialLocale={initialLocale} initialTheme={initialTheme}>{children}</ConsoleShell>
     </BuyerClerkProvider>
   );
 }

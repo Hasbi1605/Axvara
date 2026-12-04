@@ -6,7 +6,7 @@ export const OVERVIEW_ATTENTION_SQL = `SELECT COUNT(DISTINCT o.code) AS count FR
   SELECT order_code FROM fulfillment_items INDEXED BY idx_fulfillment_items_next WHERE status IN ('manual_required','retry','failed')
 ) attention CROSS JOIN orders o ON o.code=attention.order_code
 WHERE o.status='lunas' AND o.payment_status='paid'
-  AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')`;
+  AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games','wallet_topup')`;
 
 export const AGED_MANUAL_REQUIRED_WHERE = `o.fulfillment_status='manual_required'
   AND datetime(COALESCE(o.paid_at,o.created_at)) < datetime('now','-24 hours')`;
@@ -31,4 +31,4 @@ export const OVERVIEW_JOB_QUEUE_SQL = `SELECT fj.status AS status,COUNT(*) AS co
 FROM fulfillment_jobs fj INDEXED BY idx_fulfillment_jobs_status CROSS JOIN orders o ON o.code=fj.order_code
 WHERE fj.status IN ('queued','sending','retry','failed','manual_required')
   AND o.status='lunas' AND o.payment_status='paid'
-  AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games') GROUP BY fj.status`;
+  AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games','wallet_topup') GROUP BY fj.status`;

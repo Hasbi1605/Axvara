@@ -62,7 +62,7 @@ export async function run(ctx: OperationsContext): Promise<void> {
         expiredCandidates = await queryAll(
           `SELECT pt.order_code, pt.provider, pt.provider_order_id, pt.merchant_id,
                   COALESCE(CASE WHEN pt.provider IN ('dana','gopay') THEN o.expires_at END,pt.expires_at) AS expires_at,
-                  pt.status, o.items, o.telegram_chat_id
+                  pt.status, o.items, o.telegram_chat_id, o.order_kind
            FROM payment_transactions pt
            JOIN orders o ON o.code=pt.order_code
            WHERE pt.status='pending'
@@ -137,7 +137,7 @@ export async function run(ctx: OperationsContext): Promise<void> {
             }, database.d1, expiryOpts);
             if (!changed) continue;
             expiredTransitions++;
-            if (tx.provider !== "dana" && order.telegram_chat_id) {
+            if (tx.provider !== "dana" && order.telegram_chat_id && String(tx.order_kind || "apps") !== "wallet_topup") {
               await sendMessage({ chat_id: String(order.telegram_chat_id),
                 text: orderExpiredMessage(String(tx.order_code)), parse_mode: "HTML" }).catch(() => {});
             }

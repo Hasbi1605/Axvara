@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
   }
   // Same atomic paid+job batch as the webhook (issue #3): the retry path
   // must not reintroduce the crash window either.
-  const fulfillmentRouting = ["pedia", "games"].includes(String(matches[0].order_kind)) ? null : await queryFirst(
+  const fulfillmentRouting = ["pedia", "games", "wallet_topup"].includes(String(matches[0].order_kind)) ? null : await queryFirst(
     `SELECT o.variant_id, o.sales_channel,
             (SELECT fi.id FROM fulfillment_inventory fi
               WHERE fi.order_code=o.code AND fi.status='reserved') AS inventory_id

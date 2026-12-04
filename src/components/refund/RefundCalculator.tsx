@@ -47,6 +47,11 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
       if (typeof result.activeShare === "boolean") setActiveShare(result.activeShare);
       if (result.token) setShare(`${window.location.origin}/kalkulator-refund/bagikan#s=${result.token}`);
       if (action === "revoke") { setShare(""); setNotice("Link dinonaktifkan."); }
+      if (action === "credit_wallet") {
+        const credited = Number((result as { creditedAmount?: number }).creditedAmount ?? 0);
+        const replayed = (result as { outcome?: string }).outcome === "replayed";
+        setNotice(replayed ? `Refund ${idr(credited)} sudah pernah dikreditkan ke Saldo Belanja.` : `Refund ${idr(credited)} berhasil dikreditkan ke Saldo Belanja pembeli.`);
+      }
       return true;
     } catch (err) {
       if (action === "revoke") throw new Error("Gagal mencabut link. Coba lagi.", { cause: err });
@@ -98,6 +103,8 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
     admin: "Masuk ke panel admin, lalu buka kembali link ini.", not_found: "Invoice Market tidak ditemukan.",
     format: "Masukkan nomor invoice AXV yang valid.", claim_invalid: "Waktu laporan harus dalam masa aktif dan garansi.",
     claim_saved: "Laporan sudah dicatat. Cek ulang invoice.", select_items: "Pilih item yang memiliki estimasi.",
+    claim_required: "Catat waktu laporan klaim terlebih dahulu sebelum kredit ke Saldo Belanja.",
+    no_wallet_owner: "Pesanan ini belum tertaut ke akun member/Telegram pembeli.",
     share_expired: t("Link tidak aktif atau sudah kedaluwarsa.", "This link is no longer active."),
     rate: t("Terlalu sering. Coba lagi sebentar.", "Too many requests. Try again shortly."),
   };
@@ -127,6 +134,16 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
               <input type="checkbox" aria-label={`Bagikan ${line.name}${line.unit == null ? "" : ` unit ${line.unit}`}`} className="h-4 w-4 accent-cyan-300" disabled={busy} checked={selected.includes(line.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, line.id] : ids.filter(id => id !== line.id))} /> Bagikan item ini
             </label>}
             {line.claim == null && line.start != null && ["ready", "ended", "warranty_ended"].includes(line.status) && <ClaimField disabled={busy} onSave={claim => adminRequest("claim", invoice, { item: line.id, claim })} />}
+            {line.claim != null && line.status === "ready" && line.amount != null && line.amount > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void adminRequest("credit_wallet", invoice, { item: line.id })}
+                className={`${refundButton} bg-emerald-400/15 text-emerald-100`}
+              >
+                Kredit {idr(line.amount)} ke Saldo Belanja
+              </button>
+            )}
           </>} />
           {(estimate.lines.some(line => line.amount != null) || activeShare) && <div className="mt-5 flex flex-wrap gap-2">
             {estimate.lines.some(line => line.amount != null) && <button className={refundButton} disabled={busy || !selected.length} onClick={() => void adminRequest("share", invoice, { items: selected })}><Link2 size={16} aria-hidden />{activeShare ? "Ganti Link" : "Buat Link Bagikan"}</button>}

@@ -478,7 +478,7 @@ export function reconcileSekalipayGatewayPayment(orderCode?: string, db: Databas
     const event = await db.queryFirst("SELECT id,status,provider,order_code,amount FROM dana_webhook_events WHERE event_key=?", eventKey);
     if (!event || event.provider !== "sekalipay_gateway" || event.order_code !== orderCode || event.amount !== tx.payable_amount) return review("sekalipay_gateway_event_mismatch_manual_review");
     if (event.status === "matched") return review("sekalipay_gateway_event_mismatch_manual_review");
-    const changed = await transitionPendingPaymentToPaid(orderCode, paidAt, tx.order_kind === "pedia" || tx.order_kind === "games" ? null : {
+    const changed = await transitionPendingPaymentToPaid(orderCode, paidAt, ["pedia", "games", "wallet_topup"].includes(String(tx.order_kind)) ? null : {
       variantId: tx.variant_id == null ? null : Number(tx.variant_id), inventoryId: null, salesChannel: String(tx.sales_channel),
     }, { id: Number(event.id) }, { paymentMethod: "sekalipay_gateway", eventMode: "gateway" }, db.d1);
     if (!changed) {

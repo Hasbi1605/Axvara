@@ -75,6 +75,7 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
     LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
     LEFT JOIN (SELECT order_code,MAX(reviewed_at) reviewed_at FROM payment_proofs
       WHERE status='approved' GROUP BY order_code) pp ON pp.order_code=o.code WHERE o.status='lunas'
+      AND COALESCE(o.order_kind,'apps')!='wallet_topup'
       ${range ? `AND date(${revenuePaidAtWibSql("o")}) BETWEEN '${range.from}' AND '${range.to}'` : ""}
   ), lines AS (
     SELECT o.code, o.amount, o.merchant_amount, o.order_credit, o.payment_fee, o.unique_bonus, o.order_kind, o.paid_wib, o.sales_channel,

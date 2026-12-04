@@ -32,6 +32,7 @@ const TERMINAL_NOTICE_DUE = `b.access_attempts < 5
   AND (b.access_retry_at IS NULL OR datetime(b.access_retry_at) <= datetime('now'))
   AND (b.status='failed' OR (b.status='sending' AND julianday(b.updated_at) <= julianday('now','-10 minutes')))`;
 const NEW_RAIL_TERMINAL_NOTICE_WHERE = `(o.sales_channel='telegram' AND COALESCE(o.telegram_chat_id,'')!=''
+  AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND o.status IN ('kadaluarsa','dibatalkan') AND COALESCE(o.payment_status,'')!='paid'
   AND julianday(o.expires_at)>julianday('now','-1 day')
   AND (pt.provider IN ('nowpayments','sekalipay_gateway')
@@ -45,6 +46,7 @@ const NEW_RAIL_TERMINAL_NOTICE_WHERE = `(o.sales_channel='telegram' AND COALESCE
  * payment_transactions pt`): QRIS branches need a TX row, the new-rail branch
  * also covers terminal orders that never got one. */
 export const QRIS_EXPIRY_NOTICE_WHERE = `((pt.provider='gopay'
+  AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND o.sales_channel IN ('telegram','web')
   AND CASE o.sales_channel
         WHEN 'web' THEN TRIM(COALESCE(o.customer_email,''))!=''

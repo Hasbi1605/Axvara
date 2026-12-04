@@ -512,7 +512,7 @@ export async function reissueGopayQrisInvoice(orderCode: string): Promise<QrisRe
              SELECT 1 FROM orders o
              JOIN payment_transactions pt ON pt.order_code=o.code AND pt.provider=?
              WHERE o.code=? AND o.status='pending' AND o.payment_status IN ('unpaid','pending')
-               AND o.sales_channel!='whatsapp' AND o.qris_reissue_count=? AND o.qris_reissue_count<? AND pt.status='pending'
+               AND o.sales_channel!='whatsapp' AND COALESCE(o.order_kind,'apps')!='wallet_topup' AND o.qris_reissue_count=? AND o.qris_reissue_count<? AND pt.status='pending'
                AND (o.expires_at IS NULL OR julianday(o.expires_at)>julianday('now'))
                AND julianday(pt.expires_at)<=julianday('now')
                AND NOT EXISTS (

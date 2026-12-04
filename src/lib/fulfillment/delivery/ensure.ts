@@ -41,7 +41,7 @@ export async function ensureFulfillmentForPaidOrder(
   if (!order) return false;
   // Pedia/Games never use the Market fulfillment outbox. Already-existing
   // false jobs/items are ignored safely elsewhere; never create new ones here.
-  if (["pedia", "games"].includes(String(order.order_kind))) return false;
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) return false;
   if (deadlineMs !== undefined && Date.now() >= deadlineMs) return false;
 
   // Buyer payment acknowledgement must not depend on AUTO_FULFILLMENT_ENABLED.

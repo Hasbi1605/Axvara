@@ -36,9 +36,9 @@ function privateJson(body: unknown, init?: Parameters<typeof NextResponse.json>[
 async function orderReady(code: string) {
   const db = createDatabaseAccess();
   const order = await db
-    .queryFirst(`SELECT code, quote_id, customer_wa, customer_email, status, payment_status, buyer_access_version,buyer_access_format, locale FROM orders WHERE code=?`, code)
+    .queryFirst(`SELECT code, order_kind, quote_id, customer_wa, customer_email, status, payment_status, buyer_access_version,buyer_access_format, locale FROM orders WHERE code=?`, code)
     .catch(() => null);
-  if (!order) return { error: "not_found" as const, status: 404 };
+  if (!order || String(order.order_kind || "apps") === "wallet_topup") return { error: "not_found" as const, status: 404 };
   if (String(order.status) !== "lunas" || String(order.payment_status) !== "paid") {
     return { error: "not_paid" as const, status: 403 };
   }

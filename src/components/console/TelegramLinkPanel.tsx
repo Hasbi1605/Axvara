@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { GhostLink, Panel } from "./ui";
 
@@ -12,31 +13,54 @@ const send = (request: string, action: "preview" | "approve", signal?: AbortSign
 
 export function TelegramLinkPanel({ request }: { request: string }) {
   const { t } = useConsolePreferences();
+  const router = useRouter();
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const tokenRef = useRef(request);
+  const mountedRef = useRef(true);
   const [step,setStep] = useState<Step>({ state: "loading" });
   const [busy,setBusy] = useState(false);
   const [retry,setRetry] = useState(0);
+
   useEffect(() => {
-    if (!/^[0-9a-f]{48}$/.test(request)) { setStep({state:"expired"}); return; }
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (request) tokenRef.current = request;
+    const activeToken = tokenRef.current;
+    // Immediately scrub secret invitation token from address bar & browser history.
+    if (typeof window !== "undefined" && window.location.search) {
+      window.history.replaceState(null, "", "/akun/telegram");
+    }
+    if (!/^[0-9a-f]{48}$/.test(activeToken)) { setStep({state:"expired"}); return; }
     const controller = new AbortController();
     setStep({state:"loading"});
     void (async () => {
       try {
-        const res = await send(request,"preview",controller.signal);
-        if (!res.ok) { if (!controller.signal.aborted) setStep({ state: res.status===409 ? "expired" : "error" }); return; }
+        const res = await send(activeToken,"preview",controller.signal);
+        if (controller.signal.aborted) return;
+        if (res.status === 401) { routerRef.current.replace("/masuk?redirect_url=%2Fakun%2Ftelegram"); return; }
+        if (!res.ok) { setStep({ state: res.status===409 ? "expired" : "error" }); return; }
         const { telegram, buyerEmail } = await res.json();
         if (!controller.signal.aborted) setStep({ state:"review", account:buyerEmail, telegram: telegram.username ? `@${telegram.username} (ID ${telegram.id})` : `ID ${telegram.id}` });
       } catch { if (!controller.signal.aborted) setStep({state:"error"}); }
     })();
     return () => controller.abort();
-  }, [request,retry]);
+  }, [request, retry]);
+
   async function approve() {
     setBusy(true);
     try {
-      const res = await send(request,"approve");
+      const res = await send(tokenRef.current,"approve");
+      if (!mountedRef.current) return;
+      if (res.status === 401) { routerRef.current.replace("/masuk?redirect_url=%2Fakun%2Ftelegram"); return; }
       if (!res.ok) { setStep({state:res.status===409 ? "expired" : "error"}); return; }
       const {url,command} = await res.json();
-      setStep({state:"confirm", url, command});
-    } catch { setStep({state:"error"}); } finally { setBusy(false); }
+      if (mountedRef.current) setStep({state:"confirm", url, command});
+    } catch { if (mountedRef.current) setStep({state:"error"}); }
+    finally { if (mountedRef.current) setBusy(false); }
   }
   return <Panel labelledBy="telegram-title" className="max-w-xl space-y-4">
     <h1 id="telegram-title" className="font-display text-2xl font-semibold">{t("Hubungkan Telegram", "Link Telegram")}</h1>

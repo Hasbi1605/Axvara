@@ -48,8 +48,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "Kode pesanan tidak valid" }, { status: 400 });
   }
 
-  const order = await queryFirst("SELECT code,customer_wa,customer_email,buyer_access_version,buyer_access_format FROM orders WHERE code=?", orderCode);
+  const order = await queryFirst("SELECT code,order_kind,customer_wa,customer_email,buyer_access_version,buyer_access_format FROM orders WHERE code=?", orderCode);
   if (order) {
+    if (String(order.order_kind || "apps") === "wallet_topup") {
+      return NextResponse.json({ error: "Pesanan tidak ditemukan." }, { status: 404 });
+    }
     const accessFailure = await newOrderAccessFailure(request, order);
     if (accessFailure) return accessFailure;
   }

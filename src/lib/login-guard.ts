@@ -12,7 +12,12 @@ export async function loginClientHash(ip: string): Promise<string> {
   return securitySubject("login", canonical || "unknown");
 }
 
-export async function admitLogin(db: DatabaseAccess, hash: string, now = Date.now()) {
+export async function admitLogin(
+  db: DatabaseAccess,
+  hash: string,
+  now = Date.now(),
+  maxAttempts = LOGIN_ATTEMPTS,
+) {
   if (!db.d1) return { allowed: process.env.NODE_ENV !== "production", unavailable: process.env.NODE_ENV === "production", window: Math.floor(now / LOGIN_WINDOW_MS), retryAfter: 60 };
   const window = Math.floor(now / LOGIN_WINDOW_MS);
   const retryAfter = Math.max(1, Math.ceil(((window + 1) * LOGIN_WINDOW_MS - now) / 1000));
@@ -21,7 +26,7 @@ export async function admitLogin(db: DatabaseAccess, hash: string, now = Date.no
       ON CONFLICT(client_hash) DO UPDATE SET
         window_id=MAX(security_auth_attempts.window_id,excluded.window_id),
         attempts=CASE WHEN security_auth_attempts.window_id>=excluded.window_id THEN security_auth_attempts.attempts+1 ELSE 1 END
-      WHERE security_auth_attempts.window_id<excluded.window_id OR security_auth_attempts.attempts<?`, hash, window, LOGIN_ATTEMPTS);
+      WHERE security_auth_attempts.window_id<excluded.window_id OR security_auth_attempts.attempts<?`, hash, window, maxAttempts);
     if (result.changes !== 0 && result.changes !== 1) throw new Error("missing_admission_result");
     return { allowed: result.changes === 1, unavailable: false, window, retryAfter };
   } catch { return { allowed: false, unavailable: true, window, retryAfter: 60 }; }

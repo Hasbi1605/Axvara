@@ -8,17 +8,17 @@ import { ConsolePreferences } from "@/components/console/ConsolePreferences";
 import type { AuthAdapter } from "@/lib/console/auth-adapter";
 
 const mockParams = vi.hoisted(() => ({ search: "" }));
-const authState = vi.hoisted(() => ({clerkEnabled:false}));
+const authState = vi.hoisted(() => ({ clerkEnabled: false }));
 const clerkComponents = vi.hoisted(() => ({ signIn: vi.fn(), signUp: vi.fn() }));
-vi.mock("@/components/console/ClerkRuntimeContext",()=>({useBuyerAuth:()=>authState}));
-vi.mock("@clerk/nextjs",()=>({
-  SignIn:(p:{signUpUrl:string})=>{
+vi.mock("@/components/console/ClerkRuntimeContext", () => ({ useBuyerAuth: () => authState }));
+vi.mock("@clerk/nextjs", () => ({
+  SignIn: (p: { signUpUrl: string; forceRedirectUrl: string }) => {
     clerkComponents.signIn(p);
     return <a href={p.signUpUrl}>Sign up fixture</a>;
   },
-  SignUp:(p:{fallbackRedirectUrl:string})=>{
+  SignUp: (p: { forceRedirectUrl: string }) => {
     clerkComponents.signUp(p);
-    return <a href={p.fallbackRedirectUrl}>Continue fixture</a>;
+    return <a href={p.forceRedirectUrl}>Continue fixture</a>;
   },
 }));
 
@@ -29,10 +29,11 @@ vi.mock("next/navigation", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
   mockParams.search = "";
-  authState.clerkEnabled=false;
+  authState.clerkEnabled = false;
   clerkComponents.signIn.mockClear();
   clerkComponents.signUp.mockClear();
 });
@@ -95,6 +96,16 @@ function makeSecurityMockAdapter(overrides?: Partial<AuthAdapter>): AuthAdapter 
       hasPin = true;
       return { kind: "authenticated" };
     }),
+    resetPin: vi.fn<AuthAdapter["resetPin"]>(async (newPin: string, confirmEmail: string) => {
+      if (confirmEmail.toLowerCase() !== "ayu@example.com") {
+        return { kind: "error", reason: "email_mismatch" };
+      }
+      if (newPin === "123456") return { kind: "error", reason: "weak_pin" };
+      hasPin = true;
+      return { kind: "authenticated" };
+    }),
+    claimOrder: vi.fn<AuthAdapter["claimOrder"]>(async (code: string) => ({ kind: "ok", code })),
+    deleteAccount: vi.fn<AuthAdapter["deleteAccount"]>(async () => ({ kind: "ok" })),
     updateProfile: vi.fn<AuthAdapter["updateProfile"]>(async (patch) => ({
       kind: "ok",
       user: {
@@ -119,7 +130,11 @@ function makeSecurityMockAdapter(overrides?: Partial<AuthAdapter>): AuthAdapter 
 }
 
 describe("console security & clerk session view", () => {
-  it("displays Clerk sign-in protection, validates Transaction PIN with currentPin, revokes sessions, unlinks Telegram, and toggles notifications", async () => {
+  it("displays Clerk sign-in protection, validates & resets Transaction PIN, revokes sessions, and toggles notifications", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ shopping: 0, affiliate: 0, linked: false, history: [] })),
+    );
     const adapter = makeSecurityMockAdapter();
     wrap(<ConsoleSecurityView adapter={adapter} />);
 
@@ -141,30 +156,48 @@ describe("console security & clerk session view", () => {
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Simpan PIN" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ubah PIN Transaksi" })).toBeNull());
 
+    // Forgot PIN / Reset PIN flow
+    fireEvent.click(screen.getByRole("button", { name: /Lupa PIN/ }));
+    const resetDialog = screen.getByRole("dialog", { name: "Reset PIN Transaksi" });
+    fireEvent.change(within(resetDialog).getByLabelText("Konfirmasi email akun"), { target: { value: "wrong@example.com" } });
+    fireEvent.change(within(resetDialog).getByLabelText("PIN baru (6 angka)"), { target: { value: "482913" } });
+    fireEvent.change(within(resetDialog).getByLabelText("Ulangi PIN baru"), { target: { value: "482913" } });
+    fireEvent.click(within(resetDialog).getByRole("button", { name: "Reset PIN" }));
+    expect(await within(resetDialog).findByText(/Email konfirmasi tidak cocok/)).toBeTruthy();
+
+    fireEvent.change(within(resetDialog).getByLabelText("Konfirmasi email akun"), { target: { value: "ayu@example.com" } });
+    fireEvent.click(within(resetDialog).getByRole("button", { name: "Reset PIN" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reset PIN Transaksi" })).toBeNull());
+
     // Revoke other Clerk session
     fireEvent.click(screen.getByRole("button", { name: "Keluarkan" }));
     await waitFor(() => expect(screen.queryByText("Safari · Mobile")).toBeNull());
 
-    // Notification switches
+    // Notification switches (awaited with server persistence)
     const ordersSwitch = screen.getByRole("switch", { name: "Pesanan & pengiriman" });
     expect(ordersSwitch.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(ordersSwitch);
-    expect(ordersSwitch.getAttribute("aria-checked")).toBe("false");
+    await waitFor(() => expect(ordersSwitch.getAttribute("aria-checked")).toBe("false"));
     expect(screen.getByRole("switch", { name: "Peringatan keamanan" }).hasAttribute("disabled")).toBe(true);
 
     // Security cannot change wallet ownership in browser storage.
-    expect(screen.queryByRole("button", {name:"Putuskan tautan"})).toBeNull();
-    expect(screen.getByRole("link", {name:"Lihat Wallet"}).getAttribute("href")).toBe("/akun/saldo");
+    expect(screen.queryByRole("button", { name: "Putuskan tautan" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Lihat Wallet" }).getAttribute("href")).toBe("/akun/saldo");
   });
 
-  it("preserves the private wallet invitation when switching from Clerk sign-in to sign-up",()=>{
-    authState.clerkEnabled=true;
-    const target="/akun/telegram?request="+"a".repeat(48);
-    mockParams.search=new URLSearchParams({redirect_url:target}).toString();
-    const ui=wrap(<DualAuthView mode="masuk"/>);
-    const url=new URL(screen.getByText("Sign up fixture").getAttribute("href")!,"http://localhost");
-    expect(url.pathname).toBe("/daftar");mockParams.search=url.search;
-    ui.rerender(<ConsolePreferences><DualAuthView mode="daftar"/></ConsolePreferences>);
+  it("preserves the private wallet invitation via forceRedirectUrl when switching from Clerk sign-in to sign-up", () => {
+    authState.clerkEnabled = true;
+    const target = "/akun/telegram?request=" + "a".repeat(48);
+    mockParams.search = new URLSearchParams({ redirect_url: target }).toString();
+    const ui = wrap(<DualAuthView mode="masuk" />);
+    const url = new URL(screen.getByText("Sign up fixture").getAttribute("href")!, "http://localhost");
+    expect(url.pathname).toBe("/daftar");
+    mockParams.search = url.search;
+    ui.rerender(
+      <ConsolePreferences>
+        <DualAuthView mode="daftar" />
+      </ConsolePreferences>,
+    );
     expect(screen.getByText("Continue fixture").getAttribute("href")).toBe(target);
   });
 
@@ -174,37 +207,41 @@ describe("console security & clerk session view", () => {
   ] as const)("applies the AXVARA divider style to Clerk on /%s", (mode, component) => {
     authState.clerkEnabled = true;
     wrap(<DualAuthView mode={mode} />);
-    expect(component).toHaveBeenCalledWith(expect.objectContaining({
-      appearance: expect.objectContaining({
-        elements: expect.objectContaining({ dividerLine: authFormStyles.dividerLine }),
+    expect(component).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forceRedirectUrl: "/akun",
+        appearance: expect.objectContaining({
+          elements: expect.objectContaining({ dividerLine: authFormStyles.dividerLine }),
+        }),
       }),
-    }));
+    );
   });
 
-  it("renders DualAuthView with AXVARA mascot showcase, referral pill, and unconfigured Clerk fallback", () => {
+  it("renders DualAuthView with AXVARA mascot showcase, referral pill, and sanitized fallback without leaking env names", () => {
     mockParams.search = "ref=TERRY26";
     wrap(<DualAuthView mode="daftar" />);
 
     expect(screen.getByRole("heading", { name: "Buat akun AXVARA" })).toBeTruthy();
-    const poster = screen.getByRole("complementary", {name:"Koleksi AXVARA"});
+    const poster = screen.getByRole("complementary", { name: "Koleksi AXVARA" });
     expect(poster.querySelector('img[src="/console/axvara-mascot-affiliate.webp"]')).toBeTruthy();
     const strips = [...poster.querySelectorAll("[data-strip]")];
-    expect(strips.map(el => el.getAttribute("data-strip"))).toEqual(["Apps", "Social", "Games", "Tools", "Pedia"]);
+    expect(strips.map((el) => el.getAttribute("data-strip"))).toEqual(["Apps", "Social", "Games", "Tools", "Pedia"]);
     for (const strip of strips) {
-      const cycles = [...strip.firstElementChild!.children].map(cycle =>
-        [...cycle.querySelectorAll("img")].map(img => img.getAttribute("src")),
+      const cycles = [...strip.firstElementChild!.children].map((cycle) =>
+        [...cycle.querySelectorAll("img")].map((img) => img.getAttribute("src")),
       );
       expect(cycles).toHaveLength(3);
       expect(new Set(cycles[0]).size).toBe(8);
       expect(cycles[1]).toEqual(cycles[0]);
       expect(cycles[2]).toEqual(cycles[0]);
     }
-    fireEvent.click(screen.getByRole("button", {name:"Jeda animasi koleksi"}));
+    fireEvent.click(screen.getByRole("button", { name: "Jeda animasi koleksi" }));
     expect(poster.getAttribute("data-paused")).toBe("true");
-    fireEvent.click(screen.getByRole("button", {name:"Putar animasi koleksi"}));
+    fireEvent.click(screen.getByRole("button", { name: "Putar animasi koleksi" }));
     expect(poster.getAttribute("data-paused")).toBe("false");
     expect(screen.getByRole("status").textContent).toContain("Kode referral TERRY26 diterapkan otomatis");
-    expect(screen.getByText("Autentikasi Clerk belum dikonfigurasi")).toBeTruthy();
+    expect(screen.getByText("Layanan akun sedang tidak tersedia")).toBeTruthy();
+    expect(screen.queryByText(/CLERK_SECRET_KEY|NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY/)).toBeNull();
     expect(screen.getByRole("link", { name: /Kembali ke toko/ }).getAttribute("href")).toBe("/");
   });
 });

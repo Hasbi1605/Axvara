@@ -55,7 +55,7 @@ async function ownedOrder(chatId: number, orderCode: string, fromUserId: number)
             pt.requested_amount, pt.payable_amount, pt.qris_url, pt.expires_at AS invoice_expires_at,
             pt.provider AS payment_provider, pt.status AS transaction_status
      FROM orders o LEFT JOIN payment_transactions pt ON pt.order_code=o.code
-     WHERE o.code=? AND o.sales_channel='telegram' AND o.telegram_user_id=?`,
+     WHERE o.code=? AND o.sales_channel='telegram' AND o.telegram_user_id=? AND COALESCE(o.order_kind,'apps')!='wallet_topup'`,
     String(orderCode || "").toUpperCase(), String(fromUserId),
   );
 }
@@ -831,7 +831,7 @@ export async function handleMyOrdersPaged(
        FROM orders o
        LEFT JOIN games_order_items gi ON gi.order_code=o.code
        LEFT JOIN pedia_order_items pi ON pi.order_code=o.code
-       WHERE o.sales_channel='telegram' AND o.telegram_user_id=?`,
+       WHERE o.sales_channel='telegram' AND o.telegram_user_id=? AND COALESCE(o.order_kind,'apps')!='wallet_topup'`,
       userId,
     ));
     const row = (countRows[0] ?? {}) as Record<string, unknown>;
@@ -861,7 +861,7 @@ export async function handleMyOrdersPaged(
          LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
          LEFT JOIN pedia_order_items pi ON pi.order_code=o.code
          LEFT JOIN pedia_products pp ON pp.id=pi.product_id
-        WHERE o.sales_channel='telegram' AND o.telegram_user_id=? AND ${ORDER_TAB_SQL[activeTab]}
+        WHERE o.sales_channel='telegram' AND o.telegram_user_id=? AND COALESCE(o.order_kind,'apps')!='wallet_topup' AND ${ORDER_TAB_SQL[activeTab]}
         ORDER BY o.created_at DESC, o.code DESC
         LIMIT ? OFFSET ?`,
       userId, ORDERS_PAGE_SIZE, safePage * ORDERS_PAGE_SIZE,

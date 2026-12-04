@@ -32,6 +32,7 @@ export type BuyerPublicUser = {
   totpEnabled: boolean;
   imageUrl?: string;
   notifPrefs: BuyerNotifPrefs;
+  createdAt: string;
 };
 
 export type ClerkAccountFlags = {
@@ -58,6 +59,7 @@ export function publicUserView(
     totpEnabled: flags.totpEnabled,
     ...(flags.imageUrl ? { imageUrl: flags.imageUrl } : {}),
     notifPrefs: parseNotifPrefs(user.notif_prefs_json),
+    createdAt: user.created_at,
   };
 }
 
@@ -76,18 +78,29 @@ export function guardBuyerAccountApi(
     return jsonNoStore({ error: "not_found" }, 404);
   }
   if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const contentType = req.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.startsWith("application/json")) {
+      return jsonNoStore({ error: "invalid_format" }, 415);
+    }
     const origin = req.headers.get("origin");
     const host = req.headers.get("host");
+    const fetchSite = req.headers.get("sec-fetch-site");
+    if (process.env.NODE_ENV === "production" && !origin && !fetchSite) {
+      return jsonNoStore({ error: "cross_site_blocked" }, 403);
+    }
     if (origin && host) {
       try {
-        if (new URL(origin).host !== host) {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.host !== host) {
+          return jsonNoStore({ error: "cross_origin_blocked" }, 403);
+        }
+        if (process.env.NODE_ENV === "production" && parsedOrigin.protocol !== "https:") {
           return jsonNoStore({ error: "cross_origin_blocked" }, 403);
         }
       } catch {
         return jsonNoStore({ error: "invalid_origin" }, 403);
       }
     }
-    const fetchSite = req.headers.get("sec-fetch-site");
     if (fetchSite && !["same-origin", "none"].includes(fetchSite)) {
       return jsonNoStore({ error: "cross_site_blocked" }, 403);
     }
@@ -108,11 +121,12 @@ export async function admitBuyerAuthAttempt(
   db: DatabaseAccess,
   domain: string,
   subject: string,
+  maxAttempts?: number,
 ): Promise<NextResponse | null> {
   if (!db.d1) return null;
   try {
     const hash = await securitySubject(`buyer-${domain}`, subject);
-    const admission = await admitLogin(db, hash);
+    const admission = await admitLogin(db, hash, Date.now(), maxAttempts);
     if (!admission.allowed) {
       return NextResponse.json(
         {
@@ -195,9 +209,12 @@ export async function requireClerkBuyer(req: NextRequest): Promise<
     return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
   }
 
+  const verifiedEmails = (clerkUser.emailAddresses ?? []).filter(
+    (e) => !e.verification || e.verification.status === "verified",
+  );
   const primaryEmail =
-    clerkUser.emailAddresses?.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ??
-    clerkUser.emailAddresses?.[0]?.emailAddress ??
+    verifiedEmails.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ??
+    verifiedEmails[0]?.emailAddress ??
     "";
   const displayName =
     [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ").trim() || undefined;
@@ -223,6 +240,9 @@ export async function requireClerkBuyer(req: NextRequest): Promise<
     name: displayName,
     referredByCode: refCookie,
   });
+  if (user.id !== userId || user.deleted_at) {
+    return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
+  }
 
   return {
     ok: true,
@@ -233,4 +253,77 @@ export async function requireClerkBuyer(req: NextRequest): Promise<
     clearRefCookie: Boolean(refCookie),
     clerkFlags,
   };
+}
+
+/** Lightweight JWT-only auth check: zero Clerk Backend API calls when the buyer row already exists in D1. */
+export async function requireClerkBuyerId(req: NextRequest): Promise<
+  | {
+      ok: true;
+      db: DatabaseAccess;
+      store: BuyerProfileStore;
+      user: BuyerUserRecord;
+      userId: string;
+      sessionId: string;
+    }
+  | { ok: false; response: NextResponse }
+> {
+  if (!isClerkConfigured()) {
+    return {
+      ok: false,
+      response: jsonNoStore(
+        { error: process.env.NODE_ENV === "production" ? "service_unavailable" : "unauthorized" },
+        process.env.NODE_ENV === "production" ? 503 : 401,
+      ),
+    };
+  }
+  let userId: string | null = null;
+  let sessionId: string | null = null;
+  try {
+    const a = await auth();
+    userId = a.userId;
+    sessionId = a.sessionId;
+  } catch {
+    return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
+  }
+  if (!userId) {
+    return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
+  }
+  const db = createDatabaseAccess();
+  let store: BuyerProfileStore;
+  try {
+    store = getBuyerProfileStore(db);
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStore({ error: "Layanan akun sedang tidak tersedia." }, 503),
+    };
+  }
+  const existing = await store.findById(userId);
+  if (existing) {
+    if (existing.id !== userId || existing.deleted_at) {
+      return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
+    }
+    return { ok: true, db, store, user: existing, userId, sessionId: sessionId ?? "" };
+  }
+  const provisioned = await requireClerkBuyer(req);
+  if (!provisioned.ok) return provisioned;
+  return {
+    ok: true,
+    db: provisioned.db,
+    store: provisioned.store,
+    user: provisioned.user,
+    userId: provisioned.user.id,
+    sessionId: provisioned.sessionId,
+  };
+}
+
+/** Best-effort optional buyer ID for guest-compatible checkouts. Never throws or blocks guests. */
+export async function getOptionalClerkBuyerId(): Promise<string | null> {
+  if (!isBuyerAccountEnabled() || !isClerkConfigured()) return null;
+  try {
+    const { userId } = await auth();
+    return userId || null;
+  } catch {
+    return null;
+  }
 }

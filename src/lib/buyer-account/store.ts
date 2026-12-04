@@ -21,6 +21,7 @@ export type BuyerUserRecord = {
   pin_failed_attempts: number;
   pin_locked_until: string | null;
   notif_prefs_json: string;
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -35,20 +36,21 @@ export type BuyerSessionPublic = {
 
 interface AccountBackend {
   findUserById(id: string): Promise<BuyerUserRecord | null>;
-  findUserByEmail(email: string): Promise<BuyerUserRecord | null>;
   insertUser(user: BuyerUserRecord): Promise<void>;
   updateUserIdentityEmail(userId: string, email: string, nowIso: string): Promise<void>;
-  updatePinFailure(
+  recordPinFailureAtomic(
     userId: string,
-    failedAttempts: number,
-    lockedUntilIso: string | null,
     nowIso: string,
+    lockUntilIso: string,
+    maxFailures: number,
   ): Promise<void>;
-  savePinHash(userId: string, pinHash: string, nowIso: string): Promise<void>;
+  resetPinFailures(userId: string, nowIso: string): Promise<void>;
+  savePinHash(userId: string, pinHash: string | null, nowIso: string): Promise<void>;
   updateUserProfile(
     userId: string,
     params: { name: string; whatsapp: string; notifPrefsJson: string; nowIso: string },
   ): Promise<void>;
+  anonymizeOrDeleteUser(userId: string, nowIso: string): Promise<void>;
 }
 
 function asIso(ms: number): string {
@@ -115,6 +117,7 @@ function mapUserRow(row: Record<string, unknown> | null): BuyerUserRecord | null
     pin_failed_attempts: Number(row.pin_failed_attempts ?? 0),
     pin_locked_until: row.pin_locked_until == null ? null : String(row.pin_locked_until),
     notif_prefs_json: String(row.notif_prefs_json ?? '{"orders":true,"topup":true,"affiliate":true}'),
+    deleted_at: row.deleted_at == null ? null : String(row.deleted_at),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };
@@ -126,15 +129,12 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
     async findUserById(id) {
       return mapUserRow(await db.queryFirst("SELECT * FROM buyer_users WHERE id=?", id));
     },
-    async findUserByEmail(email) {
-      return mapUserRow(await db.queryFirst("SELECT * FROM buyer_users WHERE email=?", email));
-    },
     async insertUser(user) {
       await db.execRun(
         `INSERT INTO buyer_users
          (id,email,name,whatsapp,referral_code,referred_by_code,pin_hash,
-          pin_failed_attempts,pin_locked_until,notif_prefs_json,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          pin_failed_attempts,pin_locked_until,notif_prefs_json,deleted_at,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         user.id,
         user.email,
         user.name,
@@ -145,6 +145,7 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         user.pin_failed_attempts,
         user.pin_locked_until,
         user.notif_prefs_json,
+        user.deleted_at,
         user.created_at,
         user.updated_at,
       );
@@ -157,11 +158,31 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         userId,
       );
     },
-    async updatePinFailure(userId, failedAttempts, lockedUntilIso, nowIso) {
+    async recordPinFailureAtomic(userId, nowIso, lockUntilIso, maxFailures) {
       await db.execRun(
-        `UPDATE buyer_users SET pin_failed_attempts=?, pin_locked_until=?, updated_at=? WHERE id=?`,
-        failedAttempts,
-        lockedUntilIso,
+        `UPDATE buyer_users
+         SET pin_failed_attempts = CASE
+               WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ? THEN 1
+               ELSE pin_failed_attempts + 1
+             END,
+             pin_locked_until = CASE
+               WHEN (CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ? THEN 1 ELSE pin_failed_attempts + 1 END) >= ?
+               THEN ?
+               ELSE NULL
+             END,
+             updated_at = ?
+         WHERE id = ?`,
+        nowIso,
+        nowIso,
+        maxFailures,
+        lockUntilIso,
+        nowIso,
+        userId,
+      );
+    },
+    async resetPinFailures(userId, nowIso) {
+      await db.execRun(
+        `UPDATE buyer_users SET pin_failed_attempts=0, pin_locked_until=NULL, updated_at=? WHERE id=? AND (pin_failed_attempts>0 OR pin_locked_until IS NOT NULL)`,
         nowIso,
         userId,
       );
@@ -183,6 +204,23 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         nowIso,
         userId,
       );
+    },
+    async anonymizeOrDeleteUser(userId, nowIso) {
+      const hasWallet = await db.queryFirst("SELECT id FROM wallet_accounts WHERE buyer_id=? LIMIT 1", userId);
+      if (hasWallet) {
+        await db.execRun(
+          `UPDATE buyer_users
+           SET email=?, name='Akun Dihapus', whatsapp='', pin_hash=NULL,
+               pin_failed_attempts=0, pin_locked_until=NULL, deleted_at=?, updated_at=?
+           WHERE id=?`,
+          `deleted+${userId}@deleted.axvara.invalid`,
+          nowIso,
+          nowIso,
+          userId,
+        );
+      } else {
+        await db.execRun("DELETE FROM buyer_users WHERE id=?", userId);
+      }
     },
   };
 }
@@ -212,17 +250,10 @@ function createDevMemoryBackend(): AccountBackend {
       const u = getDevState().users.get(id);
       return u ? { ...u } : null;
     },
-    async findUserByEmail(email) {
-      for (const u of getDevState().users.values()) {
-        if (u.email === email) return { ...u };
-      }
-      return null;
-    },
     async insertUser(user) {
       const state = getDevState();
       for (const existing of state.users.values()) {
         if (existing.id === user.id) throw new Error("UNIQUE constraint failed: buyer_users.id");
-        if (existing.email === user.email) throw new Error("UNIQUE constraint failed: buyer_users.email");
         if (existing.referral_code === user.referral_code) throw new Error("UNIQUE constraint failed: buyer_users.referral_code");
       }
       state.users.set(user.id, { ...user });
@@ -233,11 +264,20 @@ function createDevMemoryBackend(): AccountBackend {
       u.email = email;
       u.updated_at = nowIso;
     },
-    async updatePinFailure(userId, failedAttempts, lockedUntilIso, nowIso) {
+    async recordPinFailureAtomic(userId, nowIso, lockUntilIso, maxFailures) {
       const u = getDevState().users.get(userId);
       if (!u) return;
-      u.pin_failed_attempts = failedAttempts;
-      u.pin_locked_until = lockedUntilIso;
+      const expired = Boolean(u.pin_locked_until && u.pin_locked_until <= nowIso);
+      const next = expired ? 1 : u.pin_failed_attempts + 1;
+      u.pin_failed_attempts = next;
+      u.pin_locked_until = next >= maxFailures ? lockUntilIso : null;
+      u.updated_at = nowIso;
+    },
+    async resetPinFailures(userId, nowIso) {
+      const u = getDevState().users.get(userId);
+      if (!u) return;
+      u.pin_failed_attempts = 0;
+      u.pin_locked_until = null;
       u.updated_at = nowIso;
     },
     async savePinHash(userId, pinHash, nowIso) {
@@ -256,11 +296,18 @@ function createDevMemoryBackend(): AccountBackend {
       u.notif_prefs_json = notifPrefsJson;
       u.updated_at = nowIso;
     },
+    async anonymizeOrDeleteUser(userId) {
+      getDevState().users.delete(userId);
+    },
   };
 }
 
 export class BuyerProfileStore {
   constructor(private readonly backend: AccountBackend) {}
+
+  async findById(userId: string): Promise<BuyerUserRecord | null> {
+    return this.backend.findUserById(userId);
+  }
 
   async ensureUserFromClerk(params: {
     clerkUserId: string;
@@ -275,11 +322,8 @@ export class BuyerProfileStore {
     const existing = await this.backend.findUserById(params.clerkUserId);
     if (existing) {
       if (email && existing.email !== email) {
-        const collision = await this.backend.findUserByEmail(email);
-        if (!collision || collision.id === existing.id) {
-          await this.backend.updateUserIdentityEmail(existing.id, email, nowIso);
-          return (await this.backend.findUserById(existing.id)) ?? existing;
-        }
+        await this.backend.updateUserIdentityEmail(existing.id, email, nowIso);
+        return (await this.backend.findUserById(existing.id)) ?? existing;
       }
       return existing;
     }
@@ -299,6 +343,7 @@ export class BuyerProfileStore {
         pin_failed_attempts: 0,
         pin_locked_until: null,
         notif_prefs_json: JSON.stringify({ orders: true, topup: true, affiliate: true }),
+        deleted_at: null,
         created_at: nowIso,
         updated_at: nowIso,
       };
@@ -310,11 +355,7 @@ export class BuyerProfileStore {
         if (msg.includes("referral_code") && attempt < 4) continue;
         if (msg.includes("buyer_users.id")) {
           const raced = await this.backend.findUserById(params.clerkUserId);
-          if (raced) return raced;
-        }
-        if (msg.includes("buyer_users.email") && email) {
-          const byEmail = await this.backend.findUserByEmail(email);
-          if (byEmail) return byEmail;
+          if (raced && raced.id === params.clerkUserId) return raced;
         }
         throw err;
       }
@@ -347,6 +388,38 @@ export class BuyerProfileStore {
     return (await this.backend.findUserById(params.user.id)) ?? params.user;
   }
 
+  async verifyPin(params: {
+    user: BuyerUserRecord;
+    pin: string | undefined;
+    nowMs?: number;
+  }): Promise<{ ok: true } | { ok: false; reason: "pin_required" | "invalid_pin" | "locked" }> {
+    const nowMs = params.nowMs ?? Date.now();
+    const nowIso = asIso(nowMs);
+    if (!params.user.pin_hash) return { ok: true };
+    if (isFutureIso(params.user.pin_locked_until, nowMs)) {
+      return { ok: false, reason: "locked" };
+    }
+    if (!params.pin || !/^\d{6}$/.test(params.pin)) {
+      return { ok: false, reason: "pin_required" };
+    }
+    const match = await verifyPassword(params.pin, params.user.pin_hash);
+    if (!match) {
+      await this.backend.recordPinFailureAtomic(
+        params.user.id,
+        nowIso,
+        asIso(nowMs + LOCKOUT_MS),
+        MAX_PIN_FAILURES,
+      );
+      const refreshed = await this.backend.findUserById(params.user.id);
+      if (refreshed && isFutureIso(refreshed.pin_locked_until, nowMs)) {
+        return { ok: false, reason: "locked" };
+      }
+      return { ok: false, reason: "invalid_pin" };
+    }
+    await this.backend.resetPinFailures(params.user.id, nowIso);
+    return { ok: true };
+  }
+
   async updatePin(params: {
     user: BuyerUserRecord;
     currentPin?: string;
@@ -368,19 +441,44 @@ export class BuyerProfileStore {
       }
       const match = await verifyPassword(params.currentPin, params.user.pin_hash);
       if (!match) {
-        const baseFails =
-          params.user.pin_locked_until && !isFutureIso(params.user.pin_locked_until, nowMs)
-            ? 0
-            : params.user.pin_failed_attempts;
-        const nextFails = baseFails + 1;
-        const lockUntil = nextFails >= MAX_PIN_FAILURES ? asIso(nowMs + LOCKOUT_MS) : null;
-        await this.backend.updatePinFailure(params.user.id, nextFails, lockUntil, nowIso);
-        return { ok: false, reason: lockUntil ? "locked" : "invalid_current_pin" };
+        await this.backend.recordPinFailureAtomic(
+          params.user.id,
+          nowIso,
+          asIso(nowMs + LOCKOUT_MS),
+          MAX_PIN_FAILURES,
+        );
+        const refreshed = await this.backend.findUserById(params.user.id);
+        return {
+          ok: false,
+          reason: refreshed && isFutureIso(refreshed.pin_locked_until, nowMs)
+            ? "locked"
+            : "invalid_current_pin",
+        };
       }
     }
     const nextHash = await hashPasswordPbkdf2(params.newPin, crypto.randomUUID(), 100_000);
     await this.backend.savePinHash(params.user.id, nextHash, nowIso);
     return { ok: true };
+  }
+
+  async resetPin(params: {
+    userId: string;
+    newPin: string | null;
+    nowMs?: number;
+  }): Promise<{ ok: true } | { ok: false; reason: "weak_pin" }> {
+    const nowIso = asIso(params.nowMs ?? Date.now());
+    if (params.newPin === null) {
+      await this.backend.savePinHash(params.userId, null, nowIso);
+      return { ok: true };
+    }
+    if (isWeakPin(params.newPin)) return { ok: false, reason: "weak_pin" };
+    const nextHash = await hashPasswordPbkdf2(params.newPin, crypto.randomUUID(), 100_000);
+    await this.backend.savePinHash(params.userId, nextHash, nowIso);
+    return { ok: true };
+  }
+
+  async deleteAccount(userId: string, nowMs = Date.now()): Promise<void> {
+    await this.backend.anonymizeOrDeleteUser(userId, asIso(nowMs));
   }
 }
 

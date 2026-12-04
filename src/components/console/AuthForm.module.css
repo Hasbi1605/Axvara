@@ -1,11 +1,11 @@
 .page {
-  --paper: #fbfbfa; --ink: #202426; --rule: #cdd1d1;
+  --paper: var(--cx-canvas, #f4f2ee); --ink: #202426; --rule: #cdd1d1;
   --social: #edf2f4; --focus: #226e80;
   display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   min-height: 100dvh; padding: 12px; background: var(--paper); color: var(--ink);
 }
 :global(.console-root[data-theme="dark"]) .page {
-  --paper: #1b1e20; --ink: #f3f4f4; --rule: #50585c;
+  --paper: var(--cx-canvas, #121315); --ink: #f3f4f4; --rule: #50585c;
   --social: #2b343a; --focus: #98d9e4;
 }
 .form .social { min-height: 44px; border-radius: 10px; background: var(--social); color: var(--ink); border: 1px solid #77858d; box-shadow: none; transition: border-color .15s; }

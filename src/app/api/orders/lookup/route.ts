@@ -77,7 +77,7 @@ async function lookup(req: NextRequest) {
   // order tidak bisa di-oracle satu per satu (enumerasi).
   const notFound = orderAccessDenied;
 
-  if (!row) return notFound();
+  if (!row || (!adminView && String(row.order_kind || "apps") === "wallet_topup")) return notFound();
   if (!adminView) {
     const pin = parsed.data.access_code;
     const failure = await newOrderAccessFailure(req, row, pin ?? contactRaw, {

@@ -2,6 +2,8 @@ import type { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { hashShare, newShareToken, readEstimate, refundBody, refundNow, refundOrder, refundResponse, SHARE_SECONDS } from "@/lib/refund/server";
+import { creditWallet, type WalletIdentity } from "@/lib/wallet";
+import { recordSecurityEvent, securitySubject } from "@/lib/security-events";
 
 export const runtime = "edge";
 
@@ -49,6 +51,60 @@ export async function POST(req: NextRequest) {
         ON CONFLICT(order_code) DO UPDATE SET token_hash=excluded.token_hash,snapshot=excluded.snapshot,expires_at=excluded.expires_at`,
       await hashShare(token), JSON.stringify(snapshot), expires, order.code);
       return saved.changes ? refundResponse({ token, expires, activeShare: true }) : refundResponse({ error: "unavailable" }, 409);
+    }
+    if (action === "credit_wallet") {
+      const line = estimate.lines.find((entry) => entry.id === item);
+      if (!line || line.claim == null || line.status !== "ready" || line.amount == null || line.amount <= 0) {
+        return refundResponse({ error: "claim_required" }, 422);
+      }
+      if (!db.d1) return refundResponse({ error: "unavailable" }, 503);
+      const ownerRow = await db.queryFirst(
+        "SELECT buyer_user_id, telegram_user_id FROM orders WHERE code=?",
+        order.code,
+      );
+      let identity: WalletIdentity | null = null;
+      const buyerId = typeof ownerRow?.buyer_user_id === "string" && ownerRow.buyer_user_id.trim() ? ownerRow.buyer_user_id.trim() : null;
+      const tgId = ownerRow?.telegram_user_id != null && String(ownerRow.telegram_user_id).trim() ? String(ownerRow.telegram_user_id).trim() : null;
+      if (buyerId) {
+        const exists = await db.queryFirst("SELECT id FROM buyer_users WHERE id=? AND deleted_at IS NULL", buyerId);
+        if (exists) identity = { kind: "buyer", id: buyerId };
+      }
+      if (!identity && tgId) {
+        const linked = await db.queryFirst(
+          "SELECT wa.buyer_id FROM wallet_accounts wa JOIN buyer_users bu ON bu.id=wa.buyer_id WHERE wa.telegram_user_id=? AND bu.deleted_at IS NULL",
+          tgId,
+        );
+        if (linked?.buyer_id) {
+          identity = { kind: "buyer", id: String(linked.buyer_id) };
+        } else {
+          const tgUser = await db.queryFirst("SELECT user_id FROM telegram_users WHERE user_id=?", tgId);
+          if (tgUser) identity = { kind: "telegram", id: tgId, chatId: tgId };
+        }
+      }
+      if (!identity) return refundResponse({ error: "no_wallet_owner" }, 422);
+      const outcome = await creditWallet(db, {
+        identity,
+        wallet: "shopping",
+        amount: line.amount,
+        reason: "refund",
+        reference: String(order.code),
+        idempotencyKey: `wallet:refund:${String(order.code)}:${line.id}`,
+      });
+      await recordSecurityEvent(
+        "admin_authorized",
+        await securitySubject("admin-refund-wallet", `${String(order.code)}:${line.id}`),
+        "/api/admin/refund",
+        "POST",
+        db,
+      );
+      return refundResponse({
+        ok: true,
+        outcome,
+        creditedAmount: line.amount,
+        item: line.id,
+        ownerKind: identity.kind,
+        ownerId: identity.id,
+      });
     }
     return refundResponse({ error: "invalid" }, 400);
   } catch {

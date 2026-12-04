@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http-body";
+import { MAX_PIN_FAILURES } from "@/lib/buyer-account/config";
 import {
   admitBuyerAuthAttempt,
   guardBuyerAccountApi,
   jsonNoStore,
-  requireClerkBuyer,
+  requireClerkBuyerId,
 } from "@/lib/buyer-account/http";
 
 export const runtime = "edge";
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyer(req);
+  const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
   const body = await readJsonBody(req, 4_000);
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ ok: false, reason: "invalid_format" }, 400);
   }
 
-  const limited = await admitBuyerAuthAttempt(auth.db, "pin-write", auth.user.id);
+  const limited = await admitBuyerAuthAttempt(auth.db, "pin-write", auth.userId, MAX_PIN_FAILURES);
   if (limited) return limited;
 
   const res = await auth.store.updatePin({

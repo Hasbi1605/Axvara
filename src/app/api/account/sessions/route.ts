@@ -5,7 +5,7 @@ import { readJsonBody } from "@/lib/http-body";
 import {
   guardBuyerAccountApi,
   jsonNoStore,
-  requireClerkBuyer,
+  requireClerkBuyerId,
 } from "@/lib/buyer-account/http";
 import type { BuyerSessionPublic } from "@/lib/buyer-account/store";
 
@@ -70,15 +70,29 @@ function formatClerkSession(
 async function listOwnedActiveSessions(
   userId: string,
   currentSessionId: string,
+  maxPages = 1,
 ): Promise<BuyerSessionPublic[]> {
   const client = await clerkClient();
-  const list = await client.sessions.getSessionList({
-    userId,
-    status: "active",
-    limit: 20,
-  });
-  const rows = Array.isArray(list?.data) ? (list.data as ClerkSessionLike[]) : [];
-  return rows
+  const seen = new Set<string>();
+  const all: ClerkSessionLike[] = [];
+  const pageSize = maxPages > 1 ? 100 : 20;
+  for (let page = 0; page < maxPages; page++) {
+    const list = await client.sessions.getSessionList({
+      userId,
+      status: "active",
+      limit: pageSize,
+      ...(page > 0 ? { offset: page * pageSize } : {}),
+    });
+    const rows = Array.isArray(list?.data) ? (list.data as ClerkSessionLike[]) : [];
+    for (const row of rows) {
+      if (row.userId === userId && !seen.has(row.id)) {
+        seen.add(row.id);
+        all.push(row);
+      }
+    }
+    if (rows.length < pageSize) break;
+  }
+  return all
     .sort((a, b) => Number(b.lastActiveAt ?? 0) - Number(a.lastActiveAt ?? 0))
     .map((s) => formatClerkSession(s, currentSessionId));
 }
@@ -87,18 +101,22 @@ export async function GET(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:session");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyer(req);
+  const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
-  const sessions = await listOwnedActiveSessions(auth.user.id, auth.sessionId);
-  return jsonNoStore({ ok: true, sessions });
+  try {
+    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId);
+    return jsonNoStore({ ok: true, sessions });
+  } catch {
+    return jsonNoStore({ error: "service_unavailable" }, 503);
+  }
 }
 
 export async function DELETE(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyer(req);
+  const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
   const body = await readJsonBody(req, 4_000);
@@ -109,23 +127,33 @@ export async function DELETE(req: NextRequest) {
     return jsonNoStore({ error: "Permintaan pencabutan sesi tidak valid." }, 400);
   }
 
-  const client = await clerkClient();
-  const owned = await listOwnedActiveSessions(auth.user.id, auth.sessionId);
-  const ownedIds = new Set(owned.map((s) => s.id));
-
-  if ("revokeOthers" in parsed.data) {
-    for (const s of owned) {
-      if (!s.current) {
-        await client.sessions.revokeSession(s.id).catch(() => {});
+  try {
+    const client = await clerkClient();
+    if ("revokeOthers" in parsed.data) {
+      const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, 5);
+      for (const s of owned) {
+        if (!s.current) {
+          await client.sessions.revokeSession(s.id).catch(() => {});
+        }
+      }
+    } else if (parsed.data.sessionId !== auth.sessionId) {
+      const targetSessionId = parsed.data.sessionId;
+      let ownedMatch = false;
+      if (typeof client.sessions.getSession === "function") {
+        const target = await client.sessions.getSession(targetSessionId).catch(() => null) as ClerkSessionLike | null;
+        ownedMatch = Boolean(target && target.userId === auth.userId);
+      } else {
+        const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, 5);
+        ownedMatch = owned.some((s) => s.id === targetSessionId);
+      }
+      if (ownedMatch) {
+        await client.sessions.revokeSession(targetSessionId);
       }
     }
-  } else if (
-    parsed.data.sessionId !== auth.sessionId &&
-    ownedIds.has(parsed.data.sessionId)
-  ) {
-    await client.sessions.revokeSession(parsed.data.sessionId);
-  }
 
-  const sessions = await listOwnedActiveSessions(auth.user.id, auth.sessionId);
-  return jsonNoStore({ ok: true, sessions });
+    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId);
+    return jsonNoStore({ ok: true, sessions });
+  } catch {
+    return jsonNoStore({ error: "service_unavailable" }, 503);
+  }
 }

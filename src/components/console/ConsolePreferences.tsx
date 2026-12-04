@@ -2,9 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Moon, Sun } from "lucide-react";
-import { LOCALE_COOKIE, localeFromCookieHeader, preferenceCookie, type Locale } from "@/lib/i18n/locale";
+import {
+  LOCALE_COOKIE,
+  consoleThemeCookie,
+  consoleThemeFromCookieHeader,
+  localeFromCookieHeader,
+  preferenceCookie,
+  type ConsoleTheme,
+  type Locale,
+} from "@/lib/i18n/locale";
 
-type Theme = "light" | "dark";
+type Theme = ConsoleTheme;
 type Preferences = {
   locale: Locale;
   theme: Theme;
@@ -20,15 +28,37 @@ const FLAG_OPTIONS: ReadonlyArray<{ value: Locale; label: string; flag: string }
   { value: "en", label: "English (UK)", flag: "/flags/gb.svg" },
 ];
 
-export function ConsolePreferences({ children, className = "", initialLocale = "id" }: { children: ReactNode; className?: string; initialLocale?: Locale }) {
+export function ConsolePreferences({
+  children,
+  className = "",
+  initialLocale = "id",
+  initialTheme = "light",
+}: {
+  children: ReactNode;
+  className?: string;
+  initialLocale?: Locale;
+  initialTheme?: Theme;
+}) {
   const [locale, updateLocale] = useState<Locale>(initialLocale);
-  const [theme, updateTheme] = useState<Theme>("light");
+  const [theme, updateTheme] = useState<Theme>(initialTheme);
   useEffect(() => {
     updateLocale(localeFromCookieHeader(document.cookie));
-    try { updateTheme(localStorage.getItem(themeKey) === "dark" ? "dark" : "light"); } catch { /* Default theme when storage is unavailable. */ }
+    const fromCookie = consoleThemeFromCookieHeader(document.cookie);
+    if (fromCookie) {
+      updateTheme(fromCookie);
+    } else {
+      try {
+        const stored = localStorage.getItem(themeKey);
+        if (stored === "dark" || stored === "light") {
+          updateTheme(stored);
+          document.cookie = consoleThemeCookie(stored, location.protocol === "https:");
+        }
+      } catch { /* Default theme when storage is unavailable. */ }
+    }
   }, []);
   const setTheme = useCallback((value: Theme) => {
     updateTheme(value);
+    document.cookie = consoleThemeCookie(value, location.protocol === "https:");
     try { localStorage.setItem(themeKey, value); } catch { /* Still applied for this visit. */ }
   }, []);
   const setLocale = useCallback((value: Locale) => {

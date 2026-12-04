@@ -118,10 +118,9 @@ export async function GET(request: NextRequest) {
   }
 
   if (!isD1Mode()) {
-    const [orders, products] = await Promise.all([
-      queryAll("SELECT * FROM orders ORDER BY created_at DESC"),
-      queryAll("SELECT * FROM products ORDER BY sort_order ASC"),
-    ]);
+    const allOrders = await queryAll("SELECT * FROM orders ORDER BY created_at DESC");
+    const orders = allOrders.filter((o) => String(o.order_kind || "apps") !== "wallet_topup");
+    const products = await queryAll("SELECT * FROM products ORDER BY sort_order ASC");
     const paid = orders.filter((order) => String(order.status) === "lunas");
     const nowMs = now.getTime();
     const amountOf = (order: Record<string, unknown>) => Number(order.subtotal || 0);
@@ -238,7 +237,8 @@ async function readD1Overview(selection: ReportSelection, now: Date) {
       SUM(CASE WHEN ${paidOnly} AND ${inMonth} THEN 1 ELSE 0 END) AS orders_month,
       MIN(CASE WHEN ${paidOnly} THEN ${paidAtWib} ELSE NULL END) AS revenue_from,
       MAX(CASE WHEN ${paidOnly} THEN ${paidAtWib} ELSE NULL END) AS revenue_to
-      ${paidJoin}`),
+      ${paidJoin}
+      WHERE COALESCE(o.order_kind,'apps')!='wallet_topup'`),
     safeFirst(`SELECT COUNT(*) AS count FROM payment_proofs pp
       JOIN orders o ON o.code=pp.order_code
       WHERE pp.status='submitted' AND UPPER(COALESCE(pp.claimed_method,''))!='QRIS' AND o.status='pending'`),
@@ -259,7 +259,7 @@ async function readD1Overview(selection: ReportSelection, now: Date) {
         AND o.status='lunas' AND o.payment_status='paid' GROUP BY fi.status`),
     safeFirst(`SELECT COUNT(*) AS count FROM product_variants WHERE is_active=1 AND stock BETWEEN 0 AND 5`),
     safeFirst(`SELECT name,sold_count FROM products WHERE is_active=1 ORDER BY sold_count DESC, sort_order ASC LIMIT 1`),
-    safeAll(`SELECT sales_channel,COUNT(*) AS count FROM orders WHERE status='pending' GROUP BY sales_channel`),
+    safeAll(`SELECT sales_channel,COUNT(*) AS count FROM orders WHERE status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' GROUP BY sales_channel`),
     financialPromise,
     typeof selection === "string"
       ? financialPromise.then(report => selectedReportFromFinancial(selection, report, now))

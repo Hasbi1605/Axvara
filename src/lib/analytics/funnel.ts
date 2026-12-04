@@ -92,7 +92,7 @@ export function trackPaidOrder(orderCode: string, database: D1 | null, memoryOrd
          LEFT JOIN games_order_items gi ON o.order_kind='games' AND gi.order_code=o.code
          WHERE o.code=?`,
       ).bind(orderCode).first() : memoryOrder) as Record<string, unknown> | undefined;
-      if (!order) return;
+      if (!order || order.order_kind === "wallet_topup") return;
       let items: { product_id?: number; variant_id?: number; qty?: number }[] = [];
       try { items = typeof order.items === "string" ? JSON.parse(order.items) : []; } catch { /* No item dimension. */ }
       if (!Array.isArray(items)) items = [];

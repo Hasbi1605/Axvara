@@ -14,14 +14,11 @@ import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { cacheConsoleSessionUser, useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { accountAdapter, type AccountSession, type AuthAdapter } from "@/lib/console/auth-adapter";
 import type { BuyerNotifPrefs } from "@/lib/buyer-account/store";
-import { DUMMY_USER } from "@/lib/console/dummy";
 import Link from "next/link";
 import { useConsoleWallet } from "./useConsoleWallet";
 import { useOptionalToast } from "@/components/ui/Toast";
 
 type NotifPrefs = BuyerNotifPrefs;
-
-const NOTIF_PREFS_KEY = "axvara.console.notif.prefs.v1";
 
 function SwitchToggle({
   id,
@@ -69,20 +66,19 @@ export default function ConsoleSecurityView({
   adapter?: AuthAdapter;
 }) {
   const { t } = useConsolePreferences();
-  const { profile } = useConsoleProfile();
+  const { profile, refreshProfile } = useConsoleProfile();
   const toast = useOptionalToast();
-
-  // Account identity & server security flags
-  const [userEmail, setUserEmail] = useState<string>(profile.email || DUMMY_USER.email);
-  const [hasGoogle, setHasGoogle] = useState<boolean>(Boolean(profile.hasGoogle));
-  const [hasPassword, setHasPassword] = useState<boolean>(Boolean(profile.hasPassword));
-  const [hasPin, setHasPin] = useState<boolean>(Boolean(profile.hasPin));
-  const [totpEnabled, setTotpEnabled] = useState<boolean>(Boolean(profile.totpEnabled));
-  const [sessionLoaded, setSessionLoaded] = useState(false);
-
   const { wallet } = useConsoleWallet();
 
-  // PIN state
+  // Account identity & server security flags
+  const [userEmail, setUserEmail] = useState<string>(profile?.email ?? "");
+  const [hasGoogle, setHasGoogle] = useState<boolean>(Boolean(profile?.hasGoogle));
+  const [hasPassword, setHasPassword] = useState<boolean>(Boolean(profile?.hasPassword));
+  const [hasPin, setHasPin] = useState<boolean>(Boolean(profile?.hasPin));
+  const [totpEnabled, setTotpEnabled] = useState<boolean>(Boolean(profile?.totpEnabled));
+  const [sessionLoaded, setSessionLoaded] = useState(Boolean(profile));
+
+  // PIN change/create state
   const [pinSheetOpen, setPinSheetOpen] = useState(false);
   const [currentPin, setCurrentPin] = useState("");
   const [pin, setPin] = useState("");
@@ -91,62 +87,112 @@ export default function ConsoleSecurityView({
   const [pinUpdated, setPinUpdated] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
 
+  // PIN reset ("Lupa PIN") state
+  const [resetSheetOpen, setResetSheetOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetPinVal, setResetPinVal] = useState("");
+  const [resetPinConfirm, setResetPinConfirm] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+
   // Sessions state (Clerk active sessions)
   const [sessions, setSessions] = useState<AccountSession[]>([]);
+  const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [revokeAllOpen, setRevokeAllOpen] = useState(false);
 
   // Notification preferences
-  const [notifPrefs, setNotifPrefs] = useState<NotifPrefs>({
-    orders: true,
-    topup: true,
-    affiliate: true,
-  });
-
-  const refreshAccountState = useCallback(async () => {
-    const [sessionRes, sessionsRes] = await Promise.all([
-      adapter.loadSession(),
-      adapter.loadSessions(),
-    ]);
-    if (sessionRes.kind === "authenticated") {
-      cacheConsoleSessionUser(sessionRes.user);
-      setUserEmail(sessionRes.user.email);
-      setHasGoogle(sessionRes.user.hasGoogle);
-      setHasPassword(sessionRes.user.hasPassword);
-      setHasPin(sessionRes.user.hasPin);
-      setTotpEnabled(sessionRes.user.totpEnabled);
-      setNotifPrefs(sessionRes.user.notifPrefs);
-    }
-    if (sessionsRes.kind === "sessions") {
-      setSessions(sessionsRes.sessions);
-    }
-    setSessionLoaded(true);
-  }, [adapter]);
+  const [notifPrefs, setNotifPrefs] = useState<NotifPrefs>(
+    profile?.notifPrefs ?? { orders: true, topup: true, affiliate: true },
+  );
+  const [notifBusy, setNotifBusy] = useState(false);
 
   useEffect(() => {
-    try {
-      const rawPrefs = window.localStorage.getItem(NOTIF_PREFS_KEY);
-      if (rawPrefs) {
-        const parsed = JSON.parse(rawPrefs) as Partial<NotifPrefs>;
-        setNotifPrefs({
-          orders: parsed.orders !== false,
-          topup: parsed.topup !== false,
-          affiliate: parsed.affiliate !== false,
-        });
-      }
-    } catch { /* ignore */ }
-    void refreshAccountState();
-  }, [refreshAccountState]);
+    if (!profile) return;
+    setUserEmail(profile.email);
+    setHasGoogle(profile.hasGoogle);
+    setHasPassword(profile.hasPassword);
+    setHasPin(profile.hasPin);
+    setTotpEnabled(profile.totpEnabled);
+    setNotifPrefs(profile.notifPrefs);
+    setSessionLoaded(true);
+  }, [profile]);
 
-  const toggleNotif = (key: keyof NotifPrefs) => {
-    const next = { ...notifPrefs, [key]: !notifPrefs[key] };
+  const loadSessions = useCallback(async () => {
+    setSessionsState("loading");
+    const sessionsRes = await adapter.loadSessions();
+    if (sessionsRes.kind === "sessions") {
+      setSessions(sessionsRes.sessions);
+      setSessionsState("ready");
+    } else {
+      setSessionsState("error");
+    }
+  }, [adapter]);
+
+  const refreshAccountState = useCallback(async () => {
+    if (adapter !== accountAdapter || !profile) {
+      const sessionRes = await adapter.loadSession();
+      if (sessionRes.kind === "authenticated") {
+        cacheConsoleSessionUser(sessionRes.user);
+        setUserEmail(sessionRes.user.email);
+        setHasGoogle(sessionRes.user.hasGoogle);
+        setHasPassword(sessionRes.user.hasPassword);
+        setHasPin(sessionRes.user.hasPin);
+        setTotpEnabled(sessionRes.user.totpEnabled);
+        setNotifPrefs(sessionRes.user.notifPrefs);
+      }
+      setSessionLoaded(true);
+    } else {
+      await refreshProfile();
+    }
+    await loadSessions();
+  }, [adapter, loadSessions, profile, refreshProfile]);
+
+  useEffect(() => {
+    if (adapter !== accountAdapter) {
+      void refreshAccountState();
+    } else {
+      void loadSessions();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adapter]);
+
+  const closePinSheet = () => {
+    setPinSheetOpen(false);
+    setCurrentPin("");
+    setPin("");
+    setPinConfirm("");
+    setPinError("");
+  };
+
+  const closeResetSheet = () => {
+    setResetSheetOpen(false);
+    setResetEmail("");
+    setResetPinVal("");
+    setResetPinConfirm("");
+    setResetError("");
+  };
+
+  const toggleNotif = async (key: keyof NotifPrefs) => {
+    if (notifBusy) return;
+    const previous = notifPrefs;
+    const next = { ...previous, [key]: !previous[key] };
     setNotifPrefs(next);
+    setNotifBusy(true);
     try {
-      window.localStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(next));
-    } catch { /* ignore */ }
-    toast.success(t("Preferensi notifikasi disimpan.", "Notification preferences saved."));
-    void adapter.updateProfile({ notifPrefs: next }).then((res) => {
-      if (res.kind === "ok") cacheConsoleSessionUser(res.user);
-    });
+      const res = await adapter.updateProfile({ notifPrefs: next });
+      if (res.kind === "ok") {
+        cacheConsoleSessionUser(res.user);
+        toast.success(t("Preferensi notifikasi disimpan.", "Notification preferences saved."));
+      } else {
+        setNotifPrefs(previous);
+        toast.error(t("Gagal menyimpan preferensi notifikasi.", "Could not save notification preferences."));
+      }
+    } catch {
+      setNotifPrefs(previous);
+      toast.error(t("Gagal menyimpan preferensi notifikasi.", "Could not save notification preferences."));
+    } finally {
+      setNotifBusy(false);
+    }
   };
 
   const submitPin = async () => {
@@ -169,10 +215,7 @@ export default function ConsoleSecurityView({
       if (result.kind === "authenticated") {
         setHasPin(true);
         setPinUpdated(true);
-        setCurrentPin("");
-        setPin("");
-        setPinConfirm("");
-        setPinSheetOpen(false);
+        closePinSheet();
         toast.success(t("PIN Transaksi berhasil diperbarui.", "Transaction PIN updated."));
         await refreshAccountState();
       } else if (result.kind === "unavailable") {
@@ -186,7 +229,7 @@ export default function ConsoleSecurityView({
         setPinError(t("Masukkan PIN saat ini (6 angka).", "Enter your current 6-digit PIN."));
       } else if (result.reason === "locked") {
         setPinError(
-          t("Terlalu banyak percobaan PIN salah. Tunggu hingga 15 menit.", "Too many wrong PIN attempts. Wait up to 15 minutes."),
+          t("Terlalu banyak percobaan PIN salah. Tunggu hingga 15 menit atau gunakan Reset PIN.", "Too many wrong PIN attempts. Wait up to 15 minutes or use Reset PIN."),
         );
       } else {
         setPinError(
@@ -195,6 +238,43 @@ export default function ConsoleSecurityView({
       }
     } finally {
       setPinBusy(false);
+    }
+  };
+
+  const submitResetPin = async () => {
+    if (!resetEmail.trim()) {
+      setResetError(t("Ketik email akun Anda untuk konfirmasi.", "Enter your account email to confirm."));
+      return;
+    }
+    if (!/^\d{6}$/.test(resetPinVal)) {
+      setResetError(t("PIN baru harus terdiri dari 6 angka.", "New PIN must be 6 digits."));
+      return;
+    }
+    if (resetPinVal !== resetPinConfirm) {
+      setResetError(t("Konfirmasi PIN baru tidak cocok.", "New PIN confirmation does not match."));
+      return;
+    }
+    setResetBusy(true);
+    setResetError("");
+    try {
+      const result = await adapter.resetPin(resetPinVal, resetEmail.trim());
+      if (result.kind === "authenticated") {
+        setHasPin(true);
+        setPinUpdated(true);
+        closeResetSheet();
+        toast.success(t("PIN Transaksi berhasil direset.", "Transaction PIN has been reset."));
+        await refreshAccountState();
+      } else if (result.kind === "unavailable") {
+        setResetError(t("Layanan akun sedang tidak tersedia.", "Account service is unavailable."));
+      } else if (result.reason === "email_mismatch") {
+        setResetError(t("Email konfirmasi tidak cocok dengan email akun.", "Confirmation email does not match your account email."));
+      } else {
+        setResetError(
+          result.message || t("Gunakan kombinasi 6 angka yang tidak lemah atau berurutan.", "Choose a strong 6-digit PIN."),
+        );
+      }
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -237,8 +317,8 @@ export default function ConsoleSecurityView({
           id="signin-methods-title"
           title={t("Metode masuk & akun terhubung", "Sign-in methods & linked accounts")}
           desc={t(
-            "Cara masuk terverifikasi lewat Clerk dan integrasi notifikasi bot Telegram.",
-            "Verified Clerk sign-in methods and Telegram bot notifications.",
+            "Cara masuk terverifikasi lewat Clerk dan integrasi Wallet bot Telegram.",
+            "Verified Clerk sign-in methods and Telegram bot Wallet integration.",
           )}
         />
         <ul className="divide-y divide-stone-200">
@@ -248,13 +328,14 @@ export default function ConsoleSecurityView({
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-stone-200 bg-white"
                 style={{ backgroundColor: "#ffffff" }}
               >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/brand/google-g.svg" alt="" width={20} height={20} />
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-stone-900">Google</p>
                 <p className="truncate text-xs text-stone-600">
                   {hasGoogle
-                    ? userEmail
+                    ? userEmail || t("Akun Google terhubung", "Google account connected")
                     : t("Masuk lewat Google dengan email ini untuk menautkan", "Sign in with Google using this email to link")}
                 </p>
               </div>
@@ -270,12 +351,14 @@ export default function ConsoleSecurityView({
                 <Mail size={18} strokeWidth={1.6} aria-hidden />
               </span>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-stone-900">Email OTP & Password</p>
+                <p className="text-sm font-semibold text-stone-900">
+                  {hasPassword ? t("Email OTP & Kata Sandi", "Email OTP & Password") : "Email OTP"}
+                </p>
                 <p className="truncate text-xs text-stone-600">
-                  {userEmail} ·{" "}
+                  {userEmail ? `${userEmail} · ` : ""}
                   {hasPassword
                     ? t("Kode email sekali pakai & kata sandi aktif", "One-time email code & password active")
-                    : t("Kode verifikasi 6 angka via Clerk", "6-digit verification code via Clerk")}
+                    : t("Masuk dengan kode verifikasi 6 angka via Clerk (tanpa kata sandi)", "6-digit email verification code via Clerk (passwordless)")}
                 </p>
               </div>
             </div>
@@ -285,6 +368,7 @@ export default function ConsoleSecurityView({
           <li className="flex flex-wrap items-center justify-between gap-3 py-3.5 last:pb-0">
             <div className="flex items-center gap-3 min-w-0">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-stone-200 bg-stone-50">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/brand/telegram.svg" alt="" width={22} height={22} />
               </span>
               <div className="min-w-0">
@@ -294,10 +378,14 @@ export default function ConsoleSecurityView({
                     {wallet ? (wallet.linked ? t("Terhubung", "Connected") : t("Belum terhubung", "Not connected")) : "—"}
                   </Badge>
                 </div>
-                <p className="text-xs text-stone-600">{t("Penautan Wallet dikonfirmasi di chat pribadi.", "Wallet linking is confirmed in your private chat.")}</p>
+                <p className="text-xs text-stone-600">
+                  {t("Penautan Wallet dikonfirmasi di chat pribadi bot.", "Wallet linking is confirmed in your private bot chat.")}
+                </p>
               </div>
             </div>
-            <Link href="/akun/saldo" className="inline-flex min-h-11 items-center px-3 text-sm underline">{t("Lihat Wallet", "View Wallet")}</Link>
+            <Link href="/akun/saldo" className="inline-flex min-h-11 items-center px-3 text-sm underline">
+              {t("Lihat Wallet", "View Wallet")}
+            </Link>
           </li>
         </ul>
       </Panel>
@@ -360,8 +448,8 @@ export default function ConsoleSecurityView({
             id="pin-title"
             title={t("PIN Transaksi", "Transaction PIN")}
             desc={t(
-              "6 angka untuk konfirmasi penarikan Saldo Affiliate dan perubahan keamanan.",
-              "6 digits required to confirm Affiliate Balance withdrawals and security changes.",
+              "6 angka untuk konfirmasi checkout Saldo Belanja, pemindahan Saldo Affiliate, dan penghapusan akun.",
+              "6 digits required to confirm Shopping Balance checkout, Affiliate transfers, and account deletion.",
             )}
             action={
               <Badge tone={pinUpdated || hasPin ? "success" : "neutral"}>
@@ -379,19 +467,36 @@ export default function ConsoleSecurityView({
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentPin("");
-                setPin("");
-                setPinConfirm("");
-                setPinError("");
-                setPinSheetOpen(true);
-              }}
-              className="min-h-10 cursor-pointer rounded-lg border border-stone-200 bg-stone-50 px-4 text-[13px] font-semibold text-stone-900 hover:bg-stone-100"
-            >
-              {hasPin ? t("Ubah PIN Transaksi", "Change Transaction PIN") : t("Buat PIN Transaksi", "Set Transaction PIN")}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentPin("");
+                  setPin("");
+                  setPinConfirm("");
+                  setPinError("");
+                  setPinSheetOpen(true);
+                }}
+                className="min-h-10 cursor-pointer rounded-lg border border-stone-200 bg-stone-50 px-4 text-[13px] font-semibold text-stone-900 hover:bg-stone-100"
+              >
+                {hasPin ? t("Ubah PIN Transaksi", "Change Transaction PIN") : t("Buat PIN Transaksi", "Set Transaction PIN")}
+              </button>
+              {hasPin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetEmail("");
+                    setResetPinVal("");
+                    setResetPinConfirm("");
+                    setResetError("");
+                    setResetSheetOpen(true);
+                  }}
+                  className="min-h-10 cursor-pointer rounded-lg px-3 text-[13px] font-medium text-teal-800 hover:bg-stone-100"
+                >
+                  {t("Lupa PIN? Reset PIN", "Forgot PIN? Reset PIN")}
+                </button>
+              )}
+            </div>
           </div>
         </Panel>
       </div>
@@ -415,9 +520,20 @@ export default function ConsoleSecurityView({
               ) : undefined
             }
           />
-          {sessions.length === 0 ? (
-            <p className="text-xs text-stone-500">
+          {sessionsState === "loading" ? (
+            <p className="text-xs text-stone-500" role="status">
               {t("Memuat daftar perangkat aktif…", "Loading active device sessions…")}
+            </p>
+          ) : sessionsState === "error" ? (
+            <div className="space-y-2 text-xs text-stone-600">
+              <p>{t("Daftar perangkat belum dapat dimuat.", "Could not load active device sessions.")}</p>
+              <button type="button" onClick={() => void loadSessions()} className="cursor-pointer font-semibold text-teal-800 underline">
+                {t("Coba lagi", "Try again")}
+              </button>
+            </div>
+          ) : sessions.length === 0 ? (
+            <p className="text-xs text-stone-500">
+              {t("Tidak ada daftar sesi aktif lain yang tercatat.", "No active device sessions reported.")}
             </p>
           ) : (
             <ul className="divide-y divide-stone-200">
@@ -457,7 +573,7 @@ export default function ConsoleSecurityView({
           <PanelHeader
             id="notif-prefs-title"
             title={t("Preferensi notifikasi", "Notification preferences")}
-            desc={t("Pilih pembaruan yang dikirim ke dashboard dan email akun.", "Choose which updates are sent to your account dashboard and email.")}
+            desc={t("Pilih pembaruan yang dikirim ke email akun Anda.", "Choose which updates are sent to your account email.")}
           />
           <ul className="divide-y divide-stone-200">
             {[
@@ -469,12 +585,12 @@ export default function ConsoleSecurityView({
               {
                 key: "topup" as const,
                 title: t("Top up & saldo", "Top-up & balances"),
-                desc: t("Konfirmasi top up masuk dan status penarikan Affiliate.", "Top-up confirmations and Affiliate withdrawal updates."),
+                desc: t("Konfirmasi top up masuk dan pemindahan Saldo Affiliate.", "Top-up confirmations and Affiliate Balance transfers."),
               },
               {
                 key: "affiliate" as const,
                 title: t("Komisi affiliate", "Affiliate commissions"),
-                desc: t("Pemberitahuan saat komisi referral masuk atau cair.", "Alerts when referral commissions arrive or settle."),
+                desc: t("Pemberitahuan saat komisi referral masuk.", "Alerts when referral commissions arrive."),
               },
             ].map((item) => (
               <li key={item.key} className="flex items-center justify-between gap-4 py-3 first:pt-0">
@@ -487,7 +603,8 @@ export default function ConsoleSecurityView({
                 <SwitchToggle
                   id={`notif-${item.key}`}
                   checked={notifPrefs[item.key]}
-                  onToggle={() => toggleNotif(item.key)}
+                  disabled={notifBusy}
+                  onToggle={() => void toggleNotif(item.key)}
                   label={item.title}
                 />
               </li>
@@ -504,12 +621,7 @@ export default function ConsoleSecurityView({
                   {t("Selalu aktif untuk login perangkat baru dan perubahan keamanan akun.", "Always enabled for new device sign-ins and security updates.")}
                 </p>
               </div>
-              <SwitchToggle
-                id="notif-security"
-                checked
-                disabled
-                label={t("Peringatan keamanan", "Security alerts")}
-              />
+              <SwitchToggle id="notif-security" checked disabled label={t("Peringatan keamanan", "Security alerts")} />
             </li>
           </ul>
         </Panel>
@@ -518,12 +630,12 @@ export default function ConsoleSecurityView({
       {/* Sheet: Ubah / Buat PIN */}
       <Sheet
         open={pinSheetOpen}
-        onClose={() => setPinSheetOpen(false)}
+        onClose={closePinSheet}
         title={hasPin ? t("Ubah PIN Transaksi", "Change Transaction PIN") : t("Buat PIN Transaksi", "Set Transaction PIN")}
-        desc={t("Masukkan 6 angka PIN baru untuk mengamankan penarikan saldo.", "Enter a new 6-digit PIN to protect balance withdrawals.")}
+        desc={t("Masukkan 6 angka PIN baru untuk mengamankan transaksi saldo Anda.", "Enter a new 6-digit PIN to protect balance transactions.")}
         footer={
           <>
-            <button type="button" onClick={() => setPinSheetOpen(false)} className="cx-order-secondary cursor-pointer">
+            <button type="button" onClick={closePinSheet} className="cx-order-secondary cursor-pointer">
               {t("Batal", "Cancel")}
             </button>
             <button type="button" disabled={pinBusy} onClick={() => void submitPin()} className="cx-order-action cx-primary cursor-pointer">
@@ -542,7 +654,7 @@ export default function ConsoleSecurityView({
                 id="current-pin"
                 type="password"
                 inputMode="numeric"
-                autoComplete="one-time-code"
+                autoComplete="off"
                 maxLength={6}
                 placeholder="••••••"
                 value={currentPin}
@@ -552,12 +664,14 @@ export default function ConsoleSecurityView({
             </div>
           )}
           <div>
-            <label htmlFor="new-pin" className="mb-1.5 block text-xs font-medium text-stone-900">{t("PIN baru (6 angka)", "New PIN (6 digits)")}</label>
+            <label htmlFor="new-pin" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("PIN baru (6 angka)", "New PIN (6 digits)")}
+            </label>
             <input
               id="new-pin"
               type="password"
               inputMode="numeric"
-              autoComplete="one-time-code"
+              autoComplete="off"
               maxLength={6}
               placeholder="••••••"
               value={pin}
@@ -566,12 +680,14 @@ export default function ConsoleSecurityView({
             />
           </div>
           <div>
-            <label htmlFor="confirm-pin" className="mb-1.5 block text-xs font-medium text-stone-900">{t("Ulangi PIN baru", "Confirm new PIN")}</label>
+            <label htmlFor="confirm-pin" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("Ulangi PIN baru", "Confirm new PIN")}
+            </label>
             <input
               id="confirm-pin"
               type="password"
               inputMode="numeric"
-              autoComplete="one-time-code"
+              autoComplete="off"
               maxLength={6}
               placeholder="••••••"
               value={pinConfirm}
@@ -584,6 +700,78 @@ export default function ConsoleSecurityView({
         </div>
       </Sheet>
 
+      {/* Sheet: Lupa PIN / Reset PIN */}
+      <Sheet
+        open={resetSheetOpen}
+        onClose={closeResetSheet}
+        title={t("Reset PIN Transaksi", "Reset Transaction PIN")}
+        desc={t(
+          "Karena Anda sudah terautentikasi lewat Clerk, ketik ulang email akun untuk menyetel PIN baru.",
+          "Since your session is verified via Clerk, confirm your account email to set a new PIN.",
+        )}
+        footer={
+          <>
+            <button type="button" onClick={closeResetSheet} className="cx-order-secondary cursor-pointer">
+              {t("Batal", "Cancel")}
+            </button>
+            <button type="button" disabled={resetBusy} onClick={() => void submitResetPin()} className="cx-order-action cx-primary cursor-pointer">
+              {resetBusy ? t("Mereset…", "Resetting…") : t("Reset PIN", "Reset PIN")}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="reset-pin-email" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("Konfirmasi email akun", "Confirm account email")}
+            </label>
+            <input
+              id="reset-pin-email"
+              type="email"
+              autoComplete="off"
+              placeholder={userEmail || "nama@email.com"}
+              value={resetEmail}
+              onChange={(e) => { setResetEmail(e.target.value); setResetError(""); }}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="reset-new-pin" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("PIN baru (6 angka)", "New PIN (6 digits)")}
+            </label>
+            <input
+              id="reset-new-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              placeholder="••••••"
+              value={resetPinVal}
+              onChange={(e) => { setResetPinVal(e.target.value.replace(/\D/g, "")); setResetError(""); }}
+              className={`${inputCls} cx-num text-center font-mono tracking-[0.35em]`}
+            />
+          </div>
+          <div>
+            <label htmlFor="reset-confirm-pin" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("Ulangi PIN baru", "Confirm new PIN")}
+            </label>
+            <input
+              id="reset-confirm-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              placeholder="••••••"
+              value={resetPinConfirm}
+              onChange={(e) => { setResetPinConfirm(e.target.value.replace(/\D/g, "")); setResetError(""); }}
+              aria-describedby={resetError ? "reset-pin-error" : undefined}
+              className={`${inputCls} cx-num text-center font-mono tracking-[0.35em]`}
+            />
+          </div>
+          {resetError && <FieldError id="reset-pin-error">{resetError}</FieldError>}
+        </div>
+      </Sheet>
+
       {/* Sheet: Keluar semua perangkat lain */}
       <Sheet
         open={revokeAllOpen}
@@ -591,7 +779,9 @@ export default function ConsoleSecurityView({
         title={t("Keluar semua perangkat lain?", "Sign out all other devices?")}
         footer={
           <>
-            <button type="button" onClick={() => setRevokeAllOpen(false)} className="cx-order-secondary cursor-pointer">{t("Batal", "Cancel")}</button>
+            <button type="button" onClick={() => setRevokeAllOpen(false)} className="cx-order-secondary cursor-pointer">
+              {t("Batal", "Cancel")}
+            </button>
             <button
               type="button"
               onClick={() => void revokeOthers()}
@@ -604,8 +794,8 @@ export default function ConsoleSecurityView({
       >
         <p className="text-sm text-stone-600">
           {t(
-            `${otherSessionsCount} sesi perangkat lain akan langsung dikeluarkan. Perangkat yang sedang Anda pakai tetap masuk.`,
-            `${otherSessionsCount} other active sessions will be signed out immediately. Your current session will stay signed in.`,
+            "Semua perangkat lain akan langsung keluar dari akun web. Sesi ini dan tautan Wallet Telegram tetap aktif.",
+            "All other devices will be signed out immediately. This session and your Telegram Wallet link remain active.",
           )}
         </p>
       </Sheet>

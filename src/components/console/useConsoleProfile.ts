@@ -1,114 +1,222 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { DUMMY_USER } from "@/lib/console/dummy";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { accountAdapter, type AccountUser } from "@/lib/console/auth-adapter";
 import type { BuyerNotifPrefs } from "@/lib/buyer-account/store";
 
 export type ConsoleProfile = {
+  id: string;
   name: string;
   wa: string;
-  email?: string;
-  referralCode?: string;
-  hasGoogle?: boolean;
-  hasPassword?: boolean;
-  hasPin?: boolean;
-  totpEnabled?: boolean;
+  email: string;
+  referralCode: string;
+  hasGoogle: boolean;
+  hasPassword: boolean;
+  hasPin: boolean;
+  totpEnabled: boolean;
   imageUrl?: string;
-  notifPrefs?: BuyerNotifPrefs;
+  createdAt?: string;
+  notifPrefs: BuyerNotifPrefs;
 };
 
 const KEY = "axvara-console-profile";
+const LEGACY_KEYS = [
+  "axvara-console-profile",
+  "axvara.console.notif.prefs.v1",
+  "axvara.console.claimed.orders.v1",
+  "axvara-console-order-overrides",
+];
 
-export function cacheConsoleSessionUser(user: AccountUser): void {
+function userToProfile(user: AccountUser): ConsoleProfile {
+  return {
+    id: user.id,
+    name: user.name,
+    wa: user.whatsapp,
+    email: user.email,
+    referralCode: user.referralCode,
+    hasGoogle: user.hasGoogle,
+    hasPassword: user.hasPassword,
+    hasPin: user.hasPin,
+    totpEnabled: user.totpEnabled,
+    imageUrl: user.imageUrl,
+    createdAt: user.createdAt,
+    notifPrefs: user.notifPrefs,
+  };
+}
+
+function readCachedProfile(): ConsoleProfile | null {
   try {
-    const next: ConsoleProfile = {
-      name: user.name,
-      wa: user.whatsapp,
-      email: user.email,
-      referralCode: user.referralCode,
-      hasGoogle: user.hasGoogle,
-      hasPassword: user.hasPassword,
-      hasPin: user.hasPin,
-      totpEnabled: user.totpEnabled,
-      imageUrl: user.imageUrl,
-      notifPrefs: user.notifPrefs,
-    };
+    const saved = JSON.parse(sessionStorage.getItem(KEY) || "null") as Partial<ConsoleProfile> | null;
+    if (saved && typeof saved.name === "string" && typeof saved.email === "string") {
+      return {
+        id: typeof saved.id === "string" ? saved.id : "",
+        name: saved.name,
+        wa: typeof saved.wa === "string" ? saved.wa : "",
+        email: saved.email,
+        referralCode: typeof saved.referralCode === "string" ? saved.referralCode : "",
+        hasGoogle: Boolean(saved.hasGoogle),
+        hasPassword: Boolean(saved.hasPassword),
+        hasPin: Boolean(saved.hasPin),
+        totpEnabled: Boolean(saved.totpEnabled),
+        imageUrl: typeof saved.imageUrl === "string" ? saved.imageUrl : undefined,
+        createdAt: typeof saved.createdAt === "string" ? saved.createdAt : undefined,
+        notifPrefs: saved.notifPrefs ?? { orders: true, topup: true, affiliate: true },
+      };
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return null;
+}
+
+export function cacheConsoleSessionUser(user: AccountUser): ConsoleProfile {
+  const next = userToProfile(user);
+  try {
     sessionStorage.setItem(KEY, JSON.stringify(next));
     window.dispatchEvent(new Event("console-profile"));
   } catch {
     /* storage unavailable */
   }
+  return next;
 }
 
 export function clearConsoleCachedProfile(): void {
   try {
-    sessionStorage.removeItem(KEY);
+    for (const k of LEGACY_KEYS) {
+      sessionStorage.removeItem(k);
+      localStorage.removeItem(k);
+    }
     window.dispatchEvent(new Event("console-profile"));
   } catch {
     /* storage unavailable */
   }
 }
 
-export function useConsoleProfile() {
-  const [profile, setProfile] = useState<ConsoleProfile>({
-    name: DUMMY_USER.name,
-    wa: DUMMY_USER.wa,
-    email: DUMMY_USER.email,
-    referralCode: DUMMY_USER.referralCode,
-  });
+type ProfileContextValue = {
+  profile: ConsoleProfile | null;
+  loading: boolean;
+  refreshProfile: () => Promise<void>;
+  saveProfile: (value: { name: string; wa: string }) => Promise<void>;
+};
+
+const ProfileContext = createContext<ProfileContextValue | null>(null);
+
+export function ConsoleProfileProvider({
+  children,
+  onUnauthenticated,
+}: {
+  children: ReactNode;
+  onUnauthenticated?: () => void;
+}) {
+  const [profile, setProfile] = useState<ConsoleProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const syncFromStorage = useCallback(() => {
+    setProfile(readCachedProfile());
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const res = await accountAdapter.loadSession();
+    if (res.kind === "unauthenticated") {
+      clearConsoleCachedProfile();
+      setProfile(null);
+      setLoading(false);
+      onUnauthenticated?.();
+      return;
+    }
+    if (res.kind === "authenticated") {
+      setProfile(cacheConsoleSessionUser(res.user));
+    }
+    setLoading(false);
+  }, [onUnauthenticated]);
 
   useEffect(() => {
-    const refresh = () => {
-      try {
-        const saved = JSON.parse(sessionStorage.getItem(KEY) || "null") as Partial<ConsoleProfile> | null;
-        if (saved && typeof saved.name === "string" && typeof saved.wa === "string") {
-          setProfile({
-            name: saved.name,
-            wa: saved.wa,
-            email: typeof saved.email === "string" ? saved.email : DUMMY_USER.email,
-            referralCode: typeof saved.referralCode === "string" ? saved.referralCode : DUMMY_USER.referralCode,
-            hasGoogle: saved.hasGoogle,
-            hasPassword: saved.hasPassword,
-            hasPin: saved.hasPin,
-            totpEnabled: saved.totpEnabled,
-            imageUrl: typeof saved.imageUrl === "string" ? saved.imageUrl : undefined,
-            notifPrefs: saved.notifPrefs,
-          });
-        }
-      } catch {
-        /* storage unavailable */
-      }
-    };
-    refresh();
-    window.addEventListener("console-profile", refresh);
-    return () => window.removeEventListener("console-profile", refresh);
-  }, []);
+    const cached = readCachedProfile();
+    if (cached) setProfile(cached);
+    void refreshProfile();
+    window.addEventListener("console-profile", syncFromStorage);
+    return () => window.removeEventListener("console-profile", syncFromStorage);
+  }, [refreshProfile, syncFromStorage]);
 
   const saveProfile = useCallback(async (value: { name: string; wa: string }) => {
-    let existing: Partial<ConsoleProfile> = {};
-    try {
-      existing = JSON.parse(sessionStorage.getItem(KEY) || "null") || {};
-    } catch {
-      /* ignore */
-    }
-    const merged: ConsoleProfile = {
-      ...existing,
-      name: value.name,
-      wa: value.wa,
-    };
-    try {
-      sessionStorage.setItem(KEY, JSON.stringify(merged));
-      window.dispatchEvent(new Event("console-profile"));
-    } catch {
-      /* storage unavailable */
-    }
     const res = await accountAdapter.updateProfile({ name: value.name, whatsapp: value.wa });
     if (res.kind === "ok") {
-      cacheConsoleSessionUser(res.user);
+      setProfile(cacheConsoleSessionUser(res.user));
     } else if (res.kind === "error") {
       throw new Error(res.message || "profile_update_failed");
+    } else {
+      throw new Error("profile_service_unavailable");
     }
   }, []);
 
-  return { profile, saveProfile };
+  const value = useMemo(
+    () => ({ profile, loading, refreshProfile, saveProfile }),
+    [profile, loading, refreshProfile, saveProfile],
+  );
+  return createElement(ProfileContext.Provider, { value }, children);
+}
+
+export function useConsoleProfile(): ProfileContextValue {
+  const ctx = useContext(ProfileContext);
+  const [standaloneProfile, setStandaloneProfile] = useState<ConsoleProfile | null>(null);
+  const [standaloneLoading, setStandaloneLoading] = useState(true);
+
+  useEffect(() => {
+    if (ctx) return;
+    let active = true;
+    const cached = readCachedProfile();
+    if (cached) setStandaloneProfile(cached);
+    void accountAdapter.loadSession().then((res) => {
+      if (!active) return;
+      if (res.kind === "authenticated") {
+        setStandaloneProfile(cacheConsoleSessionUser(res.user));
+      } else if (res.kind === "unauthenticated") {
+        setStandaloneProfile(null);
+      }
+      setStandaloneLoading(false);
+    });
+    const onChange = () => {
+      if (active) setStandaloneProfile(readCachedProfile());
+    };
+    window.addEventListener("console-profile", onChange);
+    return () => {
+      active = false;
+      window.removeEventListener("console-profile", onChange);
+    };
+  }, [ctx]);
+
+  const standaloneRefresh = useCallback(async () => {
+    const res = await accountAdapter.loadSession();
+    if (res.kind === "authenticated") {
+      setStandaloneProfile(cacheConsoleSessionUser(res.user));
+    }
+    setStandaloneLoading(false);
+  }, []);
+
+  const standaloneSave = useCallback(async (value: { name: string; wa: string }) => {
+    const res = await accountAdapter.updateProfile({ name: value.name, whatsapp: value.wa });
+    if (res.kind === "ok") {
+      setStandaloneProfile(cacheConsoleSessionUser(res.user));
+    } else if (res.kind === "error") {
+      throw new Error(res.message || "profile_update_failed");
+    } else {
+      throw new Error("profile_service_unavailable");
+    }
+  }, []);
+
+  if (ctx) return ctx;
+  return {
+    profile: standaloneProfile,
+    loading: standaloneLoading,
+    refreshProfile: standaloneRefresh,
+    saveProfile: standaloneSave,
+  };
 }

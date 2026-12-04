@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
   const isPediaOrder = String(transaction.order_kind || "apps") === "pedia";
   // Pedia and Games never get a Market fulfillment outbox row (null = no job
   // insert); their paid work runs only through schedulePaidFulfillment below.
-  const skipMarketFulfillment = isPediaOrder || String(transaction.order_kind || "apps") === "games";
+  const skipMarketFulfillment = ["pedia", "games", "wallet_topup"].includes(String(transaction.order_kind || "apps"));
   const fulfillmentRouting = skipMarketFulfillment ? null : await queryFirst(
     `SELECT o.variant_id, o.sales_channel,
             (SELECT fi.id FROM fulfillment_inventory fi

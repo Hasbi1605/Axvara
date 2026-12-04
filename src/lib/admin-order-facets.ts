@@ -1,7 +1,8 @@
 /** One scan for all global filter choices. Filtered metrics remain separate. */
 export const ORDER_FACETS_SQL = `SELECT COALESCE(sales_channel,'web') AS channel,
   status, LOWER(payment_method) AS method, COUNT(*) AS count
-  FROM orders GROUP BY COALESCE(sales_channel,'web'),status,LOWER(payment_method)`;
+  FROM orders WHERE COALESCE(order_kind,'apps')!='wallet_topup'
+  GROUP BY COALESCE(sales_channel,'web'),status,LOWER(payment_method)`;
 
 export function orderFacets(rows: Record<string, unknown>[]) {
   const channels = new Map<string, number>(), statuses = new Map<string, number>(), methods = new Map<string, number>();

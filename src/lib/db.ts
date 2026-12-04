@@ -13,7 +13,7 @@
 
 export type { DbProduct, D1Result, D1Statement, D1, AtomicOrderItem } from "./db/types";
 export { getD1, getDbSync, isD1Mode, queryAll, queryFirst, execRun } from "./db/client";
-export { StockReservationError, OrderTransitionError } from "./db/errors";
+export { StockReservationError, OrderTransitionError, WalletInsufficientFundsError } from "./db/errors";
 export { createOrderWithStock } from "./db/orders-create";
 export {
   transitionPendingOrder,

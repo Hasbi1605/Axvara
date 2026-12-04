@@ -346,7 +346,7 @@ export async function GET(req: NextRequest) {
        WHERE o.code=?`,
       code,
     )) as Record<string, unknown> | undefined;
-    if (!row) return orderAccessDenied();
+    if (!row || String(row.order_kind || "apps") === "wallet_topup") return orderAccessDenied();
     const accessFailure = await newOrderAccessFailure(req, row, undefined, { allowStatusSession: true });
     if (accessFailure) return accessFailure;
     if (row.payment_provider === "sekalipay_gateway" && !requiresOrderAccessCode(row) && !await buyerOrderAccessMatches(requestOrderAccessCode(req), row)) return orderAccessDenied();

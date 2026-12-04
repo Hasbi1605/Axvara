@@ -60,7 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
   }
 
   const row = (await queryFirst(
-    `SELECT o.code, o.status, o.payment_status, o.customer_wa, o.customer_email, o.items, o.buyer_access_version, o.buyer_access_format,
+    `SELECT o.code, o.order_kind, o.status, o.payment_status, o.customer_wa, o.customer_email, o.items, o.buyer_access_version, o.buyer_access_format,
             pt.provider AS payment_provider, pt.status AS transaction_status, pt.last_error AS payment_last_error,
             pt.provider_status_text AS provider_status_text, pt.actually_paid_text AS actually_paid_text,
             pt.pay_amount_text AS pay_amount_text,pt.paid_at AS transaction_paid_at
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
   // Generik seperti lookup: tidak membocorkan apakah kode salah atau kontak salah.
   const notFound = () =>
     NextResponse.json({ error: "Pesanan tidak ditemukan atau kontak tidak cocok." }, { status: 404 });
-  if (!row) return notFound();
+  if (!row || String(row.order_kind || "apps") === "wallet_topup") return notFound();
   const failure = await newOrderAccessFailure(req, row, contactRaw);
   if (failure) return failure;
   if (!requiresOrderAccessCode(row) && !(await buyerOrderAccessMatches(contactRaw, row))) return notFound();

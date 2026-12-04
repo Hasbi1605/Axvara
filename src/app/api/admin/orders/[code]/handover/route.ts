@@ -36,6 +36,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ code
   if (String(order.order_kind || "apps") === "pedia") {
     return NextResponse.json({ error: "pedia_not_handover", message: "Pesanan Pedia tidak memakai serah terima manual. Tindak lanjut via Admin → Pedia → Pesanan." }, { status: 409 });
   }
+  if (String(order.order_kind || "apps") === "wallet_topup") {
+    return NextResponse.json({ error: "wallet_topup_not_handover", message: "Top-up Wallet tidak memakai serah terima manual." }, { status: 409 });
+  }
   const rows = await queryAll(
     `SELECT fi.item_index, fi.product_id, fi.variant_id, fi.qty, fi.fulfillment_mode, fi.status, fi.recipient_channel,
             fi.last_error, fi.updated_at, (fi.delivered_ciphertext IS NOT NULL) AS has_content, pv.handover_template
@@ -93,6 +96,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
   // Defense in depth: a Pedia row behind an AXV-shaped code still rejects.
   if (String(order.order_kind || "apps") === "pedia") {
     return NextResponse.json({ error: "pedia_not_handover", message: "Pesanan Pedia tidak memakai serah terima manual. Tindak lanjut via Admin → Pedia → Pesanan." }, { status: 409 });
+  }
+  if (String(order.order_kind || "apps") === "wallet_topup") {
+    return NextResponse.json({ error: "wallet_topup_not_handover", message: "Top-up Wallet tidak memakai serah terima manual." }, { status: 409 });
   }
   if (String(order.status) !== "lunas" || String(order.payment_status) !== "paid") {
     return NextResponse.json(

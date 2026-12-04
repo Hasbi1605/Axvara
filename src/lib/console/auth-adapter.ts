@@ -12,6 +12,7 @@ export type AccountUser = {
   hasPin: boolean;
   totpEnabled: boolean;
   imageUrl?: string;
+  createdAt?: string;
   notifPrefs: BuyerNotifPrefs;
 };
 
@@ -24,6 +25,15 @@ export type AccountSession = BuyerSessionPublic;
 
 export type AuthAdapter = {
   updatePin: (newPin: string, currentPin?: string) => Promise<AuthResult>;
+  resetPin: (newPin: string, confirmEmail: string) => Promise<AuthResult>;
+  claimOrder: (code: string, accessCode?: string) => Promise<
+    | { kind: "ok"; code: string; alreadyClaimed?: boolean }
+    | { kind: "error"; status: number; message: string }
+  >;
+  deleteAccount: (confirmEmail: string, pin?: string) => Promise<
+    | { kind: "ok" }
+    | { kind: "error"; status: number; reason?: string; message: string }
+  >;
   loadSession: () => Promise<
     | { kind: "authenticated"; user: AccountUser; currentSessionId: string }
     | { kind: "unauthenticated" }
@@ -88,6 +98,68 @@ export const accountAdapter: AuthAdapter = {
       return { kind: "authenticated" };
     } catch {
       return { kind: "unavailable" };
+    }
+  },
+
+  resetPin: async (newPin, confirmEmail) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/pin/reset", { newPin, confirmEmail });
+      if (res.status === 503 || res.status === 404 || (res.status === 401 && data?.error === "unauthorized")) {
+        return { kind: "unavailable" };
+      }
+      if (!res.ok) {
+        return {
+          kind: "error",
+          reason: typeof data?.reason === "string" ? data.reason : undefined,
+          message: typeof data?.error === "string" ? data.error : undefined,
+        };
+      }
+      return { kind: "authenticated" };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+
+  claimOrder: async (code, accessCode) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/orders/claim", {
+        code,
+        ...(accessCode ? { accessCode } : {}),
+      });
+      if (!res.ok) {
+        return {
+          kind: "error",
+          status: res.status,
+          message: typeof data?.error === "string" ? data.error : "Gagal menautkan pesanan.",
+        };
+      }
+      return {
+        kind: "ok",
+        code: typeof data?.code === "string" ? data.code : code,
+        alreadyClaimed: Boolean(data?.alreadyClaimed),
+      };
+    } catch {
+      return { kind: "error", status: 503, message: "Layanan tidak tersedia saat ini." };
+    }
+  },
+
+  deleteAccount: async (confirmEmail, pin) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/delete", {
+        confirmEmail,
+        ...(pin ? { pin } : {}),
+      });
+      if (!res.ok) {
+        return {
+          kind: "error",
+          status: res.status,
+          reason: typeof data?.reason === "string" ? data.reason : undefined,
+          message: typeof data?.error === "string" ? data.error : "Gagal menghapus akun.",
+        };
+      }
+      return { kind: "ok" };
+    } catch {
+      return { kind: "error", status: 503, message: "Layanan tidak tersedia saat ini." };
     }
   },
 

@@ -25,7 +25,7 @@ export async function reconcileOrphanLight(orderCode: string, database: Database
   if (!order) return false;
   // Pedia/Games never heal into the Market outbox: existing false rows are ignored
   // safely by readers, and no new rows are created here.
-  if (["pedia", "games"].includes(String(order.order_kind))) return false;
+  if (["pedia", "games", "wallet_topup"].includes(String(order.order_kind))) return false;
   const items = parseOrderItems(order.items);
   if (!items.length) return false;
   await createFulfillmentJob(orderCode, null, "queued", Number(order.variant_id || items[0].variant_id || 0) || null,
@@ -42,7 +42,7 @@ export async function reconcileSettledJobs(limit = 2, database: DatabaseAccess =
     `SELECT o.code,o.items,o.fulfillment_status,fj.id AS job_id,fj.status AS job_status
      FROM orders o JOIN fulfillment_jobs fj ON fj.order_code=o.code
      WHERE o.status='lunas' AND o.payment_status='paid' AND fj.status IN ('delivered','manual_required','failed')
-       AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+       AND COALESCE(o.order_kind,'apps')='apps'
        AND (o.fulfillment_status IS NOT 'delivered' OR fj.status<>'delivered')
        AND ${deliveredItems}
        AND (SELECT COUNT(*) FROM fulfillment_items fi WHERE fi.order_code=o.code) = ${DELIVERY_LINE_COUNT_SQL}
@@ -62,7 +62,7 @@ export async function reconcileSettledJobs(limit = 2, database: DatabaseAccess =
         d1.prepare(`INSERT INTO operation_guards (operation_id,valid) SELECT ?, EXISTS(
           SELECT 1 FROM orders o JOIN fulfillment_jobs fj ON fj.order_code=o.code
           WHERE o.code=? AND o.status='lunas' AND o.payment_status='paid'
-            AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+            AND COALESCE(o.order_kind,'apps')='apps'
             AND o.fulfillment_status IS ? AND o.items IS ? AND fj.id=? AND fj.status=?
             AND ${deliveredItems}
             AND (SELECT COUNT(*) FROM fulfillment_items fi WHERE fi.order_code=o.code)=?
@@ -112,7 +112,7 @@ export async function reconcileMissingFulfillmentJobs(limit = 8): Promise<number
     `SELECT o.code FROM orders o
      LEFT JOIN fulfillment_jobs fj ON fj.order_code=o.code
      WHERE o.status='lunas' AND o.payment_status='paid'
-       AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+       AND COALESCE(o.order_kind,'apps')='apps'
        AND fj.order_code IS NULL
      ORDER BY o.updated_at ASC LIMIT ?`,
     limit,
@@ -161,7 +161,7 @@ export async function backfillMissingFulfillmentItems(limit = 8): Promise<number
      JOIN fulfillment_jobs fj ON fj.order_code=o.code
      LEFT JOIN fulfillment_items fi ON fi.order_code=o.code
      WHERE o.status='lunas' AND o.payment_status='paid'
-       AND COALESCE(o.order_kind,'apps') NOT IN ('pedia','games')
+       AND COALESCE(o.order_kind,'apps')='apps'
        AND fi.order_code IS NULL
      ORDER BY o.updated_at ASC LIMIT ?`,
     limit,
