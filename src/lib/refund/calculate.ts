@@ -35,6 +35,7 @@ export type EstimateLine = {
   start: number | null; end: number | null; warrantyEnd: number | null; duration: number | null;
   remaining: number | null; rate: number; claim: number | null; amount: number | null;
   status: "ready" | "waiting" | "review" | "no_warranty" | "warranty_ended" | "ended";
+  walletCredited?: boolean;
 };
 
 export type Estimate = { state: "ready" | "unpaid" | "refunded" | "review"; asOf: number; lines: EstimateLine[] };

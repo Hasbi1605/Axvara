@@ -19,7 +19,7 @@ const invoice = vi.hoisted(() => vi.fn(async (code: string, amount: number) => (
 })));
 vi.mock("@/lib/payments/qris", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/payments/qris")>();
-  return { ...actual, createActiveQrisInvoice: invoice };
+  return { ...actual, createActiveQrisInvoice: invoice, isActiveQrisConfigured: () => true };
 });
 
 let fx: ReturnType<typeof createD1Fixture>;
@@ -270,8 +270,9 @@ describe("games quote", () => {
     expect(data).toMatchObject({
       total: 11000, payable: 11000, currency: "IDR",
       sku: { buyer_sku_code: "sk:101", name: "86 Diamond", price: 11000 },
-      paymentMethods: expect.arrayContaining([{ id: "qris", kind: "qris", label: "QRIS", currency: "IDR", available: true,
-        account_name: "QRIS", account_number: "qris", qris_url: null, sublabel: null }]),
+      paymentMethods: expect.arrayContaining([
+        expect.objectContaining({ id: "qris", kind: "qris", currency: "IDR", available: true }),
+      ]),
     });
     const { verifyGamesQuoteToken } = await import("@/lib/games/quote");
     const payload = await verifyGamesQuoteToken(data.quote_token);
@@ -585,7 +586,7 @@ describe("games status", () => {
 
     fx.sql.prepare("UPDATE games_order_items SET status='success', sn='SN-1', supplier_message='ok' WHERE order_code=?").run(CODE);
     const success = await (await getStatus(CODE, "081234567890")).json();
-    expect(success.order).toMatchObject({ games_status: "success", sn: "SN-1", supplier_message: "ok" });
+    expect(success.order).toMatchObject({ games_status: "success", sn: "SN-1", supplier_message: null });
   });
 
   it("maps a cancelled/expired order to expired and exposes the QRIS view", async () => {

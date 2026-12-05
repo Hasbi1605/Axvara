@@ -2,11 +2,11 @@
 // Bukti kontak checkout penuh (sama seperti Pedia); status jujur: `success`
 // hanya bila item Digiflazz benar-benar sukses.
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit } from "@/lib/rateLimit";
-import { buyerOrderAccessMatches, newOrderAccessFailure, requiresOrderAccessCode } from "@/lib/order-access";
-import { gamesGameForBrand } from "@/lib/games/registry";
+import { checkRateLimit, clientIp } from "@/lib/rateLimit";
+import { buyerOrderAccessMatches, newOrderAccessFailure, requiresOrderAccessCode, verifyBuyerAccessSession } from "@/lib/order-access";
+import { contactAttemptLimited, recordContactFailure } from "@/lib/orders/contact-attempts";
 import { gamesBuyerStatus, isGamesManualRefundRequired } from "@/lib/games/status";
-import { gamesPaymentBlock, gamesQrisBlock, loadGamesOrder, maskedContact } from "@/lib/games/lookup";
+import { gamesPaymentBlock, gamesQrisBlock, loadGamesOrder, maskedContact, resolveGamesOrderGame } from "@/lib/games/lookup";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { gamesVariantName } from "@/lib/games/display-name";
 
@@ -36,8 +36,27 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { db, order, item, tx } = loaded;
   const failure = await newOrderAccessFailure(request, order, contact, { allowStatusSession: true });
   if (failure) return failure;
-  if (!requiresOrderAccessCode(order) && !(await buyerOrderAccessMatches(contact, order))) {
-    return NextResponse.json({ error: pick(locale, "Pesanan tidak ditemukan atau kode akses tidak cocok.", "Order not found or the access code does not match.") }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+  if (!requiresOrderAccessCode(order)) {
+    const sessionToken = request.headers.get("x-buyer-access-session") || "";
+    const sessionOk = sessionToken ? await verifyBuyerAccessSession(sessionToken, order) : false;
+    if (!sessionOk) {
+      const ip = clientIp(request);
+      if (await contactAttemptLimited(db, clean, ip)) {
+        return NextResponse.json(
+          { error: pick(locale, "Terlalu banyak percobaan. Coba lagi setelah 15 menit.", "Too many attempts. Try again in 15 minutes.") },
+          { status: 429, headers: { "Cache-Control": "private, no-store", "Retry-After": "900" } },
+        );
+      }
+      if (!(await buyerOrderAccessMatches(contact, order))) {
+        if (await recordContactFailure(db, clean, ip)) {
+          return NextResponse.json(
+            { error: pick(locale, "Terlalu banyak percobaan. Coba lagi setelah 15 menit.", "Too many attempts. Try again in 15 minutes.") },
+            { status: 429, headers: { "Cache-Control": "private, no-store", "Retry-After": "900" } },
+          );
+        }
+        return NextResponse.json({ error: pick(locale, "Pesanan tidak ditemukan atau kode akses tidak cocok.", "Order not found or the access code does not match.") }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+      }
+    }
   }
 
   // KlikQRIS (bila menjadi provider QRIS aktif): satu klaim durable untuk
@@ -83,17 +102,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           if (await claimSekalipayGatewayPoll(clean, false, db)) {
             const { reconcileSekalipayGatewayPayment } = await import("@/lib/payments/sekalipay-gateway");
             await reconcileSekalipayGatewayPayment(clean, db).catch(() => null);
-          }
-          const view = await gamesPaymentBlock(clean, tx, db);
-          if (view?.state === "initializing") {
-            const saved = await db.queryFirst(`SELECT pt.provider_payment_id,pt.gateway_channel,pt.gateway_estimated_fee
-              FROM payment_transactions pt WHERE pt.order_code=? AND pt.provider='sekalipay_gateway'`, clean);
-            if (saved?.provider_payment_id) {
-              // Same known invoice recovery as Pedia: the adapter can only GET.
-              const { createSekalipayGatewayInvoice } = await import("@/lib/payments/sekalipay-gateway");
-              await createSekalipayGatewayInvoice(clean, Number(tx.requested_amount), String(saved.gateway_channel), {
-                name: String(order.customer_name), email: String(order.customer_email), phone: String(order.customer_wa),
-              }, Number(saved.gateway_estimated_fee));
+            const view = await gamesPaymentBlock(clean, tx, db);
+            if (view?.state === "initializing") {
+              const saved = await db.queryFirst(`SELECT pt.provider_payment_id,pt.gateway_channel,pt.gateway_estimated_fee
+                FROM payment_transactions pt WHERE pt.order_code=? AND pt.provider='sekalipay_gateway'`, clean);
+              if (saved?.provider_payment_id) {
+                // Same known invoice recovery as Pedia: the adapter can only GET.
+                const { createSekalipayGatewayInvoice } = await import("@/lib/payments/sekalipay-gateway");
+                await createSekalipayGatewayInvoice(clean, Number(tx.requested_amount), String(saved.gateway_channel), {
+                  name: String(order.customer_name), email: String(order.customer_email), phone: String(order.customer_wa),
+                }, Number(saved.gateway_estimated_fee));
+              }
             }
           }
         } else {
@@ -108,7 +127,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     } catch { /* Saved view remains available; cron recovers interrupted work. */ }
   }
 
-  const game = gamesGameForBrand(item.game_brand);
+  const game = resolveGamesOrderGame(item);
   const status = gamesBuyerStatus(order.status, item.status);
   const success = status === "success";
   return NextResponse.json({
@@ -117,10 +136,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       code: clean,
       order_kind: "games",
       ...maskedContact(order),
-      game: game ? { slug: game.slug, name: game.name, publisher: game.publisher } : null,
+      game,
       product_name: gamesVariantName(String(item.product_name ?? ""), {
         name: game?.name ?? String(item.sk_product_name ?? item.game_brand ?? ""),
-        slug: String(item.game_slug ?? game?.slug ?? ""),
+        slug: game?.slug ?? String(item.game_slug ?? ""),
       }).slice(0, 200),
       customer_no: String(item.customer_no ?? ""),
       customer_nickname: item.customer_nickname != null ? String(item.customer_nickname) : null,
@@ -133,7 +152,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       manual_refund_required: isGamesManualRefundRequired(order, item),
       games_status_raw: item.status,
       sn: success && item.sn != null ? String(item.sn) : null,
-      supplier_message: success && item.supplier_message != null ? String(item.supplier_message) : null,
+      supplier_message: null,
       paid_at: order.paid_at != null ? String(order.paid_at) : null,
       created_at: order.created_at,
       expires_at: order.expires_at,

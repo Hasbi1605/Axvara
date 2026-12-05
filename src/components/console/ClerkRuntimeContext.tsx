@@ -8,9 +8,18 @@ export type BuyerAuthContextValue = {
   signOut: (redirectUrl?: string) => Promise<void>;
 };
 
+const clearBridgeSession = () =>
+  fetch("/api/account/logout", {
+    method: "POST",
+    credentials: "same-origin",
+    keepalive: true,
+  }).catch(() => {});
+
 const defaultContext: BuyerAuthContextValue = {
   clerkEnabled: false,
-  signOut: async () => {},
+  signOut: async () => {
+    await clearBridgeSession();
+  },
 };
 
 const BuyerAuthContext = createContext<BuyerAuthContextValue>(defaultContext);
@@ -20,6 +29,7 @@ export function ClerkRuntimeBridge({ children }: { children: ReactNode }) {
   const value: BuyerAuthContextValue = {
     clerkEnabled: true,
     signOut: async (redirectUrl = "/masuk") => {
+      await clearBridgeSession();
       await clerk.signOut({ redirectUrl });
     },
   };

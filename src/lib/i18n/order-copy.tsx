@@ -151,7 +151,7 @@ export function orderCopy(locale: Locale) {
       cancelConfirm: en ? "Yes, cancel" : "Ya, Batalkan",
       cancelling: en ? "Cancelling…" : "Membatalkan…",
       another: en ? "Track another order" : "Lacak pesanan lain",
-      summary: "Ringkasan",
+      summary: en ? "Summary" : "Ringkasan",
       service: en ? "Service" : "Layanan",
       quantity: en ? "Quantity ordered" : "Jumlah dipesan",
       target: en ? "Target link" : "Link tujuan",

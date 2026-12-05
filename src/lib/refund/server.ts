@@ -16,6 +16,19 @@ export async function refundBody(req: NextRequest, bucket: "orders:refund" | "ad
   if (req.headers.get("sec-fetch-site") === "cross-site" || !/^application\/json(?:\s*;|$)/i.test(req.headers.get("content-type") || "")) {
     return { error: refundResponse({ error: "invalid" }, 400) };
   }
+  if (bucket === "admin:refund") {
+    const origin = req.headers.get("origin");
+    const host = req.headers.get("host");
+    if (origin && host) {
+      try {
+        if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) {
+          return { error: refundResponse({ error: "invalid" }, 403) };
+        }
+      } catch {
+        return { error: refundResponse({ error: "invalid" }, 403) };
+      }
+    }
+  }
   const parsed = await readJsonBody(req, 4096);
   if (!parsed.ok || !parsed.data || typeof parsed.data !== "object" || Array.isArray(parsed.data)) {
     return { error: refundResponse({ error: "invalid" }, 400) };
@@ -41,6 +54,31 @@ export async function readEstimate(db: DatabaseAccess, order: Record<string, unk
   return { state: "ready", asOf: now, lines: rows.map(row => estimateLine(row, now)) };
 }
 
+export async function attachAdminWalletCredits(
+  db: DatabaseAccess,
+  orderCode: string,
+  estimate: Estimate,
+): Promise<Estimate> {
+  if (!db.d1 || !estimate.lines.length) return estimate;
+  try {
+    const rows = await db.queryAll(
+      "SELECT idempotency_key FROM wallet_ledger WHERE reason='refund' AND reference=? AND amount>0",
+      orderCode,
+    );
+    if (!rows.length) return estimate;
+    const keys = new Set(rows.map((r) => String(r.idempotency_key)));
+    return {
+      ...estimate,
+      lines: estimate.lines.map((line) => ({
+        ...line,
+        walletCredited: keys.has(`wallet:refund:${orderCode}:${line.id}`),
+      })),
+    };
+  } catch {
+    return estimate;
+  }
+}
+
 export function newShareToken(): string {
   return toHex(crypto.getRandomValues(new Uint8Array(24)));
 }
@@ -55,5 +93,9 @@ export async function readShare(db: DatabaseAccess, token: string, now = refundN
   const row = await db.queryFirst(`SELECT s.snapshot,s.expires_at FROM market_refund_shares s JOIN orders o ON o.code=s.order_code
     WHERE s.token_hash=? AND s.expires_at>? AND o.status='lunas' AND o.payment_status='paid'`, await hashShare(token), now);
   if (!row) return null;
-  return { ...JSON.parse(String(row.snapshot)), expires: Number(row.expires_at) };
+  try {
+    return { ...JSON.parse(String(row.snapshot)), expires: Number(row.expires_at) };
+  } catch {
+    return null;
+  }
 }

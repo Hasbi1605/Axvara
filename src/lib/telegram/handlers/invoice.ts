@@ -18,7 +18,9 @@ import { orderStatusKeyboard, qrisInvoiceKeyboard, minimalMenuKeyboard, otherMet
 import {
   outOfStockMessage, alreadyPendingMessage, errorMessage, invoiceMessage,
 } from "@/lib/telegram/messages";
-import { invoiceItemName } from "@/lib/telegram/messages/format";
+import { escapeHtml, invoiceItemName } from "@/lib/telegram/messages/format";
+import { createDatabaseAccess } from "@/lib/db-access";
+import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { getActiveVariant, formatDuration, formatVariantLabel, buyerWarrantyLabel, effectiveVariantStock, type VariantSummary } from "@/lib/catalog";
 import { isCriticalSendResult } from "@/lib/telegram/webhook-errors";
 import { generateOrderCode } from "@/lib/security";
@@ -77,7 +79,7 @@ export async function handlePayWithQris(
   if (!emailConfirmed && !hasNewMethodDraft) await clearPendingAction(from);
 
   const existingOrder = await queryFirst(
-    `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+    `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
      ORDER BY CASE WHEN variant_id=? THEN 0 ELSE 1 END, id DESC LIMIT 1`,
     String(chatId), variantId,
   );
@@ -361,6 +363,22 @@ export async function createAndSendVariantInvoice(
         await sendMessage({ chat_id: chatId, text: tgLocale === "en" ? "An active email is required before creating the invoice." : "Email aktif dibutuhkan sebelum membuat tagihan.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard(invoiceOpts) });
         return;
       }
+      const guardSlot = await consumeCheckoutSlot(
+        createDatabaseAccess(),
+        await checkoutSubjects({ ip: `tg:${from.id}`, wa: "", email: buyerEmail ?? "" }),
+        orderCode,
+      );
+      if (!guardSlot.allowed) {
+        await sendMessage({
+          chat_id: chatId,
+          text: guardSlot.reason === "unavailable"
+            ? (tgLocale === "en" ? "Checkout is temporarily busy. Please try again in a moment." : "Layanan checkout sedang sibuk. Silakan coba sesaat lagi.")
+            : (tgLocale === "en" ? "Too many new order attempts in a short time. Please wait a few minutes and try again." : "Terlalu banyak pembuatan pesanan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi."),
+          parse_mode: "HTML",
+          reply_markup: minimalMenuKeyboard(invoiceOpts),
+        });
+        return;
+      }
       const created = await createChannelOrderAtomic({
         orderCode,
         lines: [{
@@ -387,7 +405,7 @@ export async function createAndSendVariantInvoice(
       if (created.isExisting) {
         // The concurrent winner owns invoice creation and all compensation.
         // A loser only links to that order, never uses its newly generated code.
-        await sendMessage({ chat_id: chatId, text: tgLocale === "en" ? `You still have an order awaiting payment: ${created.code}. Use the same invoice.` : `Masih ada pesanan menunggu pembayaran: ${created.code}. Gunakan tagihan yang sama.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(created.code, invoiceOpts) });
+        await sendMessage({ chat_id: chatId, text: tgLocale === "en" ? `You still have an order awaiting payment: ${escapeHtml(created.code)}. Use the same invoice.` : `Masih ada pesanan menunggu pembayaran: ${escapeHtml(created.code)}. Gunakan tagihan yang sama.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(created.code, invoiceOpts) });
         return;
       }
     } catch (reservationError) {
@@ -477,7 +495,7 @@ export async function createAndSendVariantInvoice(
     if (error instanceof Error && error.message.startsWith("klikqris_")) {
       const initializing = await queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='klikqris' AND status IN ('initializing','pending')", orderCode).catch(() => ({ id: 1 }));
       if (initializing) {
-        await sendMessage({ chat_id: chatId, text: invoiceLocale === "en" ? `The invoice is not available yet. Order code: ${orderCode}. Use Check Status for the same invoice; do not create a new order.` : `Tagihan belum tersedia. Kode pesanan: ${orderCode}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(orderCode, invoiceOpts) }).catch(() => {});
+        await sendMessage({ chat_id: chatId, text: invoiceLocale === "en" ? `The invoice is not available yet. Order code: ${escapeHtml(orderCode)}. Use Check Status for the same invoice; do not create a new order.` : `Tagihan belum tersedia. Kode pesanan: ${escapeHtml(orderCode)}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`, parse_mode: "HTML", reply_markup: qrisInvoiceKeyboard(orderCode, invoiceOpts) }).catch(() => {});
         return;
       }
     }
@@ -514,8 +532,8 @@ export async function createAndSendVariantInvoice(
       chat_id: chatId,
       text: orderInserted && preserveReservation
         ? (invoiceLocale === "en"
-          ? `Invoice cannot be confirmed yet. Order code: ${orderCode}. Use Check Status for the same invoice; do not create a new order.`
-          : `Tagihan belum bisa dikonfirmasi. Kode pesanan: ${orderCode}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`)
+          ? `Invoice cannot be confirmed yet. Order code: ${escapeHtml(orderCode)}. Use Check Status for the same invoice; do not create a new order.`
+          : `Tagihan belum bisa dikonfirmasi. Kode pesanan: ${escapeHtml(orderCode)}. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`)
         : errorMessage({ locale: invoiceLocale }),
       parse_mode: "HTML",
       ...(orderInserted && preserveReservation

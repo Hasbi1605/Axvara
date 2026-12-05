@@ -150,6 +150,15 @@ export async function processJobItems(
     const owned = await writeJobOutcome(jobId, lease, "delivered", aggregate, database, { clearCursor: true });
     return owned ? { done: true, attempted, finished: true } : { done: false, reason: "not_owned", attempted, finished: false };
   }
+  if (!mismatches.length && rows.length > 0 && pending.length === 0 && !failure && !sendDeferred
+    && rows.some((r) => String(r.status) === "failed")
+    && rows.every((r) => ["delivered", "manual_required", "failed"].includes(String(r.status)))) {
+    const failedError = String(rows.find((r) => String(r.status) === "failed")?.last_error || "delegated_supplier_failed").slice(0, 500);
+    const owned = await writeJobOutcome(jobId, lease, "failed", "failed", database, { error: failedError, clearCursor: true });
+    return owned
+      ? { done: false, reason: "item_failed", attempted, finished: true }
+      : { done: false, reason: "not_owned", attempted, finished: false };
+  }
   if (failure) {
     const outcome = await scheduleRetryFenced(jobId, failure, lease, database, true);
     return { done: false, reason: outcome.owned ? "item_failed" : "not_owned", attempted, finished: false };

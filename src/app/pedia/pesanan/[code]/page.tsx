@@ -25,6 +25,7 @@ import { MobileCollapsible } from "@/components/storefront/ProductCopy";
 import type { PediaServiceCopy } from "@/lib/pedia/service-copy";
 import { localizePediaServiceCopy } from "@/lib/pedia/service-copy";
 import { useDisplayLocale, useDisplayPrices } from "@/hooks/useDisplayPrices";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { fill, pediaCopy, pediaServiceName } from "@/lib/pedia/copy";
 import { isValidOrderContact, orderAccessHeaders, readOrderContact, rememberOrderContact } from "@/lib/order-access-client";
 
@@ -130,6 +131,31 @@ export default function PediaOrderStatusPage() {
   const [cancelContact, setCancelContact] = useState("");
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const refillDialogRef = useRef<HTMLDivElement>(null);
+  const refillInputRef = useRef<HTMLInputElement>(null);
+  const cancelDialogRef = useRef<HTMLDivElement>(null);
+  const cancelInputRef = useRef<HTMLInputElement>(null);
+  const closeRefillDialog = useCallback(() => {
+    if (!refillBusy) setRefillOpen(false);
+  }, [refillBusy]);
+  const closeCancelDialog = useCallback(() => {
+    if (!cancelBusy) {
+      setConfirmingCancel(false);
+      setCancelError(null);
+    }
+  }, [cancelBusy]);
+  useModalA11y({
+    active: refillOpen && Boolean(data?.refill_eligible),
+    containerRef: refillDialogRef,
+    onClose: closeRefillDialog,
+    initialFocusRef: refillInputRef,
+  });
+  useModalA11y({
+    active: confirmingCancel,
+    containerRef: cancelDialogRef,
+    onClose: closeCancelDialog,
+    initialFocusRef: cancelInputRef,
+  });
   // Harga tampil mengikuti preferensi Market (USD hanya tampilan; tagihan tetap QRIS/IDR).
   const display = useDisplayPrices([data?.qris ? Number(data.qris.payable_amount) : 0].filter((value) => Number.isFinite(value) && value > 0));
   const money = (value: number) => (display.currency === "USD" ? display.text(value) : formatRupiah(value));
@@ -413,9 +439,10 @@ export default function PediaOrderStatusPage() {
               {!refillOpen && reason !== "expired" && reason !== "in_progress" && <button type="button" onClick={() => setRefillOpen(true)} disabled={!data.refill_eligible} className="mt-3 min-h-11 w-full rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 text-sm font-bold text-[#00E5FF] transition hover:bg-[#00E5FF]/20 disabled:cursor-not-allowed disabled:opacity-45">{t.statusRefillOpen}</button>}
               {reason === "no_supplier_order" && <a href={`${SITE.webUrl}/wa?pesan=${encodeURIComponent(fill(t.statusHelpRefill, { code: data.code }))}`} className="mt-2 inline-flex min-h-11 items-center font-semibold text-[#00E5FF] underline underline-offset-4">{t.statusRefillAskAdmin}</a>}
               {data.refill_eligible && refillOpen && (
-                <div className="mt-3 rounded-[14px] border border-white/12 bg-white/[0.04] p-4" role="dialog" aria-label={t.statusRefillVerify}>
+                <div ref={refillDialogRef} tabIndex={-1} className="mt-3 rounded-[14px] border border-white/12 bg-white/[0.04] p-4" role="dialog" aria-modal="true" aria-label={t.statusRefillVerify}>
                   <label htmlFor="refill-contact" className="text-xs font-medium text-white/60">{t.statusRefillContact}</label>
                   <input
+                    ref={refillInputRef}
                     id="refill-contact"
                     value={refillContact}
                     onChange={(e) => setRefillContact(e.target.value)}
@@ -443,11 +470,11 @@ export default function PediaOrderStatusPage() {
                   : <span className={`${linkClass} border border-white/10 px-2 text-[11px] font-medium text-white/35 sm:text-xs`}>{t.statusCancelOrder}</span>}
               </div>
             ) : (
-              <div className="rounded-2xl border border-red-400/20 bg-red-500/[0.06] p-4" role="dialog" aria-label={t.statusCancelDialog}>
+              <div ref={cancelDialogRef} tabIndex={-1} className="rounded-2xl border border-red-400/20 bg-red-500/[0.06] p-4" role="dialog" aria-modal="true" aria-label={t.statusCancelDialog}>
                 <p className="text-sm font-semibold text-red-200">{fill(t.statusCancelConfirmTitle, { code: data.code })}</p>
                 <p className="mt-1 text-xs leading-5 text-white/55">{t.statusCancelConfirmNote}</p>
                 <label htmlFor="cancel-contact" className="mt-3 block text-xs font-medium text-white/60">{t.statusRefillContact}</label>
-                <input id="cancel-contact" value={cancelContact} onChange={(e) => setCancelContact(e.target.value)} placeholder={t.statusRefillContactPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-4 text-base text-white placeholder:text-white/55 focus:border-red-400/40 focus:outline-none md:text-sm" />
+                <input ref={cancelInputRef} id="cancel-contact" value={cancelContact} onChange={(e) => setCancelContact(e.target.value)} placeholder={t.statusRefillContactPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-4 text-base text-white placeholder:text-white/55 focus:border-red-400/40 focus:outline-none md:text-sm" />
                 {cancelError && <p role="alert" className="mt-2 text-xs text-red-300">{cancelError}</p>}
                 <div className="mt-3 grid grid-cols-2 gap-2.5">
                   <button type="button" onClick={() => { setConfirmingCancel(false); setCancelError(null); }} disabled={cancelBusy} className="flex h-10 items-center justify-center rounded-xl border border-white/10 px-3 text-sm font-semibold text-white/60 transition hover:bg-white/5 disabled:opacity-50">{t.statusCancelBack}</button>

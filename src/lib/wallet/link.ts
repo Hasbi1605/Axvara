@@ -30,7 +30,7 @@ export async function issueWalletLinkRequest(db: Db, tg: TelegramPrincipal) {
     d1.prepare("DELETE FROM wallet_link_challenges WHERE telegram_user_id=? AND used_at IS NULL").bind(id),
     d1.prepare(`INSERT INTO wallet_link_requests (telegram_user_id,token_hash,expires_at)
       SELECT ?,?,datetime('now','+15 minutes') WHERE NOT EXISTS
-      (SELECT 1 FROM wallet_accounts WHERE telegram_user_id=? AND buyer_id IS NOT NULL)
+      (SELECT 1 FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL WHERE a.telegram_user_id=? AND a.buyer_id IS NOT NULL)
       ON CONFLICT(telegram_user_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at`)
       .bind(id,hash,id),
   ]);
@@ -54,9 +54,10 @@ export async function authorizeWalletLink(db: Db, request: string, buyerId: stri
   const [result] = await d1.batch([
     d1.prepare(`INSERT INTO wallet_link_challenges (token_hash,buyer_id,telegram_user_id,expires_at)
       SELECT ?,?,r.telegram_user_id,datetime('now','+10 minutes') FROM wallet_link_requests r
-      WHERE r.token_hash=? AND r.expires_at>datetime('now') AND NOT EXISTS
-      (SELECT 1 FROM wallet_accounts WHERE buyer_id=? AND telegram_user_id IS NOT NULL)`)
-      .bind(confirmHash,buyerId,hash,buyerId),
+      WHERE r.token_hash=? AND r.expires_at>datetime('now')
+        AND EXISTS (SELECT 1 FROM buyer_users b WHERE b.id=? AND b.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM wallet_accounts WHERE buyer_id=? AND telegram_user_id IS NOT NULL)`)
+      .bind(confirmHash,buyerId,hash,buyerId,buyerId),
     d1.prepare(`DELETE FROM wallet_link_requests WHERE token_hash=? AND EXISTS
       (SELECT 1 FROM wallet_link_challenges WHERE token_hash=?)`).bind(hash,confirmHash),
   ]);
@@ -65,7 +66,7 @@ export async function authorizeWalletLink(db: Db, request: string, buyerId: stri
 }
 
 export async function getWalletLinkHint(db: Db, tg: TelegramPrincipal, token: string) {
-  const row = await dbFor(db).prepare(`SELECT b.email FROM wallet_link_challenges c JOIN buyer_users b ON b.id=c.buyer_id
+  const row = await dbFor(db).prepare(`SELECT b.email FROM wallet_link_challenges c JOIN buyer_users b ON b.id=c.buyer_id AND b.deleted_at IS NULL
     WHERE c.token_hash=? AND c.telegram_user_id=? AND c.used_at IS NULL AND c.expires_at>datetime('now')`)
     .bind(await digest(token,"confirm"),privateId(tg)).first() as { email: string } | null;
   if (!row) throw Error("wallet_link_invalid");
@@ -77,7 +78,9 @@ export async function consumeWalletLink(db: Db, tg: TelegramPrincipal, token: st
   // The trigger completes the one-to-one binding in this same SQL statement;
   // a conflict rolls back used_at and never reassigns/merges existing wallets.
   const result = await dbFor(db).prepare(`UPDATE wallet_link_challenges SET used_at=datetime('now')
-    WHERE token_hash=? AND telegram_user_id=? AND used_at IS NULL AND expires_at>datetime('now') RETURNING id`)
+    WHERE token_hash=? AND telegram_user_id=? AND used_at IS NULL AND expires_at>datetime('now')
+      AND EXISTS (SELECT 1 FROM buyer_users b WHERE b.id=wallet_link_challenges.buyer_id AND b.deleted_at IS NULL)
+    RETURNING id`)
     .bind(await digest(token,"confirm"),privateId(tg)).first();
   // meta.changes includes trigger side effects on workerd, unlike node:sqlite.
   if (!result) throw Error("wallet_link_invalid");
@@ -95,8 +98,9 @@ async function view(db: Db, kind: "buyer" | "telegram", id: string, opts?: Walle
   const limit = Math.min(Math.max(1, Math.floor(opts?.limit ?? 20)), 100);
   const offset = Math.max(0, Math.floor(opts?.offset ?? 0));
   const filterKind = opts?.walletKind === "shopping" || opts?.walletKind === "affiliate" ? opts.walletKind : null;
-  const principal = kind === "telegram" ? `SELECT * FROM wallet_accounts WHERE telegram_user_id=? AND buyer_id IS NOT NULL` :
-    `SELECT a.id,a.telegram_user_id FROM buyer_users b LEFT JOIN wallet_accounts a ON a.buyer_id=b.id WHERE b.id=?`;
+  const principal = kind === "telegram"
+    ? `SELECT a.id,a.telegram_user_id FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL WHERE a.telegram_user_id=?`
+    : `SELECT a.id,a.telegram_user_id FROM buyer_users b LEFT JOIN wallet_accounts a ON a.buyer_id=b.id WHERE b.id=? AND b.deleted_at IS NULL`;
   const joinFilter = filterKind ? ` AND l.wallet_kind=?` : "";
   const bindings: unknown[] = filterKind ? [id, filterKind, limit, offset] : [id, limit, offset];
   const { results } = await dbFor(db).prepare(`WITH account AS (${principal}) SELECT
@@ -128,8 +132,8 @@ export async function readBuyerWallet(db: Db, buyerId: string, opts?: WalletRead
 }
 export async function ensureBuyerWalletAccount(db: Db, buyerId: string): Promise<string> {
   const d1 = dbFor(db);
-  await d1.prepare("INSERT OR IGNORE INTO wallet_accounts(buyer_id) VALUES (?)").bind(buyerId).run();
-  const row = await d1.prepare("SELECT id FROM wallet_accounts WHERE buyer_id=?").bind(buyerId).first() as { id: string } | null;
+  await d1.prepare("INSERT OR IGNORE INTO wallet_accounts(buyer_id) SELECT id FROM buyer_users WHERE id=? AND deleted_at IS NULL").bind(buyerId).run();
+  const row = await d1.prepare("SELECT a.id FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL WHERE a.buyer_id=?").bind(buyerId).first() as { id: string } | null;
   if (!row?.id) throw Error("wallet_unknown_owner");
   return row.id;
 }

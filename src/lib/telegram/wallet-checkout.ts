@@ -1,12 +1,18 @@
 import { execRun, getD1, isD1Mode, queryFirst, StockReservationError, WalletInsufficientFundsError } from "@/lib/db";
+import { createDatabaseAccess } from "@/lib/db-access";
 import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { notifyPaymentMaintenance } from "@/lib/telegram/payment-maintenance";
 import { answerCallbackQuery, safeEditOrSend } from "@/lib/telegram/api";
 import {
+  gamesPaidKeyboard,
   minimalMenuKeyboard,
   otherMethodsEntryKeyboard,
   paidOrderStatusKeyboard,
+  pediaPaidKeyboard,
+  type Payq1OfferSource,
 } from "@/lib/telegram/keyboards";
+import { escapeHtml } from "@/lib/telegram/messages/format";
 import { paymentMethodNoticeMessage } from "@/lib/telegram/messages/purchase";
 import { outOfStockMessage } from "@/lib/telegram/messages/status";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
@@ -23,6 +29,7 @@ import { createPediaTelegramOrderAtomic } from "@/lib/telegram/pedia-checkout";
 import { readCheckoutEmail } from "@/lib/telegram/checkout-email";
 import { generateOrderCode } from "@/lib/security";
 import { schedulePaidFulfillment } from "@/lib/payments/paid-fulfillment";
+import { notifyTelegramPaidAdmin } from "@/lib/telegram/order-notifications";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { walletAmount } from "@/lib/i18n/wallet";
 import type { Locale } from "@/lib/i18n/locale";
@@ -102,6 +109,39 @@ export function parsePayWalletCallback(
   return { nonce: match[1], op: match[2] as "link" | "low" | "pay" | "confirm" };
 }
 
+async function offerSourceForKeyboard(source: Payq1State["source"]): Promise<Payq1OfferSource> {
+  if (source.kind === "games") {
+    const { gameCallbackRef } = await import("./handlers/games");
+    return {
+      kind: "games",
+      productId: source.productId,
+      slug: await gameCallbackRef(source.slug),
+    };
+  }
+  return source;
+}
+
+async function hasDeactivatedLinkedAccount(telegramUserId: string): Promise<boolean> {
+  if (!isBuyerAccountEnabled() || !isD1Mode()) return false;
+  const d1 = getD1();
+  if (!d1) return false;
+  try {
+    const row = (await d1
+      .prepare(
+        `SELECT a.buyer_id, b.id AS active_buyer_id
+           FROM wallet_accounts a
+           LEFT JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+          WHERE a.telegram_user_id=?
+          LIMIT 1`,
+      )
+      .bind(telegramUserId)
+      .first()) as { buyer_id?: string | null; active_buyer_id?: string | null } | null;
+    return Boolean(row?.buyer_id && !row.active_buyer_id);
+  } catch {
+    return false;
+  }
+}
+
 async function clearPayq1Exact(userId: string, raw: string): Promise<void> {
   await execRun(
     `UPDATE telegram_users SET pending_action=NULL, updated_at=datetime('now') WHERE user_id=? AND pending_action=?`,
@@ -135,7 +175,7 @@ function paidReceiptText(params: {
     ? [
         `✅ <b>Paid with AXVARA Balance</b>`,
         ``,
-        `Order   : <code>${params.code}</code>`,
+        `Order   : <code>${escapeHtml(params.code)}</code>`,
         `Total   : <b>${rp(params.subtotal)}</b> (zero fee)`,
         `Balance : ${rp(params.remainingBalance)}`,
         ``,
@@ -144,12 +184,23 @@ function paidReceiptText(params: {
     : [
         `✅ <b>Pembayaran Saldo AXVARA Berhasil</b>`,
         ``,
-        `Pesanan : <code>${params.code}</code>`,
+        `Pesanan : <code>${escapeHtml(params.code)}</code>`,
         `Total   : <b>${rp(params.subtotal)}</b> (tanpa biaya admin)`,
         `Sisa    : ${rp(params.remainingBalance)}`,
         ``,
         progress,
       ].join("\n");
+}
+
+async function markWalletPaidNotifications(orderCode: string, sendAdmin: boolean): Promise<void> {
+  await execRun(
+    `UPDATE orders SET telegram_paid_notified_at=datetime('now'), updated_at=datetime('now')
+       WHERE code=? AND telegram_paid_notified_at IS NULL`,
+    orderCode,
+  ).catch(() => undefined);
+  if (sendAdmin) {
+    await notifyTelegramPaidAdmin(orderCode).catch(() => undefined);
+  }
 }
 
 async function executeWalletPayment(params: {
@@ -166,6 +217,7 @@ async function executeWalletPayment(params: {
   const ownerId = String(from.id);
   const idempotencyKey = `tgw:${ownerId}:${state.nonce}`;
   const rp = (n: number) => walletAmount(Math.max(0, n), locale);
+  const kbSource = await offerSourceForKeyboard(state.source);
 
   const failOffer = async (text: string) => {
     await safeEditOrSend({
@@ -173,9 +225,29 @@ async function executeWalletPayment(params: {
       message_id: messageId,
       text,
       parse_mode: "HTML",
-      reply_markup: otherMethodsEntryKeyboard({ locale, source: state.source, tag: state.tag }),
+      reply_markup: otherMethodsEntryKeyboard({ locale, source: kbSource, tag: state.tag }),
     });
   };
+
+  const db = createDatabaseAccess();
+  const subjects = await checkoutSubjects({
+    ip: `tg:${ownerId}`,
+    wa: "",
+    email: linked.email ?? state.contact.email ?? "",
+  });
+  const slot = await consumeCheckoutSlot(db, subjects, idempotencyKey);
+  if (!slot.allowed) {
+    await failOffer(
+      slot.reason === "unavailable"
+        ? en
+          ? "Checkout is temporarily busy. Please try again in a moment."
+          : "Layanan checkout sedang sibuk. Silakan coba sesaat lagi."
+        : en
+          ? "Too many new order attempts in a short time. Please wait a few minutes and try again."
+          : "Terlalu banyak pembuatan pesanan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi.",
+    );
+    return;
+  }
 
   if (state.source.kind === "games") {
     const code = generateOrderCode().replace(/^AXV-/, "AXG-");
@@ -225,6 +297,25 @@ async function executeWalletPayment(params: {
     }
 
     await clearPayq1Exact(ownerId, raw);
+    const after = await readLinkedTelegramBuyerWallet(ownerId);
+    const sentReceipt = await safeEditOrSend({
+      chat_id: chatId,
+      message_id: messageId,
+      text: paidReceiptText({
+        code: created.code,
+        subtotal: created.subtotal,
+        remainingBalance: after?.shopping ?? Math.max(0, linked.shopping - created.subtotal),
+        locale,
+        kind: "games",
+      }),
+      parse_mode: "HTML",
+      reply_markup: gamesPaidKeyboard(created.code, { locale }),
+    });
+    if (sentReceipt.ok) {
+      await markWalletPaidNotifications(created.code, !created.isExisting);
+    } else if (!created.isExisting) {
+      await notifyTelegramPaidAdmin(created.code).catch(() => undefined);
+    }
     if (!created.isExisting) {
       await schedulePaidFulfillment(created.code, "games", "wallet").catch(() => undefined);
       trackFunnelEvent({
@@ -239,20 +330,6 @@ async function executeWalletPayment(params: {
         method: "wallet",
       });
     }
-    const after = await readLinkedTelegramBuyerWallet(ownerId);
-    await safeEditOrSend({
-      chat_id: chatId,
-      message_id: messageId,
-      text: paidReceiptText({
-        code: created.code,
-        subtotal: created.subtotal,
-        remainingBalance: after?.shopping ?? Math.max(0, linked.shopping - created.subtotal),
-        locale,
-        kind: "games",
-      }),
-      parse_mode: "HTML",
-      reply_markup: paidOrderStatusKeyboard(created.code, { locale }),
-    });
     return;
   }
 
@@ -304,6 +381,25 @@ async function executeWalletPayment(params: {
     }
 
     await clearPayq1Exact(ownerId, raw);
+    const after = await readLinkedTelegramBuyerWallet(ownerId);
+    const sentReceipt = await safeEditOrSend({
+      chat_id: chatId,
+      message_id: messageId,
+      text: paidReceiptText({
+        code: created.code,
+        subtotal: created.subtotal,
+        remainingBalance: after?.shopping ?? Math.max(0, linked.shopping - created.subtotal),
+        locale,
+        kind: "pedia",
+      }),
+      parse_mode: "HTML",
+      reply_markup: pediaPaidKeyboard(created.code, { locale }),
+    });
+    if (sentReceipt.ok) {
+      await markWalletPaidNotifications(created.code, !created.isExisting);
+    } else if (!created.isExisting) {
+      await notifyTelegramPaidAdmin(created.code).catch(() => undefined);
+    }
     if (!created.isExisting) {
       await schedulePaidFulfillment(created.code, "pedia", "wallet").catch(() => undefined);
       trackFunnelEvent({
@@ -317,20 +413,6 @@ async function executeWalletPayment(params: {
         method: "wallet",
       });
     }
-    const after = await readLinkedTelegramBuyerWallet(ownerId);
-    await safeEditOrSend({
-      chat_id: chatId,
-      message_id: messageId,
-      text: paidReceiptText({
-        code: created.code,
-        subtotal: created.subtotal,
-        remainingBalance: after?.shopping ?? Math.max(0, linked.shopping - created.subtotal),
-        locale,
-        kind: "pedia",
-      }),
-      parse_mode: "HTML",
-      reply_markup: paidOrderStatusKeyboard(created.code, { locale }),
-    });
     return;
   }
 
@@ -350,7 +432,7 @@ async function executeWalletPayment(params: {
       reply_markup:
         reason === "stock"
           ? minimalMenuKeyboard({ locale })
-          : otherMethodsEntryKeyboard({ locale, source: state.source, tag: state.tag }),
+          : otherMethodsEntryKeyboard({ locale, source: kbSource, tag: state.tag }),
     });
     return;
   }
@@ -369,10 +451,20 @@ async function executeWalletPayment(params: {
   }
 
   const existing = await queryFirst(
-    `SELECT code, subtotal FROM orders WHERE quote_id=?`,
+    `SELECT code, subtotal, order_kind, status, payment_status, buyer_user_id
+       FROM orders
+      WHERE quote_id=? AND COALESCE(order_kind,'apps')!='wallet_topup'`,
     idempotencyKey,
   ).catch(() => null);
   if (existing) {
+    if (
+      String(existing.status ?? "") !== "lunas" ||
+      String(existing.payment_status ?? "") !== "paid" ||
+      String(existing.buyer_user_id ?? "") !== linked.buyerId
+    ) {
+      await failOffer(paymentMethodNoticeMessage("create_failed", { locale }));
+      return;
+    }
     await clearPayq1Exact(ownerId, raw);
     const after = await readLinkedTelegramBuyerWallet(ownerId);
     await safeEditOrSend({
@@ -419,20 +511,8 @@ async function executeWalletPayment(params: {
       const { clearPixelverifStash } = await import("./handlers/buyer-input");
       await clearPixelverifStash(ownerId).catch(() => undefined);
     }
-    if (!created.isExisting) {
-      await schedulePaidFulfillment(created.code, "apps", "wallet").catch(() => undefined);
-      trackFunnelEvent({
-        stage: "order",
-        method: "wallet",
-        subtotal: created.subtotal,
-        locale,
-        productId: state.source.productId,
-        variantId: state.source.variantId,
-        quantity: state.source.qty,
-      });
-    }
     const after = await readLinkedTelegramBuyerWallet(ownerId);
-    await safeEditOrSend({
+    const sentReceipt = await safeEditOrSend({
       chat_id: chatId,
       message_id: messageId,
       text: paidReceiptText({
@@ -445,6 +525,23 @@ async function executeWalletPayment(params: {
       parse_mode: "HTML",
       reply_markup: paidOrderStatusKeyboard(created.code, { locale }),
     });
+    if (sentReceipt.ok) {
+      await markWalletPaidNotifications(created.code, !created.isExisting);
+    } else if (!created.isExisting) {
+      await notifyTelegramPaidAdmin(created.code).catch(() => undefined);
+    }
+    if (!created.isExisting) {
+      await schedulePaidFulfillment(created.code, "apps", "wallet").catch(() => undefined);
+      trackFunnelEvent({
+        stage: "order",
+        method: "wallet",
+        subtotal: created.subtotal,
+        locale,
+        productId: state.source.productId,
+        variantId: state.source.variantId,
+        quantity: state.source.qty,
+      });
+    }
   } catch (error) {
     if (error instanceof WalletInsufficientFundsError) {
       await failOffer(
@@ -455,6 +552,18 @@ async function executeWalletPayment(params: {
       return;
     }
     if (error instanceof StockReservationError) {
+      if (error.reason === "pending_order_exists") {
+        await failOffer(
+          en
+            ? "You still have an unpaid pending order. Finish or cancel it first."
+            : "Kamu masih punya pesanan pending yang belum dibayar. Selesaikan atau batalkan dulu.",
+        );
+        return;
+      }
+      if (error.reason && error.reason !== "stock") {
+        await failOffer(paymentMethodNoticeMessage("catalog_changed", { locale }));
+        return;
+      }
       await safeEditOrSend({
         chat_id: chatId,
         message_id: messageId,
@@ -474,6 +583,7 @@ export async function handlePayWalletAction(
   data: string,
   from: { id: number; first_name: string; username?: string },
   callbackId?: string,
+  chatType?: string,
 ): Promise<void> {
   const ctx = await tgCtxFor(from.id);
   const locale = ctx.locale;
@@ -483,7 +593,13 @@ export async function handlePayWalletAction(
   };
 
   const parsed = parsePayWalletCallback(data);
-  if (!parsed || !Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) {
+  if (
+    !parsed ||
+    (chatType !== undefined && chatType !== "private") ||
+    !Number.isSafeInteger(chatId) ||
+    chatId <= 0 ||
+    chatId !== from.id
+  ) {
     await answer();
     return;
   }
@@ -515,6 +631,7 @@ export async function handlePayWalletAction(
     return;
   }
 
+  const ownerId = String(from.id);
   const rp = (n: number) => walletAmount(Math.max(0, n), locale);
   const backRow = [
     {
@@ -523,7 +640,32 @@ export async function handlePayWalletAction(
       style: "primary" as const,
     },
   ];
-  const linked = await readLinkedTelegramBuyerWallet(String(from.id));
+  const linked = await readLinkedTelegramBuyerWallet(ownerId);
+
+  if (!linked) {
+    const deactivated = await hasDeactivatedLinkedAccount(ownerId);
+    await answer();
+    if (deactivated) {
+      await safeEditOrSend({
+        chat_id: chatId,
+        message_id: messageId,
+        text: en
+          ? [
+              `⚠️ <b>AXVARA Account Inactive</b>`,
+              ``,
+              `The AXVARA web account linked to this Telegram is no longer active. Please pay directly via QRIS or Crypto below.`,
+            ].join("\n")
+          : [
+              `⚠️ <b>Akun AXVARA Tidak Aktif</b>`,
+              ``,
+              `Akun web AXVARA yang tertaut ke Telegram ini sudah dihapus atau tidak aktif. Silakan lanjutkan pembayaran lewat QRIS atau Crypto di bawah.`,
+            ].join("\n"),
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [backRow] },
+      });
+      return;
+    }
+  }
 
   if (parsed.op === "link" || !linked) {
     await answer();

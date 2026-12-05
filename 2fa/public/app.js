@@ -85,6 +85,14 @@ function el(tag, text, cls) {
   return n;
 }
 
+function cssEscapeAttr(value) {
+  const str = String(value);
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(str);
+  }
+  return str.replace(/["\\]/g, "\\$&");
+}
+
 function announce(message) {
   if (!els.announcer || !message) return;
   let text = message;
@@ -639,9 +647,10 @@ async function updateTick() {
         });
         if (seq !== tickSeq) return;
         lastComputedBulkCodes.set(item.lineNumber, res.code);
-        const btn = els.bulkList?.querySelector(`button.row-code-btn[data-line="${item.lineNumber}"]`);
+        const escapedLine = cssEscapeAttr(item.lineNumber);
+        const btn = els.bulkList?.querySelector(`button.row-code-btn[data-line="${escapedLine}"]`);
         if (btn) btn.textContent = formatOtpDisplay(res.code);
-        const secTag = els.bulkList?.querySelector(`[data-sec-for="${item.lineNumber}"]`);
+        const secTag = els.bulkList?.querySelector(`[data-sec-for="${escapedLine}"]`);
         if (secTag) secTag.textContent = `${res.remaining}d`;
       } catch {
         // Ignore single-row failure
@@ -663,9 +672,10 @@ async function updateTick() {
         });
         if (seq !== tickSeq) return;
         lastComputedSavedCodes.set(item.id, res.code);
-        const btn = els.savedList?.querySelector(`button[data-saved-code="${item.id}"]`);
+        const escapedId = cssEscapeAttr(item.id);
+        const btn = els.savedList?.querySelector(`button[data-saved-code="${escapedId}"]`);
         if (btn) btn.textContent = formatOtpDisplay(res.code);
-        const secTag = els.savedList?.querySelector(`[data-saved-sec="${item.id}"]`);
+        const secTag = els.savedList?.querySelector(`[data-saved-sec="${escapedId}"]`);
         if (secTag) secTag.textContent = `${res.remaining}d`;
       } catch {
         // Ignore corrupt saved item

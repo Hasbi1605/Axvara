@@ -2,9 +2,12 @@ import { NextRequest } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http-body";
+import type { Locale } from "@/lib/i18n/locale";
 import {
+  buyerRequestLocale,
   guardBuyerAccountApi,
   jsonNoStore,
+  pickBuyerCopy,
   requireClerkBuyerId,
 } from "@/lib/buyer-account/http";
 import type { BuyerSessionPublic } from "@/lib/buyer-account/store";
@@ -29,17 +32,21 @@ type ClerkSessionLike = {
   } | null;
 };
 
-function formatLastActive(ms: number, current: boolean): string {
-  if (current) return "Aktif sekarang";
+function formatLastActive(ms: number, current: boolean, locale: Locale): string {
+  if (current) {
+    return locale === "en" ? "Active now" : "Aktif sekarang";
+  }
   try {
     const d = new Date(ms);
-    return `${d.toLocaleDateString("id-ID", {
+    const dateLocale = locale === "en" ? "en-GB" : "id-ID";
+    return `${d.toLocaleDateString(dateLocale, {
       day: "numeric",
       month: "short",
       timeZone: "Asia/Jakarta",
-    })}, ${d.toLocaleTimeString("id-ID", {
+    })}, ${d.toLocaleTimeString(dateLocale, {
       hour: "2-digit",
       minute: "2-digit",
+      hour12: false,
       timeZone: "Asia/Jakarta",
     })} WIB`;
   } catch {
@@ -50,11 +57,13 @@ function formatLastActive(ms: number, current: boolean): string {
 function formatClerkSession(
   s: ClerkSessionLike,
   currentSessionId: string,
+  locale: Locale,
 ): BuyerSessionPublic {
   const current = s.id === currentSessionId;
   const browser = s.latestActivity?.browserName?.trim();
   const device = s.latestActivity?.deviceType?.trim();
-  const label = [browser, device].filter(Boolean).join(" · ") || "Browser Web";
+  const defaultLabel = locale === "en" ? "Web Browser" : "Browser Web";
+  const label = [browser, device].filter(Boolean).join(" · ") || defaultLabel;
   const city = s.latestActivity?.city?.trim();
   const country = s.latestActivity?.country?.trim();
   const location = [city, country].filter(Boolean).join(", ") || "AXVARA Web";
@@ -62,7 +71,7 @@ function formatClerkSession(
     id: s.id,
     label,
     location,
-    lastActive: formatLastActive(s.lastActiveAt, current),
+    lastActive: formatLastActive(s.lastActiveAt, current, locale),
     current,
   };
 }
@@ -70,6 +79,7 @@ function formatClerkSession(
 async function listOwnedActiveSessions(
   userId: string,
   currentSessionId: string,
+  locale: Locale,
   maxPages = 1,
 ): Promise<BuyerSessionPublic[]> {
   const client = await clerkClient();
@@ -94,18 +104,23 @@ async function listOwnedActiveSessions(
   }
   return all
     .sort((a, b) => Number(b.lastActiveAt ?? 0) - Number(a.lastActiveAt ?? 0))
-    .map((s) => formatClerkSession(s, currentSessionId));
+    .map((s) => formatClerkSession(s, currentSessionId, locale));
 }
 
 export async function GET(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:session");
   if (blocked) return blocked;
 
   const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
+  if (auth.authSource !== "clerk") {
+    return jsonNoStore({ error: "unauthorized" }, 401);
+  }
+
   try {
-    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId);
+    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId, locale);
     return jsonNoStore({ ok: true, sessions });
   } catch {
     return jsonNoStore({ error: "service_unavailable" }, 503);
@@ -113,24 +128,38 @@ export async function GET(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
   const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
+  if (auth.authSource !== "clerk") {
+    return jsonNoStore({ error: "unauthorized" }, 401);
+  }
+
   const body = await readJsonBody(req, 4_000);
   if (!body.ok) return body.response;
 
   const parsed = deleteSchema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ error: "Permintaan pencabutan sesi tidak valid." }, 400);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Permintaan pencabutan sesi tidak valid.",
+          "Invalid session revocation request.",
+        ),
+      },
+      400,
+    );
   }
 
   try {
     const client = await clerkClient();
     if ("revokeOthers" in parsed.data) {
-      const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, 5);
+      const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, locale, 5);
       for (const s of owned) {
         if (!s.current) {
           await client.sessions.revokeSession(s.id).catch(() => {});
@@ -140,10 +169,10 @@ export async function DELETE(req: NextRequest) {
       const targetSessionId = parsed.data.sessionId;
       let ownedMatch = false;
       if (typeof client.sessions.getSession === "function") {
-        const target = await client.sessions.getSession(targetSessionId).catch(() => null) as ClerkSessionLike | null;
+        const target = (await client.sessions.getSession(targetSessionId).catch(() => null)) as ClerkSessionLike | null;
         ownedMatch = Boolean(target && target.userId === auth.userId);
       } else {
-        const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, 5);
+        const owned = await listOwnedActiveSessions(auth.userId, auth.sessionId, locale, 5);
         ownedMatch = owned.some((s) => s.id === targetSessionId);
       }
       if (ownedMatch) {
@@ -151,7 +180,7 @@ export async function DELETE(req: NextRequest) {
       }
     }
 
-    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId);
+    const sessions = await listOwnedActiveSessions(auth.userId, auth.sessionId, locale);
     return jsonNoStore({ ok: true, sessions });
   } catch {
     return jsonNoStore({ error: "service_unavailable" }, 503);

@@ -18,6 +18,7 @@ import { readJsonBody } from "@/lib/http-body";
 import { checkCustomComments, CUSTOM_COMMENT_MAX_LINES } from "@/lib/pedia/custom-comments";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { buildMethodCatalog } from "@/lib/payments/method-options";
+import { isActiveQrisConfigured } from "@/lib/payments/qris";
 import { serializePediaQuoteMethods } from "@/lib/pedia/payment-methods";
 
 export const runtime = "edge";
@@ -137,7 +138,7 @@ export async function POST(req: NextRequest) {
   // Pedia QRIS memakai provider aktif (`createActiveQrisInvoice`), bukan tabel
   // `payment_methods` Market; baris QRIS selalu ditawarkan seperti perilaku
   // sebelum fase B. Kegagalan provider tetap fail-closed saat create.
-  if (!catalog.some((method) => method.id === "qris")) {
+  if (isActiveQrisConfigured() && !catalog.some((method) => method.id === "qris")) {
     catalog = [{
       id: "qris", kind: "qris" as const, label: "QRIS", sublabel: null,
       account_number: "qris", account_name: "QRIS", qris_url: null,
@@ -145,6 +146,13 @@ export async function POST(req: NextRequest) {
     }, ...catalog];
   }
   const availableMethods = catalog.filter((method): method is Exclude<typeof method, { available: false }> => method.available);
+  if (availableMethods.length === 0) {
+    trackFunnelEvent({ stage: "quote", orderKind: "pedia", productId: product_id, variantId: tier_id,
+      productSlug: String(product.slug), subtotal: total, quantity, locale, outcome: "method_unavailable" }, req);
+    return NextResponse.json({
+      error: pick(locale, "Metode pembayaran sedang tidak tersedia.", "Payment methods are currently unavailable."),
+    }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+  }
 
   const { token, quoteId } = await createPediaQuoteToken({
     product_id, tier_id, quantity,

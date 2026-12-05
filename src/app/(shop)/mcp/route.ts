@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import { requireAgent } from "@/lib/agent-auth";
+import { readJsonBody } from "@/lib/http-body";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -25,8 +27,6 @@ type Tool = {
 };
 
 const responseHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Expose-Headers": "MCP-Protocol-Version",
   "Cache-Control": "private, no-store",
   "MCP-Protocol-Version": "2025-06-18",
 };
@@ -210,10 +210,10 @@ async function callContentApi(
 
 export async function OPTIONS() {
   return new Response(null, {
+    status: 204,
     headers: {
       ...responseHeaders,
-      "Access-Control-Allow-Headers": "authorization,content-type,mcp-protocol-version",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      Allow: "POST, OPTIONS",
     },
   });
 }
@@ -227,10 +227,29 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const bearer = request.headers.get("authorization");
-  if (!bearer?.startsWith("Bearer ")) {
-    return new Response("Bearer token required", { status: 401, headers: responseHeaders });
+  const auth = await requireAgent(request);
+  if ("error" in auth || !bearer?.startsWith("Bearer ")) {
+    const status = "error" in auth ? auth.status : 401;
+    const message = "error" in auth ? auth.error : "Bearer token required";
+    return Response.json(
+      { error: message },
+      {
+        status,
+        headers: {
+          ...responseHeaders,
+          ...(status === 429 ? { "Retry-After": "60" } : {}),
+        },
+      },
+    );
   }
-  const rpc = await request.json().catch(() => null) as RpcRequest | null;
+  const bounded = await readJsonBody(request, 8_000_000);
+  if (!bounded.ok) {
+    if (bounded.response.status === 413) {
+      return Response.json({ error: "Payload too large" }, { status: 413, headers: responseHeaders });
+    }
+    return rpcFailure(null, "Invalid JSON-RPC request", -32700);
+  }
+  const rpc = (bounded.data && typeof bounded.data === "object" ? bounded.data : null) as RpcRequest | null;
   if (!rpc?.method) return rpcFailure(null, "Invalid JSON-RPC request", -32600);
 
   if (rpc.method === "initialize") {

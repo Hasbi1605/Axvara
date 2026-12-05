@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import * as sessionRoute from "@/lib/buyer-account/routes/session";
+import * as logoutRoute from "@/lib/buyer-account/routes/logout";
 import * as profileRoute from "@/lib/buyer-account/routes/profile";
 import * as pinRoute from "@/lib/buyer-account/routes/pin";
 import * as pinResetRoute from "@/lib/buyer-account/routes/pin-reset";
@@ -24,6 +25,7 @@ type RouteModule = Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", RouteHand
 
 const ROUTES: Record<string, RouteModule> = {
   session: sessionRoute,
+  logout: logoutRoute,
   profile: profileRoute,
   pin: pinRoute,
   "pin/reset": pinResetRoute,

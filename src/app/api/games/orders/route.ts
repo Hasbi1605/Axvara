@@ -28,6 +28,7 @@ import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { pediaPaymentMethodProblem, resolvePediaMethodSelection } from "@/lib/pedia/payment-methods";
 import { gamesPaymentBlock } from "@/lib/games/lookup";
 import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
+import { getOptionalClerkBuyerId } from "@/lib/buyer-account/http";
 import type { Locale } from "@/lib/i18n/locale";
 
 export const runtime = "edge";
@@ -50,6 +51,30 @@ const paymentUnavailable = (code: unknown, locale: Locale) => NextResponse.json(
   error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code, status_url: statusUrl(code),
 }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
 
+function toUtcIsoString(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed.includes("T") && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+      ? `${trimmed}Z`
+      : trimmed;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+async function shortenToProviderDeadline(db: DatabaseAccess, code: string, fallbackExpiresAt?: string | null) {
+  const tx = await db.queryFirst("SELECT expires_at FROM payment_transactions WHERE order_code=? ORDER BY id DESC LIMIT 1", code).catch(() => null);
+  const iso = toUtcIsoString(tx?.expires_at ?? fallbackExpiresAt ?? null);
+  if (!iso) return;
+  await db.execRun(
+    `UPDATE orders SET expires_at=datetime(?)
+      WHERE code=? AND status='pending' AND datetime(expires_at)>datetime(?)`,
+    iso, code, iso,
+  ).catch(() => null);
+}
+
 /** Saved non-QRIS invoices are read-only: never retry the provider POST. */
 async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknown>, reused: boolean, locale: Locale) {
   const total = Number(order.subtotal);
@@ -65,11 +90,13 @@ async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknow
       try {
         const { createActiveQrisInvoice } = await import("@/lib/payments/qris");
         const invoice = await createActiveQrisInvoice(String(order.code), total);
+        await shortenToProviderDeadline(db, String(order.code), invoice.expiresAt);
+        const expiresIso = toUtcIsoString(invoice.expiresAt) ?? invoice.expiresAt;
         qris = {
           payable_amount: invoice.payableAmount,
           unique_code: invoice.uniqueCode,
           image_url: invoice.qrisUrl,
-          expires_at: invoice.expiresAt,
+          expires_at: expiresIso,
         };
       } catch {
         return NextResponse.json({
@@ -192,14 +219,15 @@ export async function POST(req: NextRequest) {
   const targetJson = JSON.stringify(target.target);
   const fieldsJson = JSON.stringify(target.fields);
   const derivedName = deriveNameFromEmail(customerEmail);
+  const buyerUserId = await (getOptionalClerkBuyerId as (req?: NextRequest) => Promise<string | null>)(req);
   const statement = (sql: string, ...params: unknown[]) => db.d1!.prepare(sql).bind(...params);
   const owned = `EXISTS(SELECT 1 FROM orders WHERE code=? AND quote_id=?)`;
   let claimed = false;
   try {
     const result = await db.d1.batch([
       statement(
-        `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,payment_status,sales_channel,order_kind,expires_at,buyer_access_version,buyer_access_format,locale)
-         SELECT ?,?,?,?,?,'[]',?,?,?,'pending','pending','web','games',datetime('now',?),0,'code26',?
+        `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,payment_status,sales_channel,order_kind,expires_at,buyer_access_version,buyer_access_format,locale,buyer_user_id)
+         SELECT ?,?,?,?,?,'[]',?,?,?,'pending','pending','web','games',datetime('now',?),0,'code26',?,?
           WHERE EXISTS(SELECT 1 FROM games_products WHERE id=? AND buyer_sku_code=? AND supplier='sekalipay'
             AND enabled=1 AND supplier_active=1 AND (stock=-1 OR stock>0) AND min_order=1 AND game_slug=? AND sk_variant_id=?
             AND required_fields_json=? AND sell_price=? AND cost=?
@@ -207,7 +235,7 @@ export async function POST(req: NextRequest) {
             AND NOT EXISTS(SELECT 1 FROM games_order_items WHERE customer_no=? AND buyer_sku_code=? AND status IN ${ACTIVE_ITEM_STATUSES})`,
          code, quoteId, derivedName, customerWa, customerEmail, price,
           paymentMethod, selection.paymentAccount, selection.kind === "gateway" ? "+30 minutes" : selection.kind === "crypto" ? "+60 minutes" : "+15 minutes",
-         quote.locale, quote.product_id, quote.buyer_sku_code, quote.slug, quote.sk_variant_id,
+         quote.locale, buyerUserId, quote.product_id, quote.buyer_sku_code, quote.slug, quote.sk_variant_id,
          String(product.required_fields_json ?? ""), price, Number(product.cost),
          quote.customer_no, quote.buyer_sku_code,
       ),
@@ -273,14 +301,13 @@ export async function POST(req: NextRequest) {
       if (definitive) {
         await transitionPendingOrder(code, "dibatalkan", selection.kind === "crypto" ? `nowpayments_setup_failed:${message.slice(0, 60)}` : "gateway_setup_failed", []).catch(() => {});
         const { expireGamesCheckouts } = await import("@/lib/games/expire");
-        await expireGamesCheckouts(db).catch(() => {});
+        await expireGamesCheckouts(db, code).catch(() => {});
       }
       return paymentUnavailable(code, locale);
     }
   }
   // Only shorten the saved deadline; provider invoices can never extend it.
-  await db.execRun(`UPDATE orders SET expires_at=datetime((SELECT expires_at FROM payment_transactions WHERE order_code=?))
-    WHERE code=? AND status='pending' AND julianday(expires_at)>julianday((SELECT expires_at FROM payment_transactions WHERE order_code=?))`, code, code, code);
+  await shortenToProviderDeadline(db, code);
   const response = await checkoutResponse(db, { code, subtotal: price, status: "pending", payment_method: paymentMethod }, false, locale);
   if (response.status === 201) trackFunnelEvent({ stage: "order", orderKind: "games", productId: quote.product_id,
     productSlug: quote.slug, variantId: quote.sk_variant_id, subtotal: price, quantity: 1, locale: quote.locale,

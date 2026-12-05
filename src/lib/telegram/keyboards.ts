@@ -172,6 +172,9 @@ export const cb = {
   pediaQty: (productId: number, tierId: number, qty: number) => `pdn:${productId}:${tierId}:${qty}`,
   pediaQtyInput: (productId: number, tierId: number) => `pdni:${productId}:${tierId}`,
   pediaRefill: (orderCode: string) => `pdrf:${orderCode}`,
+  // ---- AXVARA Wallet callbacks (all <= 64 bytes) ----
+  walletRefreshTopup: (orderCode: string) => `wl:refresh:${orderCode}`,
+  walletCancelTopup: (orderCode: string) => `wl:cancel:${orderCode}`,
 } as const;
 
 // ---- Callback data parser ----
@@ -957,7 +960,7 @@ export function gamesOrderDetailKeyboard(params: {
     if (params.succeeded) {
       rows.push([{
         text: en ? "🔁 Top Up Again" : "🔁 Top Up Lagi",
-        callback_data: params.gameSlug ? cb.gamesOpen(params.gameSlug) : cb.gamesHome(),
+        callback_data: params.gameSlug ? cb.gamesOpen(params.gameSlug.slice(0, 38)) : cb.gamesHome(),
         style: "success",
       }]);
     } else {
@@ -1262,7 +1265,7 @@ export function paymentMethodOfferKeyboard(
   } else if (state.source?.kind === "games") {
     rows.push([
       { text: en ? "✏️ Change ID" : "✏️ Ganti ID", callback_data: cb.gamesEditId(state.source.productId), style: "primary" },
-      { text: en ? "◀️ Packages" : "◀️ Ganti Nominal", callback_data: cb.gamesOpen(state.source.slug), style: "primary" },
+      { text: en ? "◀️ Packages" : "◀️ Ganti Nominal", callback_data: cb.gamesOpen(state.source.slug.slice(0, 38)), style: "primary" },
     ]);
     rows.push([
       { text: en ? "✖️ Cancel" : "✖️ Batalkan", callback_data: cb.gamesHome(), style: "danger" },
@@ -1279,6 +1282,23 @@ export function paymentMethodOfferKeyboard(
     ]);
   }
   return { inline_keyboard: rows };
+}
+
+export function walletTopupBillActionRows(params: {
+  orderCode: string;
+  canRefresh: boolean;
+  canCancel: boolean;
+  locale?: Locale;
+}): InlineKeyboardButton[][] {
+  const en = params.locale === "en";
+  const row: InlineKeyboardButton[] = [];
+  if (params.canRefresh) {
+    row.push({ text: en ? "🔄 Refresh status" : "🔄 Perbarui status", callback_data: cb.walletRefreshTopup(params.orderCode) });
+  }
+  if (params.canCancel) {
+    row.push({ text: en ? "❌ Cancel" : "❌ Batalkan", callback_data: cb.walletCancelTopup(params.orderCode), style: "danger" });
+  }
+  return row.length ? [row] : [];
 }
 
 // Standard emoji fallback; coin logos come from brandIcon() (custom emoji, Premium owner).

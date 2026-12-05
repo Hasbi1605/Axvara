@@ -4,7 +4,7 @@ import type { Locale } from "@/lib/i18n/locale";
 
 export type TgLocaleOpts = { locale?: Locale };
 
-const PAYMENT_LABELS_EN: Record<string, string> = {
+export const PAYMENT_LABELS_EN: Record<string, string> = {
   unpaid: "Awaiting payment",
   pending: "Awaiting payment",
   paid: "Paid",
@@ -13,7 +13,7 @@ const PAYMENT_LABELS_EN: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-const FULFILLMENT_LABELS_EN: Record<string, string> = {
+export const FULFILLMENT_LABELS_EN: Record<string, string> = {
   not_required: "Not processed yet",
   reserved: "Reserved",
   queued: "In queue",

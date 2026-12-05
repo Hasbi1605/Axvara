@@ -505,8 +505,88 @@ test("H-22 paid.mjs: ping Session #2 sukses, dan ping mati -> koneksi direset la
   await assert.rejects(flakyClient.ping(), /Connection closed/);
   assert.equal(flakyClient.isStarted(), false);
   assert.ok(flaky.log.some((l) => l[0] === "disconnect"));
+  assert.equal(flaky.log.some((l) => l[0] === "destroy"), false);
   assert.equal(await flakyClient.ping(), true);
   assert.equal(flaky.log.filter((l) => l[0] === "connect").length, 2);
+});
+
+test("H-15 paid.mjs: ping timeout tidak memanggil client.destroy(), getDialogs menyertakan pinned, dan paginasi melewati halaman DM/peerUser", async () => {
+  const { createPaidClient, createPaidPeerResolver } = await import("../src/paid.mjs");
+  const dialogCalls = [];
+  const timedOut = fakePaidClient({
+    pingImpl: async () => {
+      if (dialogCalls.length === 0) return new Promise(() => {});
+      return [{ _: "user", id: 1 }];
+    },
+    dialogsImpl: async (req) => {
+      dialogCalls.push(req);
+      return mtDialogsPage([[2222222222, 10, S2_FROM_HASH], [3333333333, 20, S2_TO_HASH]]);
+    },
+  });
+  const c = createPaidClient({
+    apiId: 1, apiHash: "h", sessionString: fakeGramjsSession().save(), pingTimeoutMs: 20,
+    deps: { makeClient: () => timedOut.client },
+  });
+  await assert.rejects(c.ping(), /paid_ping_timeout/);
+  assert.equal(timedOut.log.some((l) => l[0] === "destroy"), false);
+  assert.ok(timedOut.log.some((l) => l[0] === "disconnect"));
+
+  // Setelah ping berikutnya sukses, getDialogs dipanggil dengan excludePinned: false.
+  dialogCalls.push("ready");
+  dialogCalls.length = 0;
+  const okClient = fakePaidClient({
+    dialogsImpl: async (req) => {
+      dialogCalls.push(req);
+      return mtDialogsPage([[2222222222, 10, S2_FROM_HASH], [3333333333, 20, S2_TO_HASH]]);
+    },
+  });
+  const c2 = createPaidClient({
+    apiId: 1, apiHash: "h", sessionString: fakeGramjsSession().save(),
+    deps: { makeClient: () => okClient.client },
+  });
+  await c2.preparePaidForward({ fromChatId: CHANNEL, toChatId: GROUP });
+  assert.equal(dialogCalls.length, 1);
+  assert.equal(dialogCalls[0].excludePinned, false);
+
+  // Halaman 1 berisi DM user (tanpa channel sama sekali) dengan urutan messages acak -> lanjut halaman 2 dan temukan channel!
+  const offsetsSeen = [];
+  const pages = [
+    {
+      _: "messages.dialogsSlice",
+      count: 3,
+      dialogs: [
+        { _: "dialog", peer: { _: "peerUser", userId: 7001 }, topMessage: 501 },
+        { _: "dialog", peer: { _: "peerUser", userId: 7002 }, topMessage: 502 },
+      ],
+      // Sengaja pesan milik dialog terakhir (502) diletakkan di awal array messages, bukan elemen terakhir!
+      messages: [
+        { _: "message", id: 502, date: 1_700_000_111, peerId: { _: "peerUser", userId: 7002 } },
+        { _: "message", id: 501, date: 1_700_000_999, peerId: { _: "peerUser", userId: 7001 } },
+      ],
+      chats: [],
+      users: [
+        { _: "user", id: 7001, accessHash: "88001" },
+        { _: "user", id: 7002, accessHash: "88002" },
+      ],
+    },
+    mtDialogsPage([[3333333333, 20, S2_TO_HASH, { megagroup: true }]], { count: 3 }),
+  ];
+  const pagedResolver = createPaidPeerResolver({
+    pageSize: 2,
+    fetchDialogsPage: async (offset) => {
+      offsetsSeen.push(offset);
+      return pages.shift() ?? mtDialogsPage([]);
+    },
+  });
+  const resolvedGroup = await pagedResolver.resolve(GROUP);
+  assert.equal(resolvedGroup.accessHash.toString(), S2_TO_HASH);
+  assert.equal(offsetsSeen.length, 2);
+  assert.equal(offsetsSeen[0], null);
+  assert.equal(offsetsSeen[1].offsetDate, 1_700_000_111);
+  assert.equal(offsetsSeen[1].offsetId, 502);
+  assert.equal(offsetsSeen[1].offsetPeer._, "inputPeerUser");
+  assert.equal(offsetsSeen[1].offsetPeer.userId, 7002);
+  assert.equal(offsetsSeen[1].offsetPeer.accessHash.toString(), "88002");
 });
 
 test("H-22 paid.mjs: ping timeout (soket half-open menggantung) -> reset + error, bukan menggantung selamanya", async () => {

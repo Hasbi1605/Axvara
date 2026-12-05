@@ -1171,7 +1171,7 @@ export async function zeroMissingSkVariants(
     // putaran berpotongan + potongan terakhir 27 dtk).
     `SELECT s.sk_variant_id, s.axvara_variant_id, pv.product_id FROM sk_products s
      LEFT JOIN product_variants pv ON pv.id = s.axvara_variant_id
-     WHERE s.is_active=1 AND s.sk_category=? AND (s.sk_stock > 0 OR COALESCE(pv.stock, 0) > 0)`,
+     WHERE s.is_active=1 AND s.sk_category=? AND (s.sk_stock != 0 OR COALESCE(pv.stock, 0) != 0)`,
     scopeCategory,
   );
   const missing = rows.filter((row) => {
@@ -1191,7 +1191,7 @@ export async function zeroSkVariantsByIds(ids: string[], db: DatabaseAccess): Pr
       `SELECT s.sk_variant_id, s.axvara_variant_id, pv.product_id FROM sk_products s
        LEFT JOIN product_variants pv ON pv.id = s.axvara_variant_id
        WHERE s.is_active=1 AND s.sk_category=? AND s.sk_variant_id IN (${skPlaceholders(chunk.length)})
-         AND (s.sk_stock > 0 OR COALESCE(pv.stock, 0) > 0)`,
+         AND (s.sk_stock != 0 OR COALESCE(pv.stock, 0) != 0)`,
       SK_SYNC_CATEGORY,
       ...chunk,
     );

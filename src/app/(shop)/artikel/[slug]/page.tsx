@@ -4,7 +4,7 @@ import { marked } from "marked";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { linkifySegments } from "@/lib/product-copy/text";
-import { normalizeArticle, publicArticle } from "@/lib/articles";
+import { isSafeHttpsUrl, normalizeArticle, publicArticle } from "@/lib/articles";
 import { queryFirst } from "@/lib/db";
 import { absoluteUrl } from "@/lib/site-seo";
 import { parseExpiry } from "@/lib/expiry";
@@ -172,8 +172,8 @@ function renderLegacyJson(value: string): ReactNode | null {
         if (mark.type === "bold") output = <strong key={`${key}-b${index}`} className="font-semibold text-white">{output}</strong>;
         if (mark.type === "italic") output = <em key={`${key}-i${index}`}>{output}</em>;
         if (mark.type === "strike") output = <del key={`${key}-s${index}`}>{output}</del>;
-        if (mark.type === "link" && mark.attrs?.href?.startsWith("https://")) {
-          output = <a key={`${key}-a${index}`} href={mark.attrs.href} target="_blank" rel="noreferrer" className={ARTICLE_LINK_CLASS}>{output}</a>;
+        if (mark.type === "link" && isSafeHttpsUrl(mark.attrs?.href)) {
+          output = <a key={`${key}-a${index}`} href={mark.attrs.href} target="_blank" rel="noopener noreferrer" className={ARTICLE_LINK_CLASS}>{output}</a>;
         }
       }
       return output;
@@ -243,8 +243,8 @@ function ArticleBody({ content }: { content: string }) {
         }
         return <p key={key} className="my-3 text-[15px] leading-[1.8] text-white/75">{children}</p>;
       }
-      if (token.type === "link") return token.href?.startsWith("https://")
-        ? <a key={key} href={token.href} target="_blank" rel="noreferrer" className={ARTICLE_LINK_CLASS}>{children}</a>
+      if (token.type === "link") return isSafeHttpsUrl(token.href)
+        ? <a key={key} href={token.href} target="_blank" rel="noopener noreferrer" className={ARTICLE_LINK_CLASS}>{children}</a>
         : <span key={key}>{children}</span>;
       if (token.type === "image") return safeImageSource(token.href)
         ? (
@@ -280,6 +280,7 @@ export default async function ArtikelDetail({ params }: { params: Promise<{ slug
   if (!article) return notFound();
   const canonicalUrl = `https://axvara.tech/artikel/${article.slug}`;
   const publishedMs = parseExpiry(article.published_at);
+  const safeSources = (Array.isArray(article.source_urls) ? article.source_urls : []).filter(isSafeHttpsUrl);
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Article",
@@ -287,7 +288,7 @@ export default async function ArtikelDetail({ params }: { params: Promise<{ slug
     description: article.excerpt ?? article.title,
     image: article.cover_url ? absoluteUrl(article.cover_url) : undefined,
     datePublished: publishedMs !== null ? new Date(publishedMs).toISOString() : undefined,
-    author: { "@type": "Organization", name: article.author_name ?? "AXVARA" },
+    author: { "@type": "Organization", name: "AXVARA" },
     mainEntityOfPage: canonicalUrl,
   };
   // Avoid closing the JSON-LD script when editorial text contains "</script>".
@@ -306,12 +307,12 @@ export default async function ArtikelDetail({ params }: { params: Promise<{ slug
       )}
       <article className="mt-6"><ArticleBody content={article.content} /></article>
 
-      {article.source_urls.length > 0 && (
+      {safeSources.length > 0 && (
         <aside className="mt-9 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
           <h2 className="text-sm font-semibold text-white">Sumber riset</h2>
           <ul className="mt-2 space-y-1">
-            {article.source_urls.map((source) => (
-              <li key={source}><a href={source} target="_blank" rel="noreferrer" className="break-all text-xs text-[#00E5FF] hover:underline">{source}</a></li>
+            {safeSources.map((source) => (
+              <li key={source}><a href={source} target="_blank" rel="noopener noreferrer" className="break-all text-xs text-[#00E5FF] hover:underline">{source}</a></li>
             ))}
           </ul>
         </aside>

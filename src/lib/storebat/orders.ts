@@ -99,7 +99,10 @@ async function acceptOrder(db: DatabaseAccess, l: Row, r: StorebatRaw): Promise<
     await settle(db,l,"needs_admin","receipt_identity_mismatch"); return true;
   }
   const status = buff ? museFulfillmentState(o) : o.status;
-  const refunded = buff ? money(o.refunded_usd) : null;
+  const rawRefunded = money(o.refunded_usd);
+  const refunded = rawRefunded != null && rawRefunded > 0
+    ? rawRefunded
+    : (buff ? rawRefunded : (status === "CANCELLED" || status === "REFUNDED" ? cost : null));
   const accounts = Array.isArray(o.items) ? o.items.flatMap(i => record(i) && typeof i.account_data === "string" && i.account_data.trim() ? [i.account_data] : []) : [];
   if (!(await db.execRun(`UPDATE storebat_order_links SET provider_order_id=?,refunded_usd=?,receipt_json=? WHERE ${ownerGuard}`,o.id,refunded,JSON.stringify({ charged_usd:cost, received:accounts.length, requested:l.quantity }),l.id,l.lease_owner)).changes) return true;
   l.provider_order_id = o.id;

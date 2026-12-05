@@ -105,12 +105,13 @@ function buildPromoParts(slot: PromoSlot, products: PromoProduct[], options?: { 
   const webUrl = siteOrigin();
   // Baris Pedia (PD-62, flag terpisah — default mati): 1 baris + link.
   const pediaLine = process.env.PEDIA_PROMO_DIGEST_ENABLED === "true";
-  const pediaFull = pediaLine ? `\n\n🚀 <b>Axvara Pedia</b> — naikkan followers, likes & views: https://pedia.axvara.tech?utm_source=digest&utm_medium=telegram` : "";
-  const pediaWa = pediaLine ? `\n\n🚀 *Axvara Pedia* — naikkan followers, likes & views: https://pedia.axvara.tech?utm_source=digest&utm_medium=telegram` : "";
+  const pediaUrl = "https://pedia.axvara.tech?utm_source=digest&utm_medium=telegram";
+  const pediaFull = pediaLine ? `\n\n🚀 <b>Axvara Pedia</b> — naikkan followers, likes &amp; views: ${escapeHtml(pediaUrl)}` : "";
+  const pediaWa = pediaLine ? `\n\n🚀 *Axvara Pedia* — naikkan followers, likes & views: ${pediaUrl}` : "";
   // Channel sudah punya tombol Order di Bot + Website → tanpa baris link (owner 28 Nov 2026).
   const ctaFull = options?.includeCtaLinks === false
     ? pediaFull.replace(/^\n\n/, "")
-    : `🌐 <b>Order melalui Website:</b> ${webUrl}\n\n🤖 <b>Order melalui Bot Telegram:</b> ${botUrl}${pediaFull}`;
+    : `🌐 <b>Order melalui Website:</b> ${escapeHtml(webUrl)}\n\n🤖 <b>Order melalui Bot Telegram:</b> ${escapeHtml(botUrl)}${pediaFull}`;
   const ctaWa = `🌐 *Order melalui Website:* ${webUrl}\n\n🤖 *Order melalui Bot Telegram:* ${botUrl}${pediaWa}`;
   const headerFull = `${titleFull}\n${separator}\n${introFull}\n${separator}`;
   return { headerFull, linesFull, ctaFull, titleWa, introWa, linesWa, ctaWa };

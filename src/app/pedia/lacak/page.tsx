@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { IosIcon } from "@/components/ui/IosIcon";
 import { SLOW_MS, useLoadingStage } from "@/hooks/useLoadingStage";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
-import { fill, pediaCopy } from "@/lib/pedia/copy";
+import { fill, pediaCopy, pediaServiceName } from "@/lib/pedia/copy";
+import { checkoutMessage } from "@/lib/i18n/checkout-copy";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
 
 type SavedOrder = { code: string; name: string };
@@ -118,7 +119,7 @@ export default function PediaTrackPage() {
         cache: "no-store", signal: controller.signal,
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : t.trackNotFound);
+      if (!response.ok) throw new Error(typeof data.error === "string" ? checkoutMessage(data.error, locale) : t.trackNotFound);
       if (data.order?.code !== cleanCode) throw new Error(t.trackBadData);
       if (controller.signal.aborted) return;
       // Pedia tanpa kredensial: kontak saja, PIN tidak pernah disimpan.
@@ -180,7 +181,7 @@ export default function PediaTrackPage() {
             <p className="mb-3 text-xs leading-5 text-white/45">{t.trackSavedNote}</p>
             <div className="space-y-2">{saved.map((entry) => (
               <div key={entry.code} className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
-                <Link prefetch={false} href={"/pedia/pesanan/" + encodeURIComponent(entry.code)} className="min-w-0 flex-1 py-1"><span className="block break-all text-sm font-semibold text-white">{entry.name}</span><span className="mt-1 block break-all font-mono text-xs text-white/45">{entry.code}</span><span className="mt-2 block text-xs font-semibold text-[#00E5FF]">{t.trackSavedOpen}</span></Link>
+                <Link prefetch={false} href={"/pedia/pesanan/" + encodeURIComponent(entry.code)} className="min-w-0 flex-1 py-1"><span className="block break-all text-sm font-semibold text-white">{pediaServiceName(entry.name, locale)}</span><span className="mt-1 block break-all font-mono text-xs text-white/45">{entry.code}</span><span className="mt-2 block text-xs font-semibold text-[#00E5FF]">{t.trackSavedOpen}</span></Link>
                 <button type="button" aria-label={fill(t.trackSavedHide, { code: entry.code })} onClick={() => { const next = saved.filter((value) => value.code !== entry.code); setSaved(next); persist(DEVICE_KEY, next); }} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white/50 transition hover:bg-white/10 hover:text-white"><span aria-hidden="true"><IosIcon name="close" size={16} tint="white" /></span></button>
               </div>
             ))}</div>

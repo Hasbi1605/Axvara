@@ -8,7 +8,9 @@ import {
   orderAccessDenied, requiresOrderAccessCode,
 } from "@/lib/order-access";
 import { deriveNameFromEmail } from "@/lib/utils";
-import { gamesGameForBrand } from "./registry";
+import { clientIp } from "@/lib/rateLimit";
+import { contactAttemptLimited, recordContactFailure } from "@/lib/orders/contact-attempts";
+import { gamesGameForBrand, gamesRegistryGame, gamesSlugify } from "./registry";
 import { gamesBuyerStatus, isGamesManualRefundRequired } from "./status";
 import { gamesVariantName } from "./display-name";
 
@@ -30,8 +32,11 @@ export async function loadGamesOrder(code: string): Promise<{
   ).catch(() => null);
   if (!order) return null;
   const item = await db.queryFirst(
-    `SELECT i.*, p.product_name, p.game_brand, p.game_slug, p.sk_product_name
-       FROM games_order_items i LEFT JOIN games_products p ON p.id=i.product_id
+    `SELECT i.*, p.product_name, p.game_brand, p.game_slug, p.sk_product_name,
+            gm.display_name AS game_display_name, gm.publisher AS game_publisher
+       FROM games_order_items i
+       LEFT JOIN games_products p ON p.id=i.product_id
+       LEFT JOIN games_meta gm ON gm.slug=p.game_slug
       WHERE i.order_code=?`, code,
   ).catch(() => null);
   if (!item) return null;
@@ -71,6 +76,18 @@ export function maskedContact(order: GamesOrderRow) {
   };
 }
 
+/** Resolve metadata game untuk seluruh 48 game katalog (games_meta -> registry -> fallback SK/brand). */
+export function resolveGamesOrderGame(item: GamesItemRow): { slug: string; name: string; publisher: string } | null {
+  const rawSlug = String(item.game_slug ?? "").trim();
+  const reg = (rawSlug ? gamesRegistryGame(rawSlug) : undefined) ?? gamesGameForBrand(item.game_brand);
+  const slug = rawSlug || reg?.slug || (item.game_brand ? gamesSlugify(String(item.game_brand)) : "");
+  const metaName = String(item.game_display_name ?? "").trim();
+  const name = metaName || reg?.name || String(item.sk_product_name ?? item.game_brand ?? "").trim();
+  const publisher = String(item.game_publisher ?? "").trim() || reg?.publisher || "";
+  if (!slug && !name) return null;
+  return { slug: slug || gamesSlugify(name), name: name || slug, publisher };
+}
+
 /** Lookup publik (POST /api/games/lookup). `request` wajib untuk bukti kontak. */
 export async function lookupGamesOrder(code: string, contactRaw: string, request?: Request) {
   const loaded = await loadGamesOrder(code);
@@ -80,10 +97,27 @@ export async function lookupGamesOrder(code: string, contactRaw: string, request
     const failure = await newOrderAccessFailure(request, order, contactRaw, { allowAdmin: false });
     if (failure) return failure;
   }
-  if (!requiresOrderAccessCode(order) && !(await buyerOrderAccessMatches(contactRaw, order))) return orderAccessDenied();
-  const game = gamesGameForBrand(item.game_brand);
-  const gameSlug = String(item.game_slug ?? game?.slug ?? "").trim();
-  const gameName = game?.name ?? String(item.sk_product_name ?? item.game_brand ?? "Game").trim();
+  if (!requiresOrderAccessCode(order)) {
+    const ip = request ? clientIp(request) : "";
+    if (request && await contactAttemptLimited(db, String(order.code), ip)) {
+      return NextResponse.json(
+        { error: "Terlalu banyak percobaan. Coba lagi setelah 15 menit." },
+        { status: 429, headers: { "Cache-Control": "private, no-store", "Retry-After": "900" } },
+      );
+    }
+    if (!(await buyerOrderAccessMatches(contactRaw, order))) {
+      if (request && await recordContactFailure(db, String(order.code), ip)) {
+        return NextResponse.json(
+          { error: "Terlalu banyak percobaan. Coba lagi setelah 15 menit." },
+          { status: 429, headers: { "Cache-Control": "private, no-store", "Retry-After": "900" } },
+        );
+      }
+      return orderAccessDenied();
+    }
+  }
+  const game = resolveGamesOrderGame(item);
+  const gameSlug = game?.slug ?? "";
+  const gameName = game?.name ?? "Game";
   const status = gamesBuyerStatus(order.status, item.status);
   const success = status === "success";
   const storedName = String(order.customer_name ?? "").trim();
@@ -108,14 +142,14 @@ export async function lookupGamesOrder(code: string, contactRaw: string, request
       games_status: status,
       manual_refund_required: isGamesManualRefundRequired(order, item),
       games_status_raw: item.status,
-      game: gameSlug ? { slug: gameSlug, name: gameName, publisher: game?.publisher ?? "" } : null,
+      game,
       customer_no: String(item.customer_no ?? ""),
       customer_nickname: item.customer_nickname != null ? String(item.customer_nickname) : null,
       quantity: Number(item.quantity) || 1,
       unit_price: Number(item.unit_price),
       total: Number(item.total),
       sn: success && item.sn != null ? String(item.sn) : null,
-      supplier_message: success && item.supplier_message != null ? String(item.supplier_message) : null,
+      supplier_message: null,
       created_at: order.created_at,
       expires_at: order.expires_at,
       locale: String(order.locale ?? "id"),

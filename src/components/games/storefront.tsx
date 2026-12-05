@@ -2,12 +2,15 @@
 import Link from "next/link";
 import type { GamesCatalogGame } from "@/lib/games/catalog";
 import { gamesCopy } from "@/lib/games/copy";
+import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { GameImage } from "./GameImage";
 
 export const gamesFocus = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00E5FF]";
 export function GameCard({ game, t }: { game: GamesCatalogGame; t: ReturnType<typeof gamesCopy> }) {
+  const locale = useDisplayLocale();
+  const numberLocale = locale === "en" || t.startingAt === "From" ? "en-US" : "id-ID";
   const sellable = game.sellable_count > 0 && game.min_price !== null;
-  const status = sellable ? `${t.startingAt} Rp${game.min_price!.toLocaleString("id-ID")}` : t.comingSoon;
+  const status = sellable ? `${t.startingAt} Rp${game.min_price!.toLocaleString(numberLocale)}` : t.comingSoon;
   return <Link href={`/games/${game.slug}`} aria-label={`${game.name} ${status}`} className={`group relative block aspect-[2/3] min-w-0 rounded-2xl bg-[#080C1E] transition-[transform,box-shadow] duration-300 ease-out [@media(hover:hover)_and_(pointer:fine)]:hover:scale-[1.02] hover:shadow-[0_8px_28px_rgba(0,229,255,.12)] focus-visible:scale-[1.02] focus-visible:shadow-[0_8px_28px_rgba(0,229,255,.12)] motion-reduce:!transform-none motion-reduce:transition-none ${gamesFocus}`}>
     <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-2xl border-[1.5px] border-[#00E5FF]/70 opacity-0 transition-opacity duration-300 ease-out group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none" />
     <span className="absolute inset-0 overflow-hidden rounded-2xl bg-[#0F1430] transition-[inset,border-radius] duration-300 ease-out group-hover:inset-[4px] group-hover:rounded-[13px] group-focus-visible:inset-[4px] group-focus-visible:rounded-[13px] motion-reduce:transition-none">

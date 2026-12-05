@@ -68,13 +68,13 @@ describe("Games finance facts", () => {
     ["success", "success", null, 14826, 1],
     ["success", "pending", 14825, 14826, 1],
     ["pending", "pending", 14825, 14825, 0],
-    ["needs_check", "failed", 14825, 14825, 0],
+    ["needs_check", "failed", 14825, 0, 0],
     ["needs_check", "ambiguous", null, 14826, 1],
     ["pending", "pending", null, 14826, 1],
     ["expired", "failed", null, 0, 0],
     ["needs_check", "failed", null, 0, 0],
     ["needs_check", "failed", 0, 0, 0],
-    ["expired", "failed", 14825, 14825, 0],
+    ["expired", "failed", 14825, 0, 0],
   ])("%s / %s price=%s -> cost %s, estimated=%s", async (status, dispatch, price, cost, estimated) => {
     fx.sql.prepare("UPDATE games_order_items SET status=? WHERE order_code=?").run(status, CODE);
     attempt(String(dispatch), price as number | null);

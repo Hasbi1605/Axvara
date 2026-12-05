@@ -51,17 +51,26 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
   const range = selection === undefined ? undefined : resolveReportRange(selection, now);
   return `WITH
   paid AS MATERIALIZED (
-    SELECT o.*, CAST(ROUND(COALESCE(pt.payable_amount,o.subtotal) +
-        CASE WHEN o.order_kind='pedia' AND pt.payable_amount IS NOT NULL THEN COALESCE(pi.credit_used,0) ELSE 0 END) AS INTEGER) amount,
-      CAST(ROUND(COALESCE(pt.payable_amount,MAX(0,o.subtotal-CASE WHEN o.order_kind='pedia' THEN COALESCE(pi.credit_used,0) ELSE 0 END))) AS INTEGER) merchant_amount,
+    SELECT o.*,
+      CASE WHEN o.order_kind='wallet_topup' THEN
+          CASE WHEN pt.order_code IS NOT NULL AND COALESCE(pt.provider,'dana') IN ('gopay','klikqris','dana') THEN MAX(0,pt.payable_amount-o.subtotal) ELSE 0 END
+        ELSE CAST(ROUND(MAX(0,COALESCE(pt.payable_amount,o.subtotal) -
+          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END) +
+          CASE WHEN o.order_kind='pedia' AND pt.payable_amount IS NOT NULL THEN COALESCE(pi.credit_used,0) ELSE 0 END) AS INTEGER) END amount,
+      CASE WHEN o.order_kind='wallet_topup' THEN
+          CASE WHEN pt.order_code IS NOT NULL AND COALESCE(pt.provider,'dana') IN ('gopay','klikqris','dana') THEN MAX(0,pt.payable_amount-o.subtotal) ELSE 0 END
+        ELSE CAST(ROUND(MAX(0,COALESCE(pt.payable_amount,MAX(0,o.subtotal-CASE WHEN o.order_kind='pedia' THEN COALESCE(pi.credit_used,0) ELSE 0 END)) -
+          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END)) AS INTEGER) END merchant_amount,
       CASE WHEN o.order_kind='pedia' THEN COALESCE(pi.credit_used,0) ELSE 0 END order_credit,
       ${revenuePaidAtWibSql("o")} paid_wib,
-      COALESCE(pt.gateway_fee,0) + CASE COALESCE(pt.provider,CASE WHEN pt.order_code IS NOT NULL THEN 'dana' END)
-        WHEN 'gopay' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.gopay}/10000.0)
-        WHEN 'klikqris' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.klikqris}/10000.0)
-        WHEN 'dana' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.dana}/10000.0) ELSE 0 END payment_fee,
+      CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN 0
+        ELSE COALESCE(pt.gateway_fee,0) + CASE COALESCE(pt.provider,CASE WHEN pt.order_code IS NOT NULL THEN 'dana' END)
+          WHEN 'gopay' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.gopay}/10000.0)
+          WHEN 'klikqris' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.klikqris}/10000.0)
+          WHEN 'dana' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.dana}/10000.0) ELSE 0 END END payment_fee,
       CASE WHEN pt.order_code IS NOT NULL AND COALESCE(pt.provider,'dana') IN ('gopay','klikqris','dana') THEN MAX(0,pt.payable_amount-o.subtotal) ELSE 0 END unique_bonus,
-      CASE WHEN o.order_kind='games' THEN json_array(json_object('name',${GAMES_ORDER_LABEL_SQL},
+      CASE WHEN o.order_kind='wallet_topup' THEN json_array(json_object('name','Wallet Topup','product_id',NULL,'variant_id',NULL,'qty',1,'price',0))
+        WHEN o.order_kind='games' THEN json_array(json_object('name',${GAMES_ORDER_LABEL_SQL},
           'product_id',gi.product_id,'qty',1,'price',COALESCE(gi.unit_price,o.subtotal)))
         WHEN COALESCE(o.order_kind,'market')='pedia' OR NOT json_valid(o.items)
           OR json_array_length(o.items)=0
@@ -75,7 +84,6 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
     LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
     LEFT JOIN (SELECT order_code,MAX(reviewed_at) reviewed_at FROM payment_proofs
       WHERE status='approved' GROUP BY order_code) pp ON pp.order_code=o.code WHERE o.status='lunas'
-      AND COALESCE(o.order_kind,'apps')!='wallet_topup'
       ${range ? `AND date(${revenuePaidAtWibSql("o")}) BETWEEN '${range.from}' AND '${range.to}'` : ""}
   ), lines AS (
     SELECT o.code, o.amount, o.merchant_amount, o.order_credit, o.payment_fee, o.unique_bonus, o.order_kind, o.paid_wib, o.sales_channel,
@@ -123,7 +131,8 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
     FROM lines l
   ), pools AS (
     SELECT l.*,
-      CASE WHEN l.order_kind='games' THEN 'games'
+      CASE WHEN l.order_kind='wallet_topup' THEN 'wallet_topup'
+        WHEN l.order_kind='games' THEN 'games'
         WHEN COALESCE(l.order_kind,'market')='pedia' THEN 'pedia' WHEN w.id IS NOT NULL THEN 'wr'
         WHEN s.id IS NOT NULL THEN 'sk'
         WHEN l.tunvn_elig IS NOT NULL OR l.pv_sku LIKE 'TUNVN-%' OR tl.id IS NOT NULL THEN 'tunvn'
@@ -133,21 +142,33 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
         WHEN l.pixelverif_elig IS NOT NULL OR l.pv_pixelverif_flow_type IS NOT NULL OR pl.id IS NOT NULL THEN 'pixelverif'
         ELSE COALESCE(l.snapshot_source,
           CASE WHEN l.wr_variant_id IS NOT NULL THEN 'wr' WHEN l.sk_variant_id IS NOT NULL THEN 'sk' ELSE 'manual' END) END source,
-      CASE WHEN l.order_kind='games' THEN CASE
+      CASE WHEN l.order_kind='wallet_topup' THEN 0
+        WHEN l.order_kind='games' THEN CASE
           WHEN gi.status='success' THEN COALESCE(CASE WHEN ga.status='success' AND ga.price>=0 THEN ROUND(ga.price) END,gi.cost_snapshot,0)
-          WHEN ga.price>=0 THEN ROUND(ga.price)
           WHEN gi.status='expired' OR ga.status='failed' THEN 0
+          WHEN ga.price>=0 THEN ROUND(ga.price)
           ELSE COALESCE(gi.cost_snapshot,0) END
-        WHEN COALESCE(l.order_kind,'market')='pedia' THEN ROUND(COALESCE(pi.supplier_charge,pi.supplier_rate_snapshot*pi.quantity/1000.0,0))
+        WHEN COALESCE(l.order_kind,'market')='pedia' THEN CASE
+          WHEN pi.status IN ('canceled','expired')
+            OR (pi.status='needs_check' AND pi.supplier_order_id IS NULL AND COALESCE(pi.submit_attempts,0)=0) THEN 0
+          WHEN pi.status='partial' AND pi.remains IS NOT NULL AND pi.quantity>0 AND pi.remains BETWEEN 0 AND pi.quantity
+            THEN ROUND(COALESCE(pi.supplier_charge,pi.supplier_rate_snapshot*pi.quantity/1000.0,0)*(pi.quantity-pi.remains)*1.0/pi.quantity)
+          ELSE ROUND(COALESCE(pi.supplier_charge,pi.supplier_rate_snapshot*pi.quantity/1000.0,0)) END
         WHEN w.id IS NOT NULL THEN CASE
            WHEN w.wr_variant_id LIKE 'jaspay:%' AND w.jaspay_invoice_total IS NOT NULL
              THEN w.jaspay_invoice_total-COALESCE(w.jaspay_refunded_total,0)
            WHEN w.status='failed' THEN 0 ELSE ROUND(w.wr_cost) END
         WHEN s.id IS NOT NULL THEN CASE WHEN s.status='failed' THEN 0 ELSE ROUND(s.sk_cost) END ELSE NULL END cost_pool,
-      CASE WHEN l.order_kind='games' THEN CASE
+      CASE WHEN l.order_kind='wallet_topup' THEN 0
+        WHEN l.order_kind='games' THEN CASE
           WHEN gi.status='success' THEN ga.id IS NULL OR ga.status!='success' OR ga.price IS NULL OR ga.price<0
-          WHEN ga.price>=0 OR gi.status='expired' OR ga.status='failed' THEN 0 ELSE 1 END
-        WHEN COALESCE(l.order_kind,'market')='pedia' THEN pi.supplier_charge IS NULL
+          WHEN gi.status='expired' OR ga.status='failed' OR ga.price>=0 THEN 0 ELSE 1 END
+        WHEN COALESCE(l.order_kind,'market')='pedia' THEN CASE
+          WHEN pi.status IN ('canceled','expired')
+            OR (pi.status='needs_check' AND pi.supplier_order_id IS NULL AND COALESCE(pi.submit_attempts,0)=0) THEN 0
+          WHEN pi.status='partial' THEN pi.supplier_charge IS NULL OR pi.remains IS NULL OR pi.quantity<=0 OR pi.remains NOT BETWEEN 0 AND pi.quantity
+          WHEN pi.status IS NULL OR pi.status='completed' THEN pi.supplier_charge IS NULL
+          ELSE 1 END
         WHEN w.wr_variant_id LIKE 'jaspay:%' THEN w.status!='failed' AND w.jaspay_invoice_total IS NULL
         WHEN w.id IS NOT NULL THEN w.status NOT IN ('completed','failed')
         WHEN s.id IS NOT NULL THEN s.status NOT IN ('completed','failed')
@@ -157,19 +178,25 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
           OR COALESCE(tl.fx_idr_per_usdt,CASE WHEN l.pv_sku LIKE 'TUNVN-BUFF%' THEN l.pv_tunvn_fx ELSE tp.fx_idr_per_usdt END,
             CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
         WHEN l.aivault_elig IS NOT NULL OR l.pv_aivault_service_id IS NOT NULL OR al.id IS NOT NULL THEN
-          al.id IS NULL OR (al.status!='completed' AND l.fi_delivered=0)
-          OR COALESCE(al.cost_usd,l.aivault_elig_cost,ap.unit_price_usd*l.qty) IS NULL
-          OR COALESCE(al.fx_idr_per_usd,ap.fx_idr_per_usd,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          CASE WHEN al.status='needs_admin' AND al.request_sent_at IS NULL AND al.provider_order_id IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE al.id IS NULL OR (al.status!='completed' AND l.fi_delivered=0)
+              OR COALESCE(al.cost_usd,l.aivault_elig_cost,ap.unit_price_usd*l.qty) IS NULL
+              OR COALESCE(al.fx_idr_per_usd,ap.fx_idr_per_usd,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          END
         WHEN l.storebat_elig IS NOT NULL OR l.pv_storebat_product_id IS NOT NULL OR sb.id IS NOT NULL THEN
-          sb.id IS NULL OR (sb.status!='completed' AND COALESCE(sb.refunded_usd,0)<=0 AND l.fi_delivered=0)
-          OR COALESCE(sb.cost_usd,l.storebat_elig_cost,l.pv_storebat_cost*l.qty) IS NULL
-          OR COALESCE(sb.fx_idr_per_usd,l.storebat_elig_fx,l.pv_storebat_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          CASE WHEN sb.status='needs_admin' AND sb.request_sent_at IS NULL AND sb.provider_order_id IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE sb.id IS NULL OR (sb.status!='completed' AND COALESCE(sb.refunded_usd,0)<=0 AND l.fi_delivered=0)
+              OR COALESCE(sb.cost_usd,l.storebat_elig_cost,l.pv_storebat_cost*l.qty) IS NULL
+              OR COALESCE(sb.fx_idr_per_usd,l.storebat_elig_fx,l.pv_storebat_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          END
         WHEN l.mirai_elig IS NOT NULL OR l.pv_mirai_package_code IS NOT NULL OR mr.id IS NOT NULL THEN
-          mr.id IS NULL OR (mr.status!='completed' AND l.fi_delivered=0)
-          OR COALESCE(mr.cost_usdt,l.mirai_elig_cost,mp.cost_usdt*l.qty,l.pv_mirai_cost*l.qty) IS NULL
-          OR COALESCE(mr.fx_idr_per_usdt,mp.fx_idr_per_usdt,l.pv_mirai_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          CASE WHEN mr.status='needs_admin' AND mr.request_sent_at IS NULL AND mr.provider_order_code IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE mr.id IS NULL OR (mr.status!='completed' AND l.fi_delivered=0)
+              OR COALESCE(mr.cost_usdt,l.mirai_elig_cost,mp.cost_usdt*l.qty,l.pv_mirai_cost*l.qty) IS NULL
+              OR COALESCE(mr.fx_idr_per_usdt,mp.fx_idr_per_usdt,l.pv_mirai_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END) IS NULL
+          END
         WHEN l.pixelverif_elig IS NOT NULL OR l.pv_pixelverif_flow_type IS NOT NULL OR pl.id IS NOT NULL THEN
-          CASE WHEN pl.status='needs_admin' AND ((pl.request_sent_at IS NULL AND pl.provider_order_id IS NULL)
+          CASE WHEN pl.status='needs_admin' AND l.fi_delivered=0 AND ((pl.request_sent_at IS NULL AND pl.provider_order_id IS NULL)
               OR json_extract(CASE WHEN json_valid(pl.receipt_json) THEN pl.receipt_json ELSE '{}' END,'$.credit_refunded')=1)
             THEN 0
             ELSE pl.id IS NULL OR (pl.status!='completed' AND l.fi_delivered=0)
@@ -185,21 +212,27 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
               CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
         WHEN (l.aivault_elig IS NOT NULL OR l.pv_aivault_service_id IS NOT NULL OR al.id IS NOT NULL)
               AND COALESCE(l.order_kind,'market')!='pedia' AND w.id IS NULL AND s.id IS NULL THEN
-          ROUND(COALESCE(COALESCE(al.cost_usd,l.aivault_elig_cost,ap.unit_price_usd*l.qty),0)
-            * COALESCE(al.fx_idr_per_usd,ap.fx_idr_per_usd,
-              CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          CASE WHEN al.status='needs_admin' AND al.request_sent_at IS NULL AND al.provider_order_id IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE ROUND(COALESCE(COALESCE(al.cost_usd,l.aivault_elig_cost,ap.unit_price_usd*l.qty),0)
+              * COALESCE(al.fx_idr_per_usd,ap.fx_idr_per_usd,
+                CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          END
         WHEN (l.storebat_elig IS NOT NULL OR l.pv_storebat_product_id IS NOT NULL OR sb.id IS NOT NULL)
               AND COALESCE(l.order_kind,'market')!='pedia' AND w.id IS NULL AND s.id IS NULL THEN
-          ROUND(MAX(0,COALESCE(sb.cost_usd,l.storebat_elig_cost,l.pv_storebat_cost*l.qty,0)-COALESCE(sb.refunded_usd,0))
-            * COALESCE(sb.fx_idr_per_usd,l.storebat_elig_fx,l.pv_storebat_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          CASE WHEN sb.status='needs_admin' AND sb.request_sent_at IS NULL AND sb.provider_order_id IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE ROUND(MAX(0,COALESCE(sb.cost_usd,l.storebat_elig_cost,l.pv_storebat_cost*l.qty,0)-COALESCE(sb.refunded_usd,0))
+              * COALESCE(sb.fx_idr_per_usd,l.storebat_elig_fx,l.pv_storebat_fx,CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          END
         WHEN (l.mirai_elig IS NOT NULL OR l.pv_mirai_package_code IS NOT NULL OR mr.id IS NOT NULL)
               AND COALESCE(l.order_kind,'market')!='pedia' AND w.id IS NULL AND s.id IS NULL THEN
-          ROUND(COALESCE(COALESCE(mr.cost_usdt,l.mirai_elig_cost,mp.cost_usdt*l.qty,l.pv_mirai_cost*l.qty),0)
-            * COALESCE(mr.fx_idr_per_usdt,mp.fx_idr_per_usdt,l.pv_mirai_fx,
-              CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          CASE WHEN mr.status='needs_admin' AND mr.request_sent_at IS NULL AND mr.provider_order_code IS NULL AND l.fi_delivered=0 THEN 0
+            ELSE ROUND(COALESCE(COALESCE(mr.cost_usdt,l.mirai_elig_cost,mp.cost_usdt*l.qty,l.pv_mirai_cost*l.qty),0)
+              * COALESCE(mr.fx_idr_per_usdt,mp.fx_idr_per_usdt,l.pv_mirai_fx,
+                CASE WHEN CAST(cm.fx_rate_text AS REAL)>0 THEN CAST(cm.fx_rate_text AS REAL) END,0))
+          END
         WHEN (l.pixelverif_elig IS NOT NULL OR l.pv_pixelverif_flow_type IS NOT NULL OR pl.id IS NOT NULL)
               AND COALESCE(l.order_kind,'market')!='pedia' AND w.id IS NULL AND s.id IS NULL THEN
-          CASE WHEN pl.status='needs_admin' AND ((pl.request_sent_at IS NULL AND pl.provider_order_id IS NULL)
+          CASE WHEN pl.status='needs_admin' AND l.fi_delivered=0 AND ((pl.request_sent_at IS NULL AND pl.provider_order_id IS NULL)
               OR json_extract(CASE WHEN json_valid(pl.receipt_json) THEN pl.receipt_json ELSE '{}' END,'$.credit_refunded')=1)
             THEN 0
             ELSE ROUND(COALESCE(pl.credit_cost,l.pixelverif_elig_cost,l.pv_pixelverif_cost,0)
@@ -249,11 +282,11 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
      AND date(f.paid_wib)<='${range?.to ?? today}')),
   top AS (SELECT period,COALESCE(name,'Produk') label,SUM(qty) qty,SUM(revenue) revenue,SUM(cost) cost,
     ROW_NUMBER() OVER(PARTITION BY period ORDER BY SUM(revenue-cost) DESC,MIN(item_index),COALESCE(name,'Produk')) rank
-    FROM scoped GROUP BY period,product_id,variant_id,COALESCE(name,'Produk')),
+    FROM scoped WHERE COALESCE(order_kind,'apps')!='wallet_topup' GROUP BY period,product_id,variant_id,COALESCE(name,'Produk')),
   series AS (
     SELECT d.kind,CASE WHEN d.kind='hourly' THEN 'today' ELSE '' END period,
       CASE WHEN d.kind='hourly' THEN strftime('%H:00',paid_wib) ELSE date(paid_wib) END label,
-      COUNT(DISTINCT code) orders,SUM(revenue) revenue,SUM(cost) cost,0 estimated,0 qty,0 merchant_paid,0 credit_used,
+      COUNT(DISTINCT CASE WHEN COALESCE(order_kind,'apps')!='wallet_topup' THEN code END) orders,SUM(revenue) revenue,SUM(cost) cost,0 estimated,0 qty,0 merchant_paid,0 credit_used,
       SUM(CASE WHEN last_revenue=1 THEN payment_fee ELSE 0 END) payment_fees,
       SUM(CASE WHEN last_revenue=1 THEN unique_bonus ELSE 0 END) unique_code_bonus,'[]' estimated_codes,'[]' estimated_jaspay_codes
       FROM facts CROSS JOIN (SELECT 'daily' kind UNION ALL SELECT 'hourly') d
@@ -263,7 +296,7 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
   )
   SELECT d.kind,period,CASE d.kind WHEN 'supplier' THEN source WHEN 'channel' THEN
     CASE WHEN sales_channel IN ('telegram','whatsapp') THEN sales_channel ELSE 'web' END ELSE '' END label,
-    COUNT(DISTINCT code) orders,SUM(revenue) revenue,SUM(cost) cost,
+    COUNT(DISTINCT CASE WHEN COALESCE(order_kind,'apps')!='wallet_topup' THEN code END) orders,SUM(revenue) revenue,SUM(cost) cost,
     COUNT(DISTINCT CASE WHEN d.kind='summary' AND estimated THEN code END) estimated,0 qty,
     SUM(CASE WHEN d.kind='summary' AND last_revenue=1 THEN merchant_amount ELSE 0 END) merchant_paid,
     SUM(CASE WHEN d.kind='summary' AND last_revenue=1 THEN order_credit ELSE 0 END) credit_used,
@@ -272,6 +305,7 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
     json_group_array(DISTINCT code) FILTER(WHERE d.kind='summary' AND estimated AND estimate_rank<=20) estimated_codes,
     json_group_array(DISTINCT code) FILTER(WHERE d.kind='summary' AND estimated AND jaspay_link AND estimate_rank<=20) estimated_jaspay_codes
     FROM scoped CROSS JOIN (SELECT 'summary' kind UNION ALL SELECT 'supplier' UNION ALL SELECT 'channel') d
+    WHERE d.kind='summary' OR COALESCE(order_kind,'apps')!='wallet_topup'
     GROUP BY d.kind,period,label
   UNION ALL SELECT 'top',period,label,0,revenue,cost,0,qty,0,0,0,0,'[]','[]' FROM top WHERE rank<=5
   UNION ALL SELECT * FROM series`;
@@ -364,7 +398,7 @@ export async function readOverviewFinancialReport(now = new Date()): Promise<Fin
   const cached = db && process.env.NODE_ENV === "production" ? overviewSnapshots.get(db) : undefined;
   if (cached && cached.key === key && cached.expiresAt > Date.now()) return cached.value;
   const load = () => readFinancialReport(now).then(report => ({ ...report, generatedAt: now.toISOString() }));
-  const value = db ? readPrivateFinancialSnapshot(`overview-finance-v6:${key}`, load) : load();
+  const value = db ? readPrivateFinancialSnapshot(`overview-finance-v7:${key}`, load) : load();
   if (db && process.env.NODE_ENV === "production") {
     overviewSnapshots.set(db, { key, expiresAt: Date.now() + FINANCIAL_SNAPSHOT_TTL_MS, value });
     void value.then(snapshot => {

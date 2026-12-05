@@ -79,7 +79,6 @@ export function withTimeout(promise, ms, label = "timeout") {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(Object.assign(new Error(label), { code: label })), ms);
-    if (typeof timer.unref === "function") timer.unref();
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

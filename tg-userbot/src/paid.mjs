@@ -123,8 +123,40 @@ export function channelIdFromChatId(chatId) {
  * Mengembalikan juga penanda paging: id/date pesan terakhir (untuk offset
  * halaman berikutnya) dan apakah halaman ini "penuh" (== limit).
  */
+function samePeerEntity(msgPeer, dialogPeer) {
+  if (!msgPeer || !dialogPeer || msgPeer._ !== dialogPeer._) return false;
+  if (dialogPeer._ === "peerChannel") return Number(String(msgPeer.channelId)) === Number(String(dialogPeer.channelId));
+  if (dialogPeer._ === "peerChat") return Number(String(msgPeer.chatId)) === Number(String(dialogPeer.chatId));
+  if (dialogPeer._ === "peerUser") return Number(String(msgPeer.userId)) === Number(String(dialogPeer.userId));
+  return false;
+}
+
+function buildOffsetPeer(dialogPeer, channelHashes, userHashes) {
+  if (!dialogPeer || typeof dialogPeer !== "object") return null;
+  if (dialogPeer._ === "peerChannel") {
+    const channelId = Number(String(dialogPeer.channelId));
+    const accessHash = channelHashes.get(channelId);
+    if (!Number.isSafeInteger(channelId) || channelId <= 0 || !accessHash) return null;
+    return { _: "inputPeerChannel", channelId, accessHash };
+  }
+  if (dialogPeer._ === "peerUser") {
+    const userId = Number(String(dialogPeer.userId));
+    const accessHash = userHashes.get(userId);
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !accessHash) return null;
+    return { _: "inputPeerUser", userId, accessHash };
+  }
+  if (dialogPeer._ === "peerChat") {
+    const chatId = Number(String(dialogPeer.chatId));
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) return null;
+    return { _: "inputPeerChat", chatId };
+  }
+  return null;
+}
+
 export function extractDialogChannels(result, limit = PAID_DIALOG_PAGE_SIZE) {
   const entries = [];
+  const channelHashes = new Map();
+  const userHashes = new Map();
   const chats = Array.isArray(result?.chats) ? result.chats : [];
   for (const chat of chats) {
     if (chat?._ !== "channel") continue;
@@ -133,6 +165,7 @@ export function extractDialogChannels(result, limit = PAID_DIALOG_PAGE_SIZE) {
     if (chat.accessHash === undefined || chat.accessHash === null) continue;
     let accessHash;
     try { accessHash = toLong(chat.accessHash); } catch { continue; }
+    channelHashes.set(channelId, accessHash);
     entries.push({
       channelId,
       accessHash,
@@ -140,24 +173,35 @@ export function extractDialogChannels(result, limit = PAID_DIALOG_PAGE_SIZE) {
       ...(typeof chat.username === "string" && chat.username ? { username: chat.username.toLowerCase() } : {}),
     });
   }
+  const users = Array.isArray(result?.users) ? result.users : [];
+  for (const user of users) {
+    if (user?._ !== "user") continue;
+    const userId = Number(String(user.id));
+    if (!Number.isSafeInteger(userId) || userId <= 0) continue;
+    if (user.accessHash === undefined || user.accessHash === null) continue;
+    try { userHashes.set(userId, toLong(user.accessHash)); } catch { continue; }
+  }
   const messages = Array.isArray(result?.messages) ? result.messages : [];
   const dialogs = Array.isArray(result?.dialogs) ? result.dialogs : [];
-  const last = messages[messages.length - 1];
-  // Offset halaman berikutnya: (offsetDate, offsetId=topMessage dialog terakhir,
-  // offsetPeer=peer dialog terakhir). Bila bentuk tak dikenal → paging berhenti.
   let offset = null;
   const lastDialog = dialogs[dialogs.length - 1];
-  if (lastDialog?.peer?._ === "peerChannel" && Number.isInteger(lastDialog.topMessage)
-    && last && Number.isInteger(last.date)) {
-    offset = {
-      offsetDate: last.date,
-      offsetId: lastDialog.topMessage,
-      offsetPeer: { _: "inputPeerChannel", channelId: Number(String(lastDialog.peer.channelId)), accessHash: toLong(0) },
-    };
-    const known = entries.find((e) => e.channelId === offset.offsetPeer.channelId);
-    if (known) offset.offsetPeer.accessHash = known.accessHash;
+  const offsetPeer = buildOffsetPeer(lastDialog?.peer, channelHashes, userHashes);
+  if (offsetPeer && Number.isInteger(lastDialog?.topMessage) && lastDialog.topMessage > 0) {
+    const matchedMsg =
+      messages.find((m) => m?.id === lastDialog.topMessage && samePeerEntity(m.peerId, lastDialog.peer) && Number.isInteger(m.date)) ??
+      messages.find((m) => m?.id === lastDialog.topMessage && Number.isInteger(m.date)) ??
+      messages[messages.length - 1];
+    if (matchedMsg && Number.isInteger(matchedMsg.date)) {
+      offset = {
+        offsetDate: matchedMsg.date,
+        offsetId: lastDialog.topMessage,
+        offsetPeer,
+      };
+    }
   }
-  return { entries, offset, full: dialogs.length >= limit };
+  const isCompleteList = result?._ === "messages.dialogs";
+  const full = !isCompleteList && dialogs.length > 0 && dialogs.length >= limit;
+  return { entries, offset, full, dialogsCount: dialogs.length };
 }
 
 /**
@@ -186,6 +230,8 @@ export function createPaidPeerResolver({
 
   async function loadAll() {
     let offset = null;
+    let seenDialogs = 0;
+    let prevCursorKey = "";
     for (let page = 0; page < maxPages; page++) {
       let result;
       try {
@@ -193,9 +239,19 @@ export function createPaidPeerResolver({
       } catch {
         return; // cache parsial/kosong; resolusi akan gagal pra-kirim, bukan unknown
       }
-      const { entries, offset: next, full } = extractDialogChannels(result, pageSize);
+      const { entries, offset: next, full, dialogsCount } = extractDialogChannels(result, pageSize);
       for (const e of entries) remember(e);
-      if (!full || !next || entries.length === 0) break;
+      seenDialogs += dialogsCount;
+      if (!full || !next) break;
+      if (Number.isInteger(result?.count) && seenDialogs >= result.count) break;
+      const peerTag = next.offsetPeer._ === "inputPeerChannel"
+        ? `ch:${next.offsetPeer.channelId}`
+        : next.offsetPeer._ === "inputPeerUser"
+          ? `u:${next.offsetPeer.userId}`
+          : `c:${next.offsetPeer.chatId}`;
+      const cursorKey = `${next.offsetDate}:${next.offsetId}:${peerTag}`;
+      if (cursorKey === prevCursorKey) break;
+      prevCursorKey = cursorKey;
       offset = next;
     }
   }
@@ -344,13 +400,12 @@ export function createPaidClient({ apiId, apiHash, sessionString, invokeTimeoutM
     return started !== null;
   }
 
-  /** Putus koneksi saat ini dan kosongkan `started` agar start berikutnya reconnect bersih. */
+  /** Putus koneksi ringan tanpa menghancurkan instance client (jangan panggil destroy()) agar start berikutnya reconnect bersih. */
   async function resetConnection() {
     started = null;
     try {
       if (typeof client.disconnect === "function") await client.disconnect();
     } catch { /* abaikan */ }
-    try { await client.destroy(); } catch { /* abaikan */ }
   }
 
   /**
@@ -367,7 +422,6 @@ export function createPaidClient({ apiId, apiHash, sessionString, invokeTimeoutM
       try {
         const timeout = new Promise((_, reject) => {
           timer = setTimeout(() => reject(Object.assign(new Error("paid_ping_timeout"), { code: "paid_ping_timeout" })), pingTimeoutMs);
-          if (typeof timer.unref === "function") timer.unref();
         });
         const users = await Promise.race([
           Promise.resolve().then(() => client.call(
@@ -394,7 +448,7 @@ export function createPaidClient({ apiId, apiHash, sessionString, invokeTimeoutM
       await start();
       return client.call({
         _: "messages.getDialogs",
-        excludePinned: true,
+        excludePinned: false,
         offsetDate: offset?.offsetDate ?? 0,
         offsetId: offset?.offsetId ?? 0,
         offsetPeer: offset?.offsetPeer ?? { _: "inputPeerEmpty" },

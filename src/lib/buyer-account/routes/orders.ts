@@ -74,7 +74,10 @@ export async function GET(req: NextRequest) {
   const offset = Math.max(0, Number(sp.get("offset") || 0) || 0);
 
   const walletLink = await auth.db.queryFirst(
-    "SELECT telegram_user_id FROM wallet_accounts WHERE buyer_id=? AND telegram_user_id IS NOT NULL",
+    `SELECT wa.telegram_user_id
+     FROM wallet_accounts wa
+     JOIN buyer_users bu ON bu.id = wa.buyer_id AND bu.deleted_at IS NULL
+     WHERE wa.buyer_id = ? AND wa.telegram_user_id IS NOT NULL`,
     auth.userId,
   );
   const linkedTgId = walletLink?.telegram_user_id ? String(walletLink.telegram_user_id) : null;

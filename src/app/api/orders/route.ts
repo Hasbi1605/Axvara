@@ -252,6 +252,8 @@ export async function POST(req: NextRequest) {
   // Slot + atomic create (3B-5a): durable admission, fallback name, and the
   // create error/reuse outcomes live in checkout/create.ts; the route keeps
   // the saved-order response builder via callback and all invoice issuance.
+  const { getOptionalClerkBuyerId } = await import("@/lib/buyer-account/http");
+  const buyerUserId = await (getOptionalClerkBuyerId as (req?: NextRequest) => Promise<string | null>)(req);
   const { createCheckoutOrder } = await import("@/lib/orders/checkout/create");
   const createOutcome = await createCheckoutOrder(
     {
@@ -269,6 +271,7 @@ export async function POST(req: NextRequest) {
       paymentAccount: isCryptoMethod ? "NOWPayments" : isGatewayMethod ? "Sekalipay" : (payment?.account_number ?? "QRIS"),
       proofUrl: proof_url,
       ip: clientIp(req),
+      buyerUserId,
     },
     { onExistingOrder: (winner) => existingCheckoutResponse(winner, routeDeps()) },
   );
@@ -331,6 +334,29 @@ export async function POST(req: NextRequest) {
   });
 }
 
+async function admitOrderWake(code: string, req: NextRequest): Promise<boolean> {
+  const ip = clientIp(req);
+  const { rateLimit } = await import("@/lib/rateLimit");
+  if (!rateLimit(`orders:wake:${ip}`, 6)) return false;
+  const { createDatabaseAccess } = await import("@/lib/db-access");
+  const db = createDatabaseAccess();
+  if (!db.d1) return true;
+  const window = Math.floor(Date.now() / 60_000);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip));
+  const ipKey = `wake:${Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48)}`;
+  const sql = `INSERT INTO order_contact_attempts(order_code,client_hash,window_id,failures) VALUES(?,?,?,1)
+    ON CONFLICT(order_code,client_hash) DO UPDATE SET
+      window_id=excluded.window_id,
+      failures=CASE WHEN order_contact_attempts.window_id=excluded.window_id THEN order_contact_attempts.failures+1 ELSE 1 END
+    WHERE order_contact_attempts.window_id<excluded.window_id
+       OR (order_contact_attempts.window_id=excluded.window_id AND order_contact_attempts.failures<6)`;
+  const [byIp, byOrder] = await db.d1.batch([
+    db.d1.prepare(sql).bind(code, ipKey, window),
+    db.d1.prepare(sql).bind(code, "wake:order", window),
+  ]).catch(() => [{ meta: { changes: 0 } }, { meta: { changes: 0 } }]);
+  return Number(byIp?.meta?.changes) === 1 && Number(byOrder?.meta?.changes) === 1;
+}
+
 export async function GET(req: NextRequest) {
   if (!checkRateLimit(req, "orders:lookup")) return NextResponse.json({ error: "Terlalu sering, coba lagi 1 menit." }, { status: 429, headers: { "Retry-After": "60" } });
   const { searchParams } = new URL(req.url);
@@ -349,59 +375,75 @@ export async function GET(req: NextRequest) {
     const accessFailure = await newOrderAccessFailure(req, row, undefined, { allowStatusSession: true });
     if (accessFailure) return accessFailure;
     if (row.payment_provider === "sekalipay_gateway" && !requiresOrderAccessCode(row) && !await buyerOrderAccessMatches(requestOrderAccessCode(req), row)) return orderAccessDenied();
+    const wakeRequested = searchParams.get("wake") === "1";
+    const wakeAllowed = wakeRequested ? await admitOrderWake(code, req) : false;
     // 2026-10-10: tombol "Cek Status Sekarang" mengirim `wake=1` (polling
     // otomatis TIDAK) → bangunkan poller GoPay di VPS agar mutasi langsung
-    // dicek. Hanya untuk invoice GoPay yang masih pending; best-effort.
-    if (searchParams.get("wake") === "1" && String(row.status) === "pending"
+    // dicek. Hanya untuk invoice GoPay yang masih pending; best-effort + durable cooldown.
+    if (wakeAllowed && String(row.status) === "pending"
       && String(row.payment_provider ?? "") === "gopay" && String(row.transaction_status ?? "") === "pending") {
-      const { scheduleGopayWake } = await import("@/lib/payments/gopay-wake");
-      await scheduleGopayWake("web_check").catch(() => false);
+      const { createDatabaseAccess } = await import("@/lib/db-access");
+      const wakeDb = createDatabaseAccess();
+      let gopayClaimed = true;
+      if (wakeDb.d1) {
+        const claimed = await wakeDb.execRun(
+          `UPDATE payment_transactions SET last_checked_at=datetime('now')
+            WHERE order_code=? AND provider='gopay' AND status='pending'
+              AND (last_checked_at IS NULL OR julianday(last_checked_at)<=julianday('now','-10 seconds'))`,
+          code,
+        ).catch(() => ({ changes: 0 }));
+        gopayClaimed = Number(claimed.changes) === 1;
+      }
+      if (gopayClaimed) {
+        const { scheduleGopayWake } = await import("@/lib/payments/gopay-wake");
+        await scheduleGopayWake("web_check").catch(() => false);
+      }
     }
     let qrisPreparationError = false;
-    if (searchParams.get("wake") === "1" && row.payment_provider === "klikqris" && ["initializing", "pending"].includes(String(row.transaction_status))) {
-      try {
-        const { createKlikQrisInvoice, reconcileKlikQrisPayment } = await import("@/lib/payments/klikqris");
-        if (row.transaction_status === "initializing" && row.status === "pending") {
-          // Existing ledger: createKlikQrisInvoice only GETs this order ID.
-          await createKlikQrisInvoice(code, Number(row.requested_amount));
-        } else if (row.transaction_status === "pending") {
-          await reconcileKlikQrisPayment(code);
-        }
-        const refreshed = await queryFirst(`SELECT o.status,o.payment_status,o.fulfillment_status,o.expires_at,
-          pt.status AS transaction_status,pt.payable_amount,pt.unique_code,pt.qris_url AS dynamic_qris_url,
-          pt.expires_at AS payment_expires_at FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`, code);
-        if (refreshed) Object.assign(row, refreshed);
-      } catch { qrisPreparationError = row.transaction_status === "initializing"; }
+    if (wakeRequested && row.payment_provider === "klikqris" && ["initializing", "pending"].includes(String(row.transaction_status))) {
+      if (wakeAllowed) {
+        try {
+          const { createKlikQrisInvoice, reconcileKlikQrisPayment } = await import("@/lib/payments/klikqris");
+          if (row.transaction_status === "initializing" && row.status === "pending") {
+            // Existing ledger: createKlikQrisInvoice only GETs this order ID.
+            await createKlikQrisInvoice(code, Number(row.requested_amount));
+          } else if (row.transaction_status === "pending") {
+            await reconcileKlikQrisPayment(code);
+          }
+          const refreshed = await queryFirst(`SELECT o.status,o.payment_status,o.fulfillment_status,o.expires_at,
+            pt.status AS transaction_status,pt.payable_amount,pt.unique_code,pt.qris_url AS dynamic_qris_url,
+            pt.expires_at AS payment_expires_at FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`, code);
+          if (refreshed) Object.assign(row, refreshed);
+        } catch { qrisPreparationError = row.transaction_status === "initializing"; }
+      }
     } else if (row.payment_provider === "nowpayments"
       && ["initializing", "pending"].includes(String(row.transaction_status)) && row.status === "pending") {
-      // Saved crypto, flag-off safe: bounded reconcile via saved binding
-      // (wake=1 forces slot by resetting last_checked_at claim window).
-      try {
-        const { claimNowpaymentsPollReconcile, reconcileNowpaymentsPayment } = await import("@/lib/payments/nowpayments");
-        if (searchParams.get("wake") === "1") {
-          await queryFirst("SELECT 1").catch(() => null);
-          const { execRun } = await import("@/lib/db");
-          await execRun("UPDATE payment_transactions SET last_checked_at=NULL WHERE order_code=? AND provider='nowpayments'", code).catch(() => {});
-        }
-        if (await claimNowpaymentsPollReconcile(code)) {
-          await reconcileNowpaymentsPayment(code).catch(() => null);
-          const refreshed = await queryFirst(`SELECT o.status,o.payment_status,o.fulfillment_status,o.expires_at,
-            pt.status AS transaction_status,pt.pay_amount_text,pt.pay_currency,pt.pay_network,pt.pay_address,
-            pt.price_amount_text,pt.price_currency,pt.actually_paid_text,pt.expires_at AS payment_expires_at
-            FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`, code);
-          if (refreshed) Object.assign(row, refreshed);
-        }
-      } catch { /* Saved view tetap dilayani di bawah via buildNowpaymentsPaymentView. */ }
+      // Saved crypto, flag-off safe: bounded reconcile via durable D1 claim window.
+      if (!wakeRequested || wakeAllowed) {
+        try {
+          const { claimNowpaymentsPollReconcile, reconcileNowpaymentsPayment } = await import("@/lib/payments/nowpayments");
+          if (await claimNowpaymentsPollReconcile(code)) {
+            await reconcileNowpaymentsPayment(code).catch(() => null);
+            const refreshed = await queryFirst(`SELECT o.status,o.payment_status,o.fulfillment_status,o.expires_at,
+              pt.status AS transaction_status,pt.pay_amount_text,pt.pay_currency,pt.pay_network,pt.pay_address,
+              pt.price_amount_text,pt.price_currency,pt.actually_paid_text,pt.expires_at AS payment_expires_at
+              FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`, code);
+            if (refreshed) Object.assign(row, refreshed);
+          }
+        } catch { /* Saved view tetap dilayani di bawah via buildNowpaymentsPaymentView. */ }
+      }
     } else if (row.payment_provider === "sekalipay_gateway" && ["initializing", "pending"].includes(String(row.transaction_status)) && row.status === "pending") {
-      try {
-        const { claimSekalipayGatewayPoll } = await import("@/lib/payments/payment-view");
-        if (await claimSekalipayGatewayPoll(code)) {
-          const { reconcileSekalipayGatewayPayment } = await import("@/lib/payments/sekalipay-gateway");
-          await reconcileSekalipayGatewayPayment(code);
-          const refreshed = await queryFirst("SELECT status,payment_status,fulfillment_status,expires_at FROM orders WHERE code=?", code);
-          if (refreshed) Object.assign(row, refreshed);
-        }
-      } catch { /* Cached buyer view remains available. */ }
+      if (!wakeRequested || wakeAllowed) {
+        try {
+          const { claimSekalipayGatewayPoll } = await import("@/lib/payments/payment-view");
+          if (await claimSekalipayGatewayPoll(code)) {
+            const { reconcileSekalipayGatewayPayment } = await import("@/lib/payments/sekalipay-gateway");
+            await reconcileSekalipayGatewayPayment(code);
+            const refreshed = await queryFirst("SELECT status,payment_status,fulfillment_status,expires_at FROM orders WHERE code=?", code);
+            if (refreshed) Object.assign(row, refreshed);
+          }
+        } catch { /* Cached buyer view remains available. */ }
+      }
     } else if (row.payment_provider === "klikqris" && row.transaction_status === "pending" && row.status === "pending") {
       // Deteksi lunas tidak boleh hanya menunggu callback gateway (teramati
       // tiba ±28 dtk sesudah pembayaran). Polling halaman yang sudah berjalan

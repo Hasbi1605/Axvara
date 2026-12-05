@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
   try {
     const auth = await requireClerkBuyerId(req);
     if (!auth.ok) return auth.response;
+    if (auth.authSource !== "clerk") return jsonNoStore({ error: "unauthorized" }, 401);
     const body = await readJsonBody(req, 1024);
     if (!body.ok) return body.response;
     const { action, request } = (body.data ?? {}) as Record<string,unknown>;

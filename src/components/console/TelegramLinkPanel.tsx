@@ -30,22 +30,44 @@ export function TelegramLinkPanel({ request }: { request: string }) {
   useEffect(() => {
     if (request) tokenRef.current = request;
     const activeToken = tokenRef.current;
-    // Immediately scrub secret invitation token from address bar & browser history.
-    if (typeof window !== "undefined" && window.location.search) {
-      window.history.replaceState(null, "", "/akun/telegram");
+    if (!/^[0-9a-f]{48}$/.test(activeToken)) {
+      if (typeof window !== "undefined" && window.location.search) {
+        window.history.replaceState(null, "", "/akun/telegram");
+      }
+      setStep({ state: "expired" });
+      return;
     }
-    if (!/^[0-9a-f]{48}$/.test(activeToken)) { setStep({state:"expired"}); return; }
     const controller = new AbortController();
-    setStep({state:"loading"});
+    setStep({ state: "loading" });
     void (async () => {
       try {
-        const res = await send(activeToken,"preview",controller.signal);
+        const res = await send(activeToken, "preview", controller.signal);
         if (controller.signal.aborted) return;
-        if (res.status === 401) { routerRef.current.replace("/masuk?redirect_url=%2Fakun%2Ftelegram"); return; }
-        if (!res.ok) { setStep({ state: res.status===409 ? "expired" : "error" }); return; }
+        if (res.status === 401) {
+          const target = encodeURIComponent(`/akun/telegram?request=${activeToken}`);
+          routerRef.current.replace(`/masuk?redirect_url=${target}`);
+          return;
+        }
+        // Only scrub the invitation token from the address bar once the session
+        // is verified (non-401) so sign-in redirect never loses `?request=`.
+        if (typeof window !== "undefined" && window.location.search) {
+          window.history.replaceState(null, "", "/akun/telegram");
+        }
+        if (!res.ok) {
+          setStep({ state: res.status === 409 ? "expired" : "error" });
+          return;
+        }
         const { telegram, buyerEmail } = await res.json();
-        if (!controller.signal.aborted) setStep({ state:"review", account:buyerEmail, telegram: telegram.username ? `@${telegram.username} (ID ${telegram.id})` : `ID ${telegram.id}` });
-      } catch { if (!controller.signal.aborted) setStep({state:"error"}); }
+        if (!controller.signal.aborted) {
+          setStep({
+            state: "review",
+            account: buyerEmail,
+            telegram: telegram.username ? `@${telegram.username} (ID ${telegram.id})` : `ID ${telegram.id}`,
+          });
+        }
+      } catch {
+        if (!controller.signal.aborted) setStep({ state: "error" });
+      }
     })();
     return () => controller.abort();
   }, [request, retry]);
@@ -53,14 +75,24 @@ export function TelegramLinkPanel({ request }: { request: string }) {
   async function approve() {
     setBusy(true);
     try {
-      const res = await send(tokenRef.current,"approve");
+      const res = await send(tokenRef.current, "approve");
       if (!mountedRef.current) return;
-      if (res.status === 401) { routerRef.current.replace("/masuk?redirect_url=%2Fakun%2Ftelegram"); return; }
-      if (!res.ok) { setStep({state:res.status===409 ? "expired" : "error"}); return; }
-      const {url,command} = await res.json();
-      if (mountedRef.current) setStep({state:"confirm", url, command});
-    } catch { if (mountedRef.current) setStep({state:"error"}); }
-    finally { if (mountedRef.current) setBusy(false); }
+      if (res.status === 401) {
+        const target = encodeURIComponent(`/akun/telegram?request=${tokenRef.current}`);
+        routerRef.current.replace(`/masuk?redirect_url=${target}`);
+        return;
+      }
+      if (!res.ok) {
+        setStep({ state: res.status === 409 ? "expired" : "error" });
+        return;
+      }
+      const { url, command } = await res.json();
+      if (mountedRef.current) setStep({ state: "confirm", url, command });
+    } catch {
+      if (mountedRef.current) setStep({ state: "error" });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
   }
   return <Panel labelledBy="telegram-title" className="max-w-xl space-y-4">
     <h1 id="telegram-title" className="font-display text-2xl font-semibold">{t("Hubungkan Telegram", "Link Telegram")}</h1>

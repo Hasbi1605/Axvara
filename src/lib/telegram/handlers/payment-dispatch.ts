@@ -4,7 +4,9 @@
 // no fake JWT, no fee/FX recompute, no adapter policy rewrites. Recovery:
 // ambiguous/network/timeout/POST => durable TX retained, GET-only reconcile,
 // next view re-reads saved TX (never re-POST blindly).
-import { queryFirst, execRun, StockReservationError } from "@/lib/db";
+import { execRun, queryFirst, StockReservationError } from "@/lib/db";
+import { createDatabaseAccess } from "@/lib/db-access";
+import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { createChannelOrderAtomic } from "@/lib/commerce";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { safeEditOrSend } from "@/lib/telegram/api";
@@ -96,7 +98,7 @@ export async function dispatchPayq1Creating(
   // row re-read here (CAS loser path). Loser DUPLICATE callbacks never
   // dispatch the legacy QRIS gateway — payq1 sel is rail-bound.
   const existingWinner = await queryFirst(
-    `SELECT code, payment_method, subtotal, status, payment_status FROM orders WHERE quote_id=? OR code=?`, idempotencyKey, orderCode,
+    `SELECT code, payment_method, subtotal, status, payment_status FROM orders WHERE (quote_id=? OR code=?) AND COALESCE(order_kind,'apps')!='wallet_topup'`, idempotencyKey, orderCode,
   ).catch(() => null);
   if (existingWinner && String(existingWinner.code) !== orderCode) {
     // A prior attempt under the same idempotency already won: resume it.
@@ -172,6 +174,28 @@ export async function dispatchPayq1Creating(
   const phone = creating.contact.phone;
   const customerName = sanitizeCustomerName(from.first_name);
   let orderedCode = orderCode;
+  if (!savedOrder) {
+    const slot = await consumeCheckoutSlot(
+      createDatabaseAccess(),
+      await checkoutSubjects({ ip: `tg:${ownerId}`, wa: phone ?? "", email: email ?? "" }),
+      idempotencyKey,
+    );
+    if (!slot.allowed) {
+      const { releasePayq1CreatingIfNoOrder } = await import("@/lib/telegram/payment-create");
+      await releasePayq1CreatingIfNoOrder(ownerId, creatingRaw, orderCode, idempotencyKey).catch(() => false);
+      const en = locale === "en";
+      await safeEditOrSend({
+        chat_id: chatId,
+        message_id: messageId,
+        text: slot.reason === "unavailable"
+          ? (en ? "Checkout is temporarily busy. Please try again in a moment." : "Layanan checkout sedang sibuk. Silakan coba sesaat lagi.")
+          : (en ? "Too many new order attempts in a short time. Please wait a few minutes and try again." : "Terlalu banyak pembuatan pesanan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi."),
+        parse_mode: "HTML",
+        reply_markup: otherMethodsEntryKeyboard({ locale, source: creating.source, tag: creating.tag }),
+      });
+      return;
+    }
+  }
   if (!savedOrder && creating.source.kind === "games") {
     const { createGamesTelegramOrderAtomic } = await import("@/lib/telegram/games-checkout");
     const created = await createGamesTelegramOrderAtomic({
@@ -413,5 +437,4 @@ export async function dispatchPayq1Creating(
     ).catch(() => undefined);
   }
   await refreshResumeView(chatId, messageId, orderedCode, from, locale, creatingRaw);
-  void execRun;
 }

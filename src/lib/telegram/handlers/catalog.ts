@@ -252,7 +252,7 @@ export async function handleVariantConfirm(chatId: number, messageId: number, va
   const [product, existingOrder] = await Promise.all([
     queryFirst(`SELECT id, name, name_en, require_email, telegram_enabled, is_active FROM products WHERE id=?`, variant.product_id),
     queryFirst(
-      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
        ORDER BY CASE WHEN variant_id=? THEN 0 ELSE 1 END, id DESC LIMIT 1`,
       String(chatId), variantId,
     ),
@@ -319,7 +319,7 @@ export async function handleShowQty(
           } : null
         ),
         queryFirst(
-          `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+          `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
            ORDER BY CASE WHEN variant_id=? THEN 0 ELSE 1 END, id DESC LIMIT 1`,
           String(chatId), variantId,
         ),
@@ -582,7 +582,7 @@ export async function handleShowReview(
       productId,
     ),
     queryFirst(
-      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
        ORDER BY CASE WHEN variant_id=? THEN 0 ELSE 1 END, id DESC LIMIT 1`,
       String(chatId),
       variantId,

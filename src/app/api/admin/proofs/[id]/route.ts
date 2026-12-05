@@ -9,6 +9,7 @@ import { authoritativePaymentMethodForProof } from "@/lib/payment-proofs";
 import { ensureFulfillmentForPaidOrder } from "@/lib/fulfillment/deliver";
 import { schedulePaidFulfillment } from "@/lib/payments/paid-fulfillment";
 import { trackPaidOrder } from "@/lib/analytics/funnel";
+import { PAID_ORDER_COST_SNAPSHOT_SQL } from "@/lib/orders/cost-snapshot";
 
 export const runtime = "edge";
 
@@ -135,6 +136,7 @@ export async function POST(
                paid_at=COALESCE(paid_at,datetime('now')), updated_at=datetime('now')
            WHERE code=? AND status='pending' AND payment_status IN ('unpaid','pending')`,
         ).bind(authoritativeMethod, orderCode),
+        d1.prepare(PAID_ORDER_COST_SNAPSHOT_SQL).bind(orderCode),
         d1.prepare(
           `INSERT OR IGNORE INTO fulfillment_jobs
             (order_code, variant_id, inventory_id, sales_channel, status, attempt_count, next_attempt_at)
@@ -198,6 +200,7 @@ export async function POST(
       orderCode,
     );
     if (paid.changes) {
+      await execRun(PAID_ORDER_COST_SNAPSHOT_SQL, orderCode).catch(() => undefined);
       trackPaidOrder(orderCode, null, await queryFirst("SELECT * FROM orders WHERE code=?", orderCode) ?? undefined);
       await schedulePaidFulfillment(orderCode, "apps", "admin_proof");
     }

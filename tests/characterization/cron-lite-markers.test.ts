@@ -233,7 +233,7 @@ describe("T4 WhatsApp sampling and promo backstop", () => {
     vi.stubGlobal("fetch", fetch);
     expect((await run("cleanup")).status).toBe(200);
     expect(setting(WA_GATEWAY_HEALTH_KEY)?.value).toBe(value);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://wa.fixture.test/health", expect.objectContaining({ redirect: "error", cache: "no-store", signal: expect.any(AbortSignal) }));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://wa.fixture.test/health", expect.objectContaining({ redirect: "manual", cache: "no-store", signal: expect.any(AbortSignal) }));
     const initial = setting(WA_GATEWAY_HEALTH_KEY);
     await run("cleanup");
     expect(fetch).toHaveBeenCalledOnce();
@@ -242,6 +242,16 @@ describe("T4 WhatsApp sampling and promo backstop", () => {
     await run("cleanup");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(setting(WA_GATEWAY_HEALTH_KEY)?.value).toBe(value);
+  });
+
+  it("blocks cross-host redirects on WhatsApp gateway health sampling", async () => {
+    vi.stubEnv("WHATSAPP_ENABLED", "true");
+    vi.stubEnv("WHATSAPP_GATEWAY_URL", "https://wa.fixture.test");
+    const fetch = vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://evil.example/health" } }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await run("cleanup")).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(setting(WA_GATEWAY_HEALTH_KEY)?.value).toBe("false");
   });
 
   it.each([false, true])("broadcast budget is independent, cap 400−4 and grace active=%s", async active => {

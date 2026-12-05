@@ -5,9 +5,12 @@ import { readJsonBody } from "@/lib/http-body";
 import { MAX_PIN_FAILURES } from "@/lib/buyer-account/config";
 import {
   admitBuyerAuthAttempt,
+  buyerRequestLocale,
   guardBuyerAccountApi,
   jsonNoStore,
+  pickBuyerCopy,
   requireClerkBuyerId,
+  resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 import { validateCheckoutInput } from "@/lib/orders/checkout/validate";
 import { decideEmailNeed, decideMinCap, findStalePriceItem } from "@/lib/orders/checkout/guards";
@@ -99,13 +102,25 @@ export async function POST(req: NextRequest) {
   }
 
   if (auth.user.pin_hash) {
-    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES);
+    const locale = buyerRequestLocale(req);
+    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES, locale);
     if (limited) return limited;
     const pinCheck = await auth.store.verifyPin({ user: auth.user, pin: pinParsed.data });
     if (!pinCheck.ok) {
       const status = pinCheck.reason === "locked" ? 429 : pinCheck.reason === "invalid_pin" ? 401 : 400;
-      return jsonNoStore({ ok: false, error: pinCheck.reason === "locked" ? "PIN terkunci sementara." : "PIN keamanan tidak sesuai.", reason: pinCheck.reason }, status);
+      return jsonNoStore(
+        {
+          ok: false,
+          error:
+            pinCheck.reason === "locked"
+              ? pickBuyerCopy(locale, "PIN terkunci sementara.", "PIN temporarily locked.")
+              : pickBuyerCopy(locale, "PIN keamanan tidak sesuai.", "Incorrect security PIN."),
+          reason: pinCheck.reason,
+        },
+        status,
+      );
     }
+    await resetBuyerAuthAttempt(auth.db, "pin-verify", auth.userId);
   }
 
   try {

@@ -14,6 +14,7 @@ import { transitionPendingOrder, OrderTransitionError } from "@/lib/db";
 import { buyerOrderAccessMatches, requiresOrderAccessCode, newOrderAccessFailure } from "@/lib/order-access";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { expirePediaCheckouts } from "@/lib/pedia/expire";
+import { cancelGuardForNowpaymentsRow } from "@/lib/payments/payment-view";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -37,7 +38,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const contact = parsed.success ? (parsed.data.access_code ?? parsed.data.contact ?? "").trim() : "";
   if (!contact) return NextResponse.json({ error: pick(locale, "No. WA atau email checkout wajib diisi.", "WhatsApp number or checkout email is required.") }, { status: 400 });
   const db = createDatabaseAccess();
-  const order = await db.queryFirst(`SELECT * FROM orders WHERE code=? AND COALESCE(order_kind,'apps')='pedia'`, clean).catch(() => null);
+  const order = await db.queryFirst(
+    `SELECT o.*, pt.provider AS payment_provider, pt.last_error AS payment_last_error,
+            pt.provider_status_text, pt.actually_paid_text, pt.pay_amount_text, pt.paid_at AS transaction_paid_at
+       FROM orders o
+       LEFT JOIN payment_transactions pt ON pt.order_code=o.code
+      WHERE o.code=? AND COALESCE(o.order_kind,'apps')='pedia'`,
+    clean,
+  ).catch(() => null);
   const notFound = () => NextResponse.json({ error: pick(locale, "Pesanan tidak ditemukan atau kontak tidak cocok.", "Order not found or the contact does not match.") }, { status: 404 });
   if (!order) return notFound();
   const failure = await newOrderAccessFailure(request, order, contact);
@@ -45,6 +53,26 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!requiresOrderAccessCode(order) && !(await buyerOrderAccessMatches(contact, order))) return notFound();
   if (String(order.status) !== "pending") {
     return NextResponse.json({ error: pick(locale, `Pesanan sudah ${String(order.status)}, tidak bisa dibatalkan.`, `The order is already ${String(order.status)} and cannot be canceled.`) }, { status: 409 });
+  }
+  // Fail-closed untuk pembayaran crypto/gateway yang sedang diproses atau direview manual.
+  if (order.payment_provider === "nowpayments") {
+    const blocked = cancelGuardForNowpaymentsRow({
+      provider: order.payment_provider,
+      last_error: order.payment_last_error,
+      provider_status_text: order.provider_status_text,
+      actually_paid_text: order.actually_paid_text,
+      pay_amount_text: order.pay_amount_text,
+    });
+    if (blocked.cancelBlocked) {
+      return NextResponse.json(
+        { error: pick(locale, blocked.reason || "Pembayaran crypto sedang diproses/diperiksa manual. Pembatalan mandiri tidak tersedia — hubungi admin bila dana belum terkirim.", "Payment is already detected or awaiting verification and cannot be canceled manually.") },
+        { status: 409 },
+      );
+    }
+  }
+  if (order.payment_provider === "sekalipay_gateway"
+    && (order.payment_last_error || order.transaction_paid_at || ["paid", "completed"].includes(String(order.provider_status_text ?? "")))) {
+    return NextResponse.json({ error: pick(locale, "Pembayaran sedang diverifikasi dan tidak dapat dibatalkan.", "Payment is being verified and cannot be canceled.") }, { status: 409 });
   }
   let items: unknown;
   try { items = JSON.parse(String(order.items || "[]")); } catch {

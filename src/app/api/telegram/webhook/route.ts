@@ -264,53 +264,85 @@ export async function POST(request: NextRequest) {
     } catch { /* best-effort user upsert */ }
   }
 
-  // 6b. Group guard: checkout/callback dari grup tidak membawa state
-  // pembelian — balas dengan deep-link ke chat pribadi, lalu berhenti.
-  if (!isPrivateChat && chatId) {
+  // 6b. Permintaan gabung channel: DM sambutan lalu approve (handlers/join-request.ts).
+  if (update.chat_join_request) {
+    try {
+      const { handleChatJoinRequest } = await import("@/lib/telegram/handlers/join-request");
+      const result = await handleChatJoinRequest(update.chat_join_request as unknown as TelegramChatJoinRequest);
+      await markDone(updateId);
+      return NextResponse.json({ ok: true, status: `join_request_${result.status}` });
+    } catch (error) {
+      console.error("telegram webhook join_request failure:", error instanceof Error ? error.message : "Unknown");
+      try {
+        if (isD1Mode()) {
+          await execRun(
+            `UPDATE telegram_updates SET status='failed', last_error=?, updated_at=datetime('now') WHERE update_id=?`,
+            (error instanceof Error ? error.message : "Unknown").slice(0, 500), updateId,
+          );
+        }
+      } catch { /* best effort */ }
+      return NextResponse.json({ ok: false, error: "Internal processing error" }, { status: 500 });
+    }
+  }
+
+  // 6c. Group guard (fail-closed): seluruh update non-private tidak boleh
+  // fall-through ke handler pribadi/commerce. Balas deep-link ke chat pribadi
+  // bila relevan, lalu SELALU return di semua cabang termasuk catch.
+  if (!isPrivateChat) {
     try {
       if (update.callback_query) {
         const cq = update.callback_query;
         await answerCallbackQuery(cq.id);
-        if (cq.data) {
+        if (chatId && cq.data) {
           const { SITE } = await import("@/lib/site");
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
+          const groupLocale = await telegramSenderLocale(from);
           await sendMessage({
             chat_id: chatId,
-            text: cq.data.startsWith("wl:") ? privateWalletMessage(await telegramSenderLocale(from)) : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+            text: cq.data.startsWith("wl:")
+              ? privateWalletMessage(groupLocale)
+              : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: groupLocale }),
             parse_mode: "HTML",
           });
         }
         await markDone(updateId);
         return NextResponse.json({ ok: true, status: "group_redirected" });
       }
-      if (update.message?.text) {
-        const groupText = update.message.text.trim().toLowerCase().split(/\s+/)[0].split("@")[0];
-        const walletIntent = groupText === "/saldo" || groupText === "/wallet" || (groupText === "/start" && /^wallet(?:_|$)/.test(msgTextRaw.split(/\s+/)[1] ?? ""));
-        const purchaseIntents = ["/start", "/katalog", "/games", "/pedia", "/cari", "/search", "/orders", "/riwayat", "/pesanan", "/bantuan", "/help", "/garansi", "/bahasa", "/currency", "/settings"];
+      if (chatId && msgTextRaw) {
+        const groupText = msgTextRaw.toLowerCase().split(/\s+/)[0].split("@")[0];
+        const walletIntent =
+          groupText === "/saldo" ||
+          groupText === "/wallet" ||
+          (groupText === "/start" && /^wallet(?:_|$)/.test(msgTextRaw.split(/\s+/)[1] ?? ""));
+        const purchaseIntents = [
+          "/start", "/katalog", "/games", "/pedia", "/cari", "/search",
+          "/orders", "/riwayat", "/pesanan", "/bantuan", "/help", "/garansi",
+          "/bahasa", "/currency", "/settings", "/language", "/lang",
+        ];
         if (walletIntent || purchaseIntents.includes(groupText) || !groupText.startsWith("/")) {
           const { SITE } = await import("@/lib/site");
           const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
+          const groupLocale = await telegramSenderLocale(from);
           await sendMessage({
             chat_id: chatId,
-            text: walletIntent ? privateWalletMessage(await telegramSenderLocale(from)) : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+            text: walletIntent
+              ? privateWalletMessage(groupLocale)
+              : groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: groupLocale }),
             parse_mode: "HTML",
           });
           await markDone(updateId);
           return NextResponse.json({ ok: true, status: "group_redirected" });
         }
       }
-    } catch { /* redirect best-effort; lanjutkan routing normal */ }
+      await markDone(updateId);
+      return NextResponse.json({ ok: true, status: "group_ignored" });
+    } catch {
+      await markDone(updateId).catch(() => {});
+      return NextResponse.json({ ok: true, status: "group_guard_closed" });
+    }
   }
 
   try {
-    // 6c. Permintaan gabung channel: DM sambutan lalu approve (handlers/join-request.ts).
-    if (update.chat_join_request) {
-      const { handleChatJoinRequest } = await import("@/lib/telegram/handlers/join-request");
-      const result = await handleChatJoinRequest(update.chat_join_request as unknown as TelegramChatJoinRequest);
-      await markDone(updateId);
-      return NextResponse.json({ ok: true, status: `join_request_${result.status}` });
-    }
-
     // 7. Route: callback query
   // Preference callbacks answer exactly once inside handleCallback.
     if (update.callback_query) {

@@ -5,6 +5,7 @@ import { createDatabaseAccess } from "@/lib/db-access";
 import { readJsonBody } from "@/lib/http-body";
 import { creditWallet, debitWallet } from "@/lib/wallet";
 import { unlinkBuyerTelegram } from "@/lib/wallet/link";
+import { retireStaleTopups } from "@/lib/wallet/topups";
 import { recordSecurityEvent, securitySubject } from "@/lib/security-events";
 
 export const runtime = "edge";
@@ -65,16 +66,56 @@ export async function GET(req: NextRequest) {
     );
     if (!member) return jsonAdmin({ error: "Member tidak ditemukan" }, 404);
 
-    const ledger = member.wallet_account_id
-      ? await db.queryAll(
-          `SELECT id, wallet_kind, amount, balance_after, reason, reference, idempotency_key, created_at
-             FROM wallet_ledger
-            WHERE wallet_account_id=?
-            ORDER BY id DESC
-            LIMIT 50`,
-          member.wallet_account_id,
-        )
-      : [];
+    const walletAccountId = member.wallet_account_id ? String(member.wallet_account_id) : null;
+    const tgUserId = member.telegram_user_id ? String(member.telegram_user_id) : null;
+
+    const [ledger, topupRows] = await Promise.all([
+      walletAccountId
+        ? db.queryAll(
+            `SELECT id, wallet_kind, amount, balance_after, reason, reference, idempotency_key, created_at
+               FROM wallet_ledger
+              WHERE wallet_account_id=?
+              ORDER BY id DESC
+              LIMIT 50`,
+            walletAccountId,
+          )
+        : Promise.resolve([]),
+      db.queryAll(
+        `SELECT o.code, COALESCE(wt.amount, o.subtotal) AS amount, COALESCE(wt.method, o.payment_method) AS method,
+                o.status, o.payment_status, o.sales_channel, o.created_at, o.paid_at, o.expires_at,
+                pt.provider, pt.status AS tx_status
+           FROM orders o
+           LEFT JOIN wallet_topups wt ON wt.order_code = o.code
+           LEFT JOIN payment_transactions pt ON pt.order_code = o.code
+          WHERE o.order_kind = 'wallet_topup'
+            AND (
+              o.buyer_user_id = ?
+              OR (? IS NOT NULL AND wt.wallet_account_id = ?)
+              OR (? IS NOT NULL AND o.telegram_user_id = ?)
+            )
+          ORDER BY o.created_at DESC, o.id DESC
+          LIMIT 25`,
+        buyerId,
+        walletAccountId,
+        walletAccountId,
+        tgUserId,
+        tgUserId,
+      ),
+    ]);
+
+    const mappedTopups = topupRows.map((row) => ({
+      code: String(row.code),
+      amount: Number(row.amount ?? 0),
+      method: String(row.method ?? ""),
+      status: String(row.status ?? "pending"),
+      paymentStatus: String(row.payment_status ?? "unpaid"),
+      salesChannel: String(row.sales_channel ?? "web"),
+      provider: row.provider ? String(row.provider) : null,
+      txStatus: row.tx_status ? String(row.tx_status) : null,
+      createdAt: String(row.created_at ?? ""),
+      paidAt: row.paid_at ? String(row.paid_at) : null,
+      expiresAt: row.expires_at ? String(row.expires_at) : null,
+    }));
 
     return jsonAdmin({
       member: {
@@ -89,7 +130,7 @@ export async function GET(req: NextRequest) {
         pinLockedUntil: member.pin_locked_until ? String(member.pin_locked_until) : null,
         deletedAt: member.deleted_at ? String(member.deleted_at) : null,
         createdAt: String(member.created_at),
-        telegramUserId: member.telegram_user_id ? String(member.telegram_user_id) : null,
+        telegramUserId: tgUserId,
         shoppingBalance: Number(member.shopping_balance ?? 0),
         affiliateBalance: Number(member.affiliate_balance ?? 0),
         orderCount: Number(member.order_count ?? 0),
@@ -105,6 +146,8 @@ export async function GET(req: NextRequest) {
         idempotencyKey: String(row.idempotency_key),
         createdAt: String(row.created_at),
       })),
+      topups: mappedTopups,
+      recentTopups: mappedTopups,
     });
   }
 
@@ -118,8 +161,25 @@ export async function GET(req: NextRequest) {
   const params: unknown[] = [];
   if (q) {
     const like = `%${q.toLowerCase()}%`;
-    where.push("(lower(bu.email) LIKE ? OR lower(bu.name) LIKE ? OR lower(bu.referral_code) LIKE ? OR lower(bu.id) LIKE ? OR COALESCE(wa.telegram_user_id,'') LIKE ?)");
-    params.push(like, like, like, like, like);
+    where.push(
+      `(lower(bu.email) LIKE ?
+        OR lower(bu.name) LIKE ?
+        OR lower(bu.referral_code) LIKE ?
+        OR lower(bu.id) LIKE ?
+        OR COALESCE(wa.telegram_user_id,'') LIKE ?
+        OR EXISTS (
+          SELECT 1 FROM wallet_topups wt
+          WHERE wt.wallet_account_id = wa.id
+            AND (lower(wt.order_code) LIKE ? OR lower(wt.intent) LIKE ?)
+        )
+        OR EXISTS (
+          SELECT 1 FROM orders top_o
+          WHERE top_o.order_kind = 'wallet_topup'
+            AND (top_o.buyer_user_id = bu.id OR (wa.telegram_user_id IS NOT NULL AND top_o.telegram_user_id = wa.telegram_user_id))
+            AND lower(top_o.code) LIKE ?
+        ))`,
+    );
+    params.push(like, like, like, like, like, like, like, like);
   }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
@@ -209,6 +269,53 @@ export async function POST(req: NextRequest) {
   }
 
   if (data.action === "unlink_telegram") {
+    const waRow = await db.queryFirst(
+      "SELECT id, telegram_user_id FROM wallet_accounts WHERE buyer_id=?",
+      data.buyerId,
+    );
+    const walletAccountId = waRow?.id ? String(waRow.id) : null;
+    const tgId = waRow?.telegram_user_id ? String(waRow.telegram_user_id) : null;
+
+    await retireStaleTopups(db.d1, "buyer_user_id", data.buyerId);
+    if (tgId) {
+      await retireStaleTopups(db.d1, "telegram_user_id", tgId);
+    }
+
+    const activeTopup = await db.queryFirst(
+      `SELECT o.code
+         FROM orders o
+         LEFT JOIN wallet_topups wt ON wt.order_code = o.code
+         LEFT JOIN payment_transactions pt ON pt.order_code = o.code
+        WHERE o.order_kind = 'wallet_topup'
+          AND o.status = 'pending'
+          AND (
+            o.buyer_user_id = ?
+            OR (? IS NOT NULL AND o.telegram_user_id = ?)
+            OR (? IS NOT NULL AND wt.wallet_account_id = ?)
+          )
+          AND (
+            o.expires_at IS NULL
+            OR julianday(o.expires_at) > julianday('now')
+            OR COALESCE(pt.last_error, '') LIKE '%manual_review%'
+            OR pt.status = 'paid'
+          )
+        LIMIT 1`,
+      data.buyerId,
+      tgId,
+      tgId,
+      walletAccountId,
+      walletAccountId,
+    );
+    if (activeTopup) {
+      return jsonAdmin(
+        {
+          error: `Masih ada tagihan top up aktif (${String(activeTopup.code)}). Tunggu selesai atau kedaluwarsa sebelum melepas tautan Telegram.`,
+          code: String(activeTopup.code),
+        },
+        409,
+      );
+    }
+
     const result = await unlinkBuyerTelegram(db, data.buyerId);
     await recordSecurityEvent(
       "admin_authorized",

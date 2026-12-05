@@ -18,6 +18,10 @@ async function seed() {
   const db = createDatabaseAccess(fx.db);
   vi.stubEnv("PEDIA_ENABLED", "true");
   vi.stubEnv("PEDIA_ORDERS_ENABLED", "true");
+  vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris");
+  vi.stubEnv("KLIKQRIS_ENABLED", "true");
+  vi.stubEnv("KLIKQRIS_API_KEY", "fixture-qris-key");
+  vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123456");
   await db.execRun(`INSERT INTO pedia_products (slug,platform,metric,target_kind,name,packages_json,step,is_active) VALUES ('ig','instagram','followers','profile','IG','[100,250]',10,1)`);
   // Curated IndoSMM sale tier.
   await db.execRun(`INSERT INTO pedia_tiers (product_id,tier,supplier,supplier_service_id,price_group,markup_pct,min_profit_rp,refill_days,is_active) VALUES (1,'hemat','indosmm',86,'G3',20,1000,30,1)`);

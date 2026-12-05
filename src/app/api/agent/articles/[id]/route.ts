@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readJsonBody } from "@/lib/http-body";
 import { z } from "zod";
 import { audit, requireAgent } from "@/lib/agent-auth";
-import { excerptFromMarkdown, isSafeMarkdown, normalizeArticle } from "@/lib/articles";
+import { agentArticle, excerptFromMarkdown, httpsSourceUrlSchema, isSafeMarkdown } from "@/lib/articles";
 import { execRun, queryFirst } from "@/lib/db";
 
 export const runtime = "edge";
@@ -12,7 +12,7 @@ const patchSchema = z.object({
   title: z.string().trim().min(6).max(140).optional(),
   content: z.string().trim().min(50).max(50_000).optional(),
   cover_url: z.string().trim().max(600).nullable().optional(),
-  source_urls: z.array(z.string().url().max(600)).min(1).max(20).optional(),
+  source_urls: z.array(httpsSourceUrlSchema).min(1).max(20).optional(),
 }).strict();
 
 export async function GET(
@@ -24,7 +24,7 @@ export async function GET(
   const { id } = await params;
   const row = await queryFirst("SELECT * FROM articles WHERE id=?", id);
   return row
-    ? NextResponse.json({ article: normalizeArticle(row) })
+    ? NextResponse.json({ article: agentArticle(row) }, { headers: { "Cache-Control": "private, no-store" } })
     : NextResponse.json({ error: "not found" }, { status: 404 });
 }
 

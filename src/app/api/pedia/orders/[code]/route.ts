@@ -2,15 +2,35 @@
 // Full checkout contact in x-order-contact is required before any details or wake.
 // Tanpa data supplier mentah. Refill eligibility dihitung server.
 import { NextRequest, NextResponse } from "next/server";
-import { createDatabaseAccess } from "@/lib/db-access";
+import { createDatabaseAccess, type DatabaseAccess } from "@/lib/db-access";
 import { buyerOrderAccessMatches, requiresOrderAccessCode, newOrderAccessFailure } from "@/lib/order-access";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { readPediaServiceCopy } from "@/lib/pedia/service-copy";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
+
+async function admitPediaWake(db: DatabaseAccess, code: string, request: NextRequest): Promise<boolean> {
+  if (!checkRateLimit(request, "pedia:wake")) return false;
+  if (!db.d1) return true;
+  const ip = clientIp(request);
+  const window = Math.floor(Date.now() / 60_000);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip));
+  const ipKey = `wake:${Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48)}`;
+  const sql = `INSERT INTO order_contact_attempts(order_code,client_hash,window_id,failures) VALUES(?,?,?,1)
+    ON CONFLICT(order_code,client_hash) DO UPDATE SET
+      window_id=excluded.window_id,
+      failures=CASE WHEN order_contact_attempts.window_id=excluded.window_id THEN order_contact_attempts.failures+1 ELSE 1 END
+    WHERE order_contact_attempts.window_id<excluded.window_id
+       OR (order_contact_attempts.window_id=excluded.window_id AND order_contact_attempts.failures<6)`;
+  const [byIp, byOrder] = await db.d1.batch([
+    db.d1.prepare(sql).bind(code, ipKey, window),
+    db.d1.prepare(sql).bind(code, "wake:order", window),
+  ]).catch(() => [{ meta: { changes: 0 } }, { meta: { changes: 0 } }]);
+  return Number(byIp?.meta?.changes) === 1 && Number(byOrder?.meta?.changes) === 1;
+}
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ code: string }> }) {
   const locale = pediaApiLocale(request);
@@ -32,12 +52,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (order.status === "pending") {
     const payment = await db.queryFirst("SELECT provider,status,requested_amount FROM payment_transactions WHERE order_code=?",clean);
     const wake = new URL(request.url).searchParams.get("wake") === "1";
+    const wakeAllowed = wake ? await admitPediaWake(db, clean, request) : true;
     if (payment?.provider === "nowpayments" && ["pending", "initializing"].includes(String(payment.status))) {
       try {
-        // Klaim durable ±10 dtk; `wake=1` memaksa satu putaran. Gagal = tetap pending.
+        // Klaim durable ±10 dtk; tidak pernah mereset last_checked_at=NULL agar tahan DoS wake=1.
         const { claimNowpaymentsPollReconcile, reconcileNowpaymentsPayment } = await import("@/lib/payments/nowpayments");
-        if (wake) await db.execRun("UPDATE payment_transactions SET last_checked_at=NULL WHERE order_code=? AND provider='nowpayments'", clean).catch(() => null);
-        if (!wake || checkRateLimit(request, "pedia:wake")) {
+        if (wakeAllowed) {
           if (await claimNowpaymentsPollReconcile(clean)) {
             await reconcileNowpaymentsPayment(clean).catch(() => null);
             const refreshed = await db.queryFirst("SELECT status,payment_status,paid_at FROM orders WHERE code=?", clean);
@@ -48,22 +68,20 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     } else if (payment?.provider === "sekalipay_gateway" && ["pending", "initializing"].includes(String(payment.status))) {
       try {
         const { claimSekalipayGatewayPoll, buildSekalipayGatewayPaymentView } = await import("@/lib/payments/payment-view");
-        if (!wake || checkRateLimit(request, "pedia:wake")) {
-          if (await claimSekalipayGatewayPoll(clean)) {
-            const { reconcileSekalipayGatewayPayment } = await import("@/lib/payments/sekalipay-gateway");
-            await reconcileSekalipayGatewayPayment(clean).catch(() => null);
-            const refreshed = await db.queryFirst("SELECT status,payment_status,paid_at FROM orders WHERE code=?", clean);
-            if (refreshed) Object.assign(order, refreshed);
-          }
-        }
-        // Initializing dengan id tersimpan: pulihkan hanya lewat GET (tanpa POST ulang).
-        const view = await buildSekalipayGatewayPaymentView(clean, db).catch(() => null);
-        if (view?.state === "initializing") {
-          const saved = await db.queryFirst(`SELECT o.customer_name,o.customer_email,o.customer_wa,pt.gateway_channel,pt.gateway_estimated_fee,pt.provider_payment_id,pt.order_code
-            FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=? AND pt.provider='sekalipay_gateway'`, clean);
-          if (saved?.provider_payment_id) {
-            const { createSekalipayGatewayInvoice } = await import("@/lib/payments/sekalipay-gateway");
-            await createSekalipayGatewayInvoice(String(saved.order_code), Number(payment.requested_amount), String(saved.gateway_channel), { name: String(saved.customer_name), email: String(saved.customer_email), phone: String(saved.customer_wa) }, Number(saved.gateway_estimated_fee)).catch(() => null);
+        if (wakeAllowed && await claimSekalipayGatewayPoll(clean)) {
+          const { reconcileSekalipayGatewayPayment } = await import("@/lib/payments/sekalipay-gateway");
+          await reconcileSekalipayGatewayPayment(clean).catch(() => null);
+          const refreshed = await db.queryFirst("SELECT status,payment_status,paid_at FROM orders WHERE code=?", clean);
+          if (refreshed) Object.assign(order, refreshed);
+          // Initializing dengan id tersimpan: pulihkan hanya lewat GET di dalam klaim durable.
+          const view = await buildSekalipayGatewayPaymentView(clean, db).catch(() => null);
+          if (view?.state === "initializing") {
+            const saved = await db.queryFirst(`SELECT o.customer_name,o.customer_email,o.customer_wa,pt.gateway_channel,pt.gateway_estimated_fee,pt.provider_payment_id,pt.order_code
+              FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=? AND pt.provider='sekalipay_gateway'`, clean);
+            if (saved?.provider_payment_id) {
+              const { createSekalipayGatewayInvoice } = await import("@/lib/payments/sekalipay-gateway");
+              await createSekalipayGatewayInvoice(String(saved.order_code), Number(payment.requested_amount), String(saved.gateway_channel), { name: String(saved.customer_name), email: String(saved.customer_email), phone: String(saved.customer_wa) }, Number(saved.gateway_estimated_fee)).catch(() => null);
+            }
           }
         }
       } catch { /* view tersimpan tetap dilayani */ }
@@ -72,10 +90,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       try {
         // Every network check shares a durable 10-second claim. A manual
         // initializing recovery reads the existing gateway order ID only.
-        const wake = new URL(request.url).searchParams.get("wake") === "1";
         const {claimKlikQrisPollReconcile, reconcileKlikQrisPayment, createKlikQrisInvoice} = await import("@/lib/payments/klikqris");
         let claimed = false;
-        if (!wake || checkRateLimit(request, "pedia:wake")) {
+        if (wakeAllowed) {
           if (payment.status === "pending") claimed = await claimKlikQrisPollReconcile(clean);
           else if (wake) {
             const result = await db.execRun(`UPDATE payment_transactions SET last_checked_at=datetime('now')

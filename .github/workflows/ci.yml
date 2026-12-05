@@ -66,16 +66,22 @@ jobs:
       - name: Guard credentials
         shell: bash
         run: |
-          if git ls-files | grep -Eq '(^|/)(\.cf-credentials|\.env\.local)$'; then
-            echo "::error::Local credentials are tracked by Git."
+          tracked_secrets="$(git ls-files \
+            | grep -E '(^|/)(\.[a-z0-9_-]*credentials[^/]*|\.(ops-private|pages-env-backup|digiflazz-catalog)[^/]*|\.env(\.[^/]+)?|\.dev\.vars|.*forwarder-paste.*|[^/]+\.(pem|session)|session\.string)$' \
+            | grep -vE '(^|/)\.env\.example$' || true)"
+          if [ -n "$tracked_secrets" ]; then
+            echo "::error::Local credentials are tracked by Git: $tracked_secrets"
             exit 1
           fi
 
       - name: Guard commit messages
         shell: bash
         run: |
-          if git log -20 --format='%s %b' | grep -iE 'password.*(to |is |=|:)' | grep -qvE 'placeholder|rotate|guard|fix'; then
-            echo "::warning::Possible plaintext password in a recent commit message."
+          flagged_commits="$(git log -20 --format='%h %s %b' \
+            | grep -iE '\b(password|passwd|api[_-]?key|secret[_-]?key|private[_-]?key)\s*(=|:|\bis\b|\bto\b)\s*["'\'']?[A-Za-z0-9_./+=-]{6,}|\baxv_[0-9a-f]{32,}\b' \
+            | grep -ivE 'placeholder|example|dummy|fixture|rotate|guard|fix|test|mock|redacted' || true)"
+          if [ -n "$flagged_commits" ]; then
+            echo "::warning::Possible plaintext credential in a recent commit message."
           fi
 
       - name: Test

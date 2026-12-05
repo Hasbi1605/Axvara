@@ -432,7 +432,7 @@ async function sendTelegramPaidAdmin(orderCode: string, database: DatabaseAccess
 
   const order = await queryFirst(
     `SELECT o.code, o.items, o.customer_name, o.customer_email, o.customer_wa, o.telegram_user_id,
-            o.paid_at, o.variant_snapshot, o.order_kind, o.telegram_paid_admin_notified_at, pt.payable_amount, o.subtotal, tu.username
+            o.payment_method, o.paid_at, o.variant_snapshot, o.order_kind, o.telegram_paid_admin_notified_at, pt.payable_amount, o.subtotal, tu.username
      FROM orders o
      LEFT JOIN payment_transactions pt ON pt.order_code=o.code
      LEFT JOIN telegram_users tu ON tu.user_id=o.telegram_user_id
@@ -456,6 +456,7 @@ async function sendTelegramPaidAdmin(orderCode: string, database: DatabaseAccess
       telegramUser: username || String(order.telegram_user_id || ""),
       customerEmail: String(order.customer_email || ""),
       customerWa: String(order.customer_wa || ""),
+      paymentMethod: String(order.payment_method || "qris"),
       delivery: (await telegramPaidDeliveryProfile(order, database).catch(() => null))?.delivery ?? "manual",
     }),
     parse_mode: "HTML",

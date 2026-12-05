@@ -9,6 +9,7 @@ export type MemberNavUser = {
   email: string;
   whatsapp: string;
   initials: string;
+  imageUrl: string | null;
   avatarUrl: string | null;
   hasPin: boolean;
 };
@@ -58,6 +59,13 @@ export function isCrossSubdomainHost(): boolean {
   return host.endsWith(".axvara.tech") || host.endsWith(".pages.dev");
 }
 
+function isUnsupportedAccountHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = (window.location.hostname || "").toLowerCase();
+  if (!host) return false;
+  return host.endsWith(".pages.dev") || host === "www.axvara.tech";
+}
+
 export function buildBuyerPortalHref(path: string): string {
   const normalized = path.startsWith("/") ? path : `/${path}`;
   return isCrossSubdomainHost() ? `${SITE.webUrl}${normalized}` : normalized;
@@ -66,6 +74,7 @@ export function buildBuyerPortalHref(path: string): string {
 export function hasBuyerSessionHint(): boolean {
   if (typeof document === "undefined") return false;
   try {
+    if (/(?:^|;\s*)axv_buyer_hint=1(?:;|$)/.test(document.cookie)) return true;
     if (/(?:^|;\s*)__client_uat=[1-9]\d*/.test(document.cookie)) return true;
     return Boolean(sessionStorage.getItem("axvara-console-profile"));
   } catch {
@@ -115,6 +124,7 @@ async function fetchMemberSession(force = false): Promise<MemberNavSession> {
             email?: string;
             whatsapp?: string;
             initials?: string;
+            imageUrl?: string | null;
             avatarUrl?: string | null;
             hasPin?: boolean;
           };
@@ -130,6 +140,8 @@ async function fetchMemberSession(force = false): Promise<MemberNavSession> {
       }
       const name = String(sJson.user.name ?? "").trim();
       const email = String(sJson.user.email ?? "").trim();
+      const rawImage = sJson.user.imageUrl ?? sJson.user.avatarUrl ?? null;
+      const resolvedImage = typeof rawImage === "string" && rawImage.trim() ? rawImage.trim() : null;
       const member: MemberNavSession = {
         status: "member",
         user: {
@@ -138,7 +150,8 @@ async function fetchMemberSession(force = false): Promise<MemberNavSession> {
           email,
           whatsapp: String(sJson.user.whatsapp ?? "").trim(),
           initials: String(sJson.user.initials ?? "").trim() || makeInitials(name, email),
-          avatarUrl: typeof sJson.user.avatarUrl === "string" && sJson.user.avatarUrl.trim() ? sJson.user.avatarUrl.trim() : null,
+          imageUrl: resolvedImage,
+          avatarUrl: resolvedImage,
           hasPin: Boolean(sJson.user.hasPin),
         },
         shopping: wJson.shopping,
@@ -167,7 +180,7 @@ export function useMemberNavSession(enabled: boolean): MemberNavSession & { refr
 
   const load = useCallback(
     (force = false) => {
-      if (!enabled || isCrossSubdomainHost() || !hasBuyerSessionHint()) {
+      if (!enabled || isUnsupportedAccountHost() || !hasBuyerSessionHint()) {
         setState(GUEST_STATE);
         return;
       }
@@ -187,7 +200,7 @@ export function useMemberNavSession(enabled: boolean): MemberNavSession & { refr
 
   useEffect(() => {
     const cleanup = load(false);
-    if (!enabled || isCrossSubdomainHost()) return cleanup;
+    if (!enabled || isUnsupportedAccountHost()) return cleanup;
     const onRefresh = () => {
       void load(true);
     };

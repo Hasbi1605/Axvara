@@ -21,11 +21,22 @@ export type AuthResult =
   | { kind: "error"; reason?: string; message?: string }
   | { kind: "authenticated"; user?: AccountUser };
 
+export type PinResetOtpResult =
+  | { kind: "ok"; challengeToken: string; expiresInSeconds: number; cooldownSeconds: number }
+  | { kind: "error"; reason?: string; message?: string; retryAfterSeconds?: number }
+  | { kind: "unavailable" };
+
 export type AccountSession = BuyerSessionPublic;
 
 export type AuthAdapter = {
   updatePin: (newPin: string, currentPin?: string) => Promise<AuthResult>;
-  resetPin: (newPin: string, confirmEmail: string) => Promise<AuthResult>;
+  requestPinResetOtp?: () => Promise<PinResetOtpResult>;
+  resetPin: (
+    newPin: string,
+    confirmEmail: string,
+    otp?: string,
+    challengeToken?: string,
+  ) => Promise<AuthResult>;
   claimOrder: (code: string, accessCode?: string) => Promise<
     | { kind: "ok"; code: string; alreadyClaimed?: boolean }
     | { kind: "error"; status: number; message: string }
@@ -101,16 +112,51 @@ export const accountAdapter: AuthAdapter = {
     }
   },
 
-  resetPin: async (newPin, confirmEmail) => {
+  requestPinResetOtp: async () => {
     try {
-      const { res, data } = await jsonPost("/api/account/pin/reset", { newPin, confirmEmail });
+      const { res, data } = await jsonPost("/api/account/pin/reset", { action: "request_otp" });
+      if (res.status === 503 || res.status === 404 || (res.status === 401 && data?.error === "unauthorized")) {
+        return { kind: "unavailable" };
+      }
+      if (!res.ok || typeof data?.challengeToken !== "string") {
+        return {
+          kind: "error",
+          reason: typeof data?.reason === "string" ? data.reason : res.status === 429 ? "cooldown" : undefined,
+          message: typeof data?.error === "string" ? data.error : undefined,
+          retryAfterSeconds:
+            typeof data?.cooldownSeconds === "number"
+              ? data.cooldownSeconds
+              : typeof data?.retryAfterSeconds === "number"
+                ? data.retryAfterSeconds
+                : undefined,
+        };
+      }
+      return {
+        kind: "ok",
+        challengeToken: data.challengeToken,
+        expiresInSeconds: typeof data.expiresInSeconds === "number" ? data.expiresInSeconds : 600,
+        cooldownSeconds: typeof data.cooldownSeconds === "number" ? data.cooldownSeconds : 60,
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  },
+
+  resetPin: async (newPin, confirmEmail, otp, challengeToken) => {
+    try {
+      const { res, data } = await jsonPost("/api/account/pin/reset", {
+        newPin,
+        confirmEmail,
+        ...(otp ? { otp } : {}),
+        ...(challengeToken ? { challengeToken } : {}),
+      });
       if (res.status === 503 || res.status === 404 || (res.status === 401 && data?.error === "unauthorized")) {
         return { kind: "unavailable" };
       }
       if (!res.ok) {
         return {
           kind: "error",
-          reason: typeof data?.reason === "string" ? data.reason : undefined,
+          reason: typeof data?.reason === "string" ? data.reason : res.status === 429 ? "locked" : undefined,
           message: typeof data?.error === "string" ? data.error : undefined,
         };
       }

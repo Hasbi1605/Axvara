@@ -4,7 +4,7 @@
   "name": "axvara-2fa",
   "main": "src/worker.mjs",
   "compatibility_date": "2025-09-01",
-  "workers_dev": true,
+  "workers_dev": false,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -13,5 +13,5 @@
   },
   // Public custom domain matching mail.axvara.tech pattern.
   "routes": [{ "pattern": "2fa.axvara.tech", "custom_domain": true }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "redact_query_string": true }
 }

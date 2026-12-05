@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRightLeft, Check, Copy, RefreshCw, XCircle } from "lucide-react";
 import { useConsoleWallet } from "./useConsoleWallet";
@@ -16,6 +16,22 @@ import type { TopupBill } from "@/lib/wallet/topups";
 type PocketFilter = "all" | "shopping" | "affiliate";
 
 const PAGE_LIMIT = 20;
+
+function makeIdempotencyKey(prefix: string): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  return `${prefix}_${raw.slice(0, 24)}`;
+}
+
+function makeHexIntent(): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").toLowerCase()
+      : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.replace(/[^a-f0-9]/g, "");
+  return raw.padEnd(16, "0").slice(0, 16);
+}
 
 export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | null; topup?: boolean }) {
   const { wallet, failed, refresh, setWallet } = useConsoleWallet();
@@ -55,8 +71,19 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
   useEffect(() => {
     if (topup || !wallet) return;
     if (pocket === "all") {
+      if (wallet.history.length > PAGE_LIMIT) {
+        setEntries(wallet.history.slice(0, PAGE_LIMIT));
+        setHasMore(true);
+        return;
+      }
+      if (wallet.history.length < PAGE_LIMIT) {
+        setEntries(wallet.history);
+        setHasMore(false);
+        return;
+      }
+      // Exact PAGE_LIMIT boundary: probe PAGE_LIMIT + 1 to avoid off-by-one hasMore.
       setEntries(wallet.history);
-      setHasMore(wallet.history.length >= 20);
+      void loadLedger("all", 0, false);
       return;
     }
     void loadLedger(pocket, 0, false);
@@ -68,15 +95,19 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
   const [transferPin, setTransferPin] = useState("");
   const [transferError, setTransferError] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
+  const transferKeyRef = useRef<string>("");
+  const transferInFlightRef = useRef(false);
 
   const closeTransfer = () => {
     setTransferOpen(false);
     setTransferAmount("");
     setTransferPin("");
     setTransferError("");
+    transferKeyRef.current = "";
   };
 
   const submitTransfer = async () => {
+    if (transferInFlightRef.current) return;
     const parsedAmt = Math.floor(Number(transferAmount.replace(/\D/g, "")));
     if (!Number.isSafeInteger(parsedAmt) || parsedAmt < 1_000) {
       setTransferError(t("Minimal pemindahan Rp1.000.", "Minimum transfer is Rp1,000."));
@@ -90,6 +121,10 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
       setTransferError(t("Masukkan PIN Transaksi 6 angka.", "Enter your 6-digit Transaction PIN."));
       return;
     }
+    if (!transferKeyRef.current) {
+      transferKeyRef.current = makeIdempotencyKey("trf");
+    }
+    transferInFlightRef.current = true;
     setTransferBusy(true);
     setTransferError("");
     try {
@@ -99,6 +134,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           amount: parsedAmt,
+          idempotencyKey: transferKeyRef.current,
           ...(profile?.hasPin ? { pin: transferPin } : {}),
         }),
       });
@@ -125,6 +161,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
     } catch {
       setTransferError(t("Layanan sedang tidak tersedia. Coba lagi.", "Service unavailable. Please try again."));
     } finally {
+      transferInFlightRef.current = false;
       setTransferBusy(false);
     }
   };
@@ -134,27 +171,47 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
   const [topupAmounts, setTopupAmounts] = useState<number[]>([10_000, 25_000, 50_000, 100_000, 250_000, 500_000]);
   const [topupMethods, setTopupMethods] = useState<{ qris: boolean; crypto: boolean }>({ qris: false, crypto: false });
   const [topupLoading, setTopupLoading] = useState(topup);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [selectedAmount, setSelectedAmount] = useState<number>(50_000);
   const [selectedMethod, setSelectedMethod] = useState<"qris" | "crypto">("qris");
   const [topupBusy, setTopupBusy] = useState(false);
   const [topupError, setTopupError] = useState("");
   const [topupPaidNotice, setTopupPaidNotice] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const topupIntentRef = useRef<string>(makeHexIntent());
+  const topupCheckControllerRef = useRef<AbortController | null>(null);
 
-  const loadTopupState = useCallback(async (refreshCode?: string) => {
-    setTopupLoading(true);
-    setTopupError("");
+  const loadTopupState = useCallback(async (refreshCode?: string, opts?: { silent?: boolean; signal?: AbortSignal }) => {
+    const isStatusRefresh = Boolean(refreshCode);
+    if (!opts?.silent) {
+      if (isStatusRefresh) setCheckingStatus(true);
+      else setTopupLoading(true);
+      setTopupError("");
+    }
+    const ownController = opts?.signal ? null : new AbortController();
+    if (ownController) {
+      topupCheckControllerRef.current?.abort();
+      topupCheckControllerRef.current = ownController;
+    }
+    const signal = opts?.signal ?? ownController?.signal;
     try {
       const url = refreshCode
         ? `/api/account/wallet/topup?refresh=${encodeURIComponent(refreshCode)}`
         : "/api/account/wallet/topup";
-      const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
-      if (!res.ok) return;
+      const res = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
+      if (signal?.aborted) return;
+      if (!res.ok) {
+        if (!opts?.silent && isStatusRefresh) {
+          setTopupError(t("Gagal memeriksa status pembayaran. Coba lagi sebentar.", "Could not check payment status. Try again shortly."));
+        }
+        return;
+      }
       const data = (await res.json()) as {
         bill?: TopupBill | null;
         amounts?: number[];
         methods?: { qris: boolean; crypto: boolean };
       };
+      if (signal?.aborted) return;
       if (Array.isArray(data.amounts) && data.amounts.length > 0) setTopupAmounts(data.amounts);
       if (data.methods) {
         setTopupMethods(data.methods);
@@ -164,6 +221,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
       if (refreshCode && nextBill && nextBill.status === "lunas") {
         setBill(null);
         setTopupPaidNotice(true);
+        topupIntentRef.current = makeHexIntent();
         refresh();
         toast.success(t("Top up masuk! Saldo Belanja diperbarui.", "Top-up confirmed! Shopping Balance updated."));
       } else if (nextBill && nextBill.status === "pending" && !nextBill.expired) {
@@ -171,26 +229,63 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
       } else {
         setBill(null);
       }
+    } catch {
+      if (!signal?.aborted && !opts?.silent && isStatusRefresh) {
+        setTopupError(t("Koneksi terganggu saat memeriksa status.", "Connection error while checking status."));
+      }
     } finally {
-      setTopupLoading(false);
+      if (!signal?.aborted && !opts?.silent) {
+        if (isStatusRefresh) setCheckingStatus(false);
+        else setTopupLoading(false);
+      }
     }
   }, [refresh, t, toast]);
 
   useEffect(() => {
     if (!topup) return;
-    void loadTopupState();
+    const controller = new AbortController();
+    void loadTopupState(undefined, { signal: controller.signal });
+    return () => {
+      controller.abort();
+      topupCheckControllerRef.current?.abort();
+    };
   }, [topup, loadTopupState]);
 
+  // Auto-poll pending top-up invoices (faster while provider is initializing).
+  useEffect(() => {
+    if (!topup || !bill || bill.status !== "pending" || bill.expired) return;
+    const intervalMs = bill.tx_status === "initializing" ? 4_000 : 10_000;
+    let activeController: AbortController | null = null;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      activeController?.abort();
+      activeController = new AbortController();
+      void loadTopupState(bill.code, { silent: true, signal: activeController.signal });
+    }, intervalMs);
+    return () => {
+      window.clearInterval(timer);
+      activeController?.abort();
+    };
+  }, [topup, bill, loadTopupState]);
+
   const createTopup = async () => {
+    if (topupBusy) return;
     setTopupBusy(true);
     setTopupError("");
     setTopupPaidNotice(false);
     try {
+      const intent = topupIntentRef.current || makeHexIntent();
+      topupIntentRef.current = intent;
       const res = await fetch("/api/account/wallet/topup", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ amount: selectedAmount, method: selectedMethod }),
+        body: JSON.stringify({
+          amount: selectedAmount,
+          method: selectedMethod,
+          intent,
+          idempotencyKey: `topup_${intent}`,
+        }),
       });
       const data = (await res.json().catch(() => null)) as { bill?: TopupBill; error?: string } | null;
       if (!res.ok || !data?.bill) {
@@ -198,6 +293,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
         return;
       }
       setBill(data.bill);
+      topupIntentRef.current = makeHexIntent();
       toast.success(t("Tagihan top up siap dibayar.", "Top-up invoice created."));
     } catch {
       setTopupError(t("Koneksi gagal. Coba lagi sebentar.", "Connection error. Try again shortly."));
@@ -303,6 +399,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                   <button
                     type="button"
                     onClick={() => {
+                      transferKeyRef.current = makeIdempotencyKey("trf");
                       setTransferAmount(String(wallet.affiliate));
                       setTransferPin("");
                       setTransferError("");
@@ -360,16 +457,31 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                       </p>
                     ) : null}
 
-                    {bill.method === "qris" ? (
+                    {bill.tx_status === "initializing" ? (
+                      <div role="status" aria-live="polite" className="mt-4 flex flex-col items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-5 text-center">
+                        <RefreshCw size={20} className="animate-spin text-amber-800 motion-reduce:animate-none" aria-hidden />
+                        <p className="text-sm font-semibold text-stone-900">
+                          {t("Menyiapkan tagihan pembayaran…", "Preparing payment invoice…")}
+                        </p>
+                        <p className="max-w-sm text-xs text-stone-600">
+                          {t(
+                            "Tagihan sedang disiapkan oleh penyedia pembayaran. Halaman ini memeriksa otomatis setiap beberapa detik — jangan bayar sebelum kode QR atau alamat muncul.",
+                            "Your invoice is being prepared by the payment provider. This page checks automatically every few seconds — do not pay until the QR code or address appears.",
+                          )}
+                        </p>
+                      </div>
+                    ) : bill.method === "qris" ? (
                       <div className="mt-4 flex flex-col items-center rounded-xl border border-stone-200 bg-white p-4">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/payments/qris/${encodeURIComponent(bill.code)}/image`}
-                          alt={t("Kode QRIS Top Up", "Top-up QRIS Code")}
-                          width={220}
-                          height={220}
-                          className="h-[220px] w-[220px] rounded-lg object-contain"
-                        />
+                        <div className="rounded-lg p-2" style={{ backgroundColor: "#ffffff" }}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={`/api/payments/qris/${encodeURIComponent(bill.code)}/image`}
+                            alt={t("Kode QRIS Top Up", "Top-up QRIS Code")}
+                            width={220}
+                            height={220}
+                            className="h-[220px] w-[220px] rounded-md object-contain"
+                          />
+                        </div>
                         <p className="mt-2 text-center text-xs text-stone-600">
                           {t("Scan QRIS dengan aplikasi e-wallet atau mobile banking Anda.", "Scan this QRIS code using your e-wallet or mobile banking app.")}
                         </p>
@@ -401,16 +513,16 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      disabled={topupBusy}
+                      disabled={topupBusy || checkingStatus}
                       onClick={() => void loadTopupState(bill.code)}
                       className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700 disabled:opacity-60"
                     >
-                      <RefreshCw size={14} aria-hidden />
-                      {t("Cek status pembayaran", "Check payment status")}
+                      <RefreshCw size={14} className={checkingStatus ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden />
+                      {checkingStatus ? t("Memeriksa status…", "Checking status…") : t("Cek status pembayaran", "Check payment status")}
                     </button>
                     <button
                       type="button"
-                      disabled={topupBusy}
+                      disabled={topupBusy || checkingStatus}
                       onClick={() => void cancelTopup()}
                       className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-medium text-stone-700 transition hover:bg-stone-100 disabled:opacity-60"
                     >
@@ -431,7 +543,11 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                             key={amt}
                             type="button"
                             aria-pressed={active}
-                            onClick={() => { setSelectedAmount(amt); setTopupError(""); }}
+                            onClick={() => {
+                              setSelectedAmount(amt);
+                              topupIntentRef.current = makeHexIntent();
+                              setTopupError("");
+                            }}
                             className={`min-h-11 cursor-pointer rounded-xl border px-3 text-sm font-semibold cx-num transition ${
                               active
                                 ? "border-stone-900 bg-stone-900 text-white"
@@ -460,28 +576,34 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                           <button
                             type="button"
                             aria-pressed={selectedMethod === "qris"}
-                            onClick={() => setSelectedMethod("qris")}
+                            onClick={() => {
+                              setSelectedMethod("qris");
+                              topupIntentRef.current = makeHexIntent();
+                            }}
                             className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
                               selectedMethod === "qris"
                                 ? "border-stone-900 bg-stone-900 text-white"
                                 : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
                             }`}
                           >
-                            QRIS (Instan)
+                            {t("QRIS (Instan · IDR)", "QRIS (Instant · IDR)")}
                           </button>
                         )}
                         {topupMethods.crypto && (
                           <button
                             type="button"
                             aria-pressed={selectedMethod === "crypto"}
-                            onClick={() => setSelectedMethod("crypto")}
+                            onClick={() => {
+                              setSelectedMethod("crypto");
+                              topupIntentRef.current = makeHexIntent();
+                            }}
                             className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
                               selectedMethod === "crypto"
                                 ? "border-stone-900 bg-stone-900 text-white"
                                 : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
                             }`}
                           >
-                            USDT (BEP-20)
+                            {t("Crypto · USDT (BEP-20)", "Crypto · USDT (BEP-20)")}
                           </button>
                         )}
                       </div>
@@ -642,7 +764,11 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
               id="transfer-amount"
               inputMode="numeric"
               value={transferAmount}
-              onChange={(e) => { setTransferAmount(e.target.value.replace(/\D/g, "")); setTransferError(""); }}
+              onChange={(e) => {
+                setTransferAmount(e.target.value.replace(/\D/g, ""));
+                transferKeyRef.current = makeIdempotencyKey("trf");
+                setTransferError("");
+              }}
               placeholder="10000"
               className={`${inputCls} cx-num`}
             />

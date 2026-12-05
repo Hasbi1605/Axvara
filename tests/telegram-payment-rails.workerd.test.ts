@@ -41,7 +41,7 @@ const SETUP_STATEMENTS = [
   "CREATE TABLE warung_rebahan_variants (id INTEGER PRIMARY KEY, wr_variant_id TEXT, wr_type TEXT)",
   "CREATE TABLE wr_variants (id INTEGER PRIMARY KEY, wr_variant_id TEXT, wr_type TEXT, wr_delivery_class TEXT, wr_max_quantity INTEGER, wr_terms TEXT, wr_delivery_terms TEXT)",
   "CREATE TABLE sk_products (sk_variant_id TEXT PRIMARY KEY, sk_description TEXT, sk_order_process TEXT, sk_seller_note TEXT)",
-  "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, customer_name TEXT NOT NULL, customer_wa TEXT NOT NULL DEFAULT '', customer_email TEXT, buyer_access_version INTEGER, buyer_access_format TEXT, items TEXT, subtotal INTEGER, payment_method TEXT, payment_account TEXT, proof_url TEXT, status TEXT, admin_note TEXT, quote_id TEXT, expires_at TEXT, sales_channel TEXT DEFAULT 'telegram', telegram_chat_id TEXT, telegram_user_id TEXT, channel_conversation_id TEXT, channel_member_id TEXT, payment_status TEXT, fulfillment_status TEXT, variant_id INTEGER, variant_snapshot TEXT, telegram_order_notified_at TEXT, telegram_paid_notified_at TEXT, telegram_paid_admin_notified_at TEXT, telegram_reminder_count INTEGER DEFAULT 0, telegram_reminder_sent_at TEXT, telegram_invoice_sent_at TEXT, telegram_invoice_attempts INTEGER DEFAULT 0, qris_reissue_count INTEGER DEFAULT 0, paid_at TEXT, order_kind TEXT DEFAULT 'apps', locale TEXT NOT NULL DEFAULT 'id' CHECK(locale IN ('id','en')), created_at TEXT, updated_at TEXT)",
+  "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, customer_name TEXT NOT NULL, customer_wa TEXT NOT NULL DEFAULT '', customer_email TEXT, buyer_access_version INTEGER, buyer_access_format TEXT, items TEXT, subtotal INTEGER, payment_method TEXT, payment_account TEXT, proof_url TEXT, status TEXT, admin_note TEXT, quote_id TEXT, expires_at TEXT, sales_channel TEXT DEFAULT 'telegram', telegram_chat_id TEXT, telegram_user_id TEXT, buyer_user_id TEXT, channel_conversation_id TEXT, channel_member_id TEXT, payment_status TEXT, fulfillment_status TEXT, variant_id INTEGER, variant_snapshot TEXT, telegram_order_notified_at TEXT, telegram_paid_notified_at TEXT, telegram_paid_admin_notified_at TEXT, telegram_reminder_count INTEGER DEFAULT 0, telegram_reminder_sent_at TEXT, telegram_invoice_sent_at TEXT, telegram_invoice_attempts INTEGER DEFAULT 0, qris_reissue_count INTEGER DEFAULT 0, paid_at TEXT, order_kind TEXT DEFAULT 'apps', locale TEXT NOT NULL DEFAULT 'id' CHECK(locale IN ('id','en')), created_at TEXT, updated_at TEXT)",
   "CREATE TABLE operation_guards (operation_id TEXT PRIMARY KEY, valid INTEGER CHECK(valid=1))",
   "ALTER TABLE products ADD COLUMN pixelverif_family TEXT",
   "ALTER TABLE product_variants ADD COLUMN pixelverif_flow_type TEXT",
@@ -57,6 +57,8 @@ const SETUP_STATEMENTS = [
 
 const SCHEMA_SQL = readFileSync("drizzle/schema.sql", "utf8");
 const PT_DDL = [
+  /CREATE TABLE IF NOT EXISTS checkout_attempts \([\s\S]*?\n\);/,
+  /CREATE TABLE IF NOT EXISTS checkout_claims \([\s\S]*?\n\);/,
   /CREATE TABLE IF NOT EXISTS payment_transactions \([\s\S]*?\n\);/,
   /CREATE TABLE IF NOT EXISTS buyer_notice_log \([\s\S]*?\n\);/,
   /CREATE TABLE IF NOT EXISTS crypto_market_snapshot \([\s\S]*?\n\);/,

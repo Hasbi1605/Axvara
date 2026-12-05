@@ -1,8 +1,14 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http-body";
-import { guardBuyerAccountApi, jsonNoStore, requireClerkBuyerId } from "@/lib/buyer-account/http";
-import { requestLocale } from "@/lib/i18n/server-locale";
+import {
+  admitBuyerAuthAttempt,
+  buyerRequestLocale,
+  guardBuyerAccountApi,
+  jsonNoStore,
+  pickBuyerCopy,
+  requireClerkBuyerId,
+} from "@/lib/buyer-account/http";
 import { isActiveQrisConfigured } from "@/lib/payments/qris";
 import { isNowpaymentsConfigured } from "@/lib/payments/rails";
 import {
@@ -15,6 +21,8 @@ import {
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
+
+const MAX_TOPUP_ATTEMPTS = 5;
 
 const createSchema = z.object({
   amount: z.coerce.number().int().refine((n) => TOPUP_AMOUNTS.includes(n), "Nominal top up tidak valid."),
@@ -53,6 +61,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
@@ -64,12 +73,29 @@ export async function POST(req: NextRequest) {
 
   const parsed = createSchema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ error: parsed.error.issues[0]?.message ?? "Permintaan top up tidak valid." }, 400);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          parsed.error.issues[0]?.message ?? "Permintaan top up tidak valid.",
+          "Invalid top-up request.",
+        ),
+      },
+      400,
+    );
   }
+
+  const limited = await admitBuyerAuthAttempt(
+    auth.db,
+    "wallet-topup",
+    auth.userId,
+    MAX_TOPUP_ATTEMPTS,
+    locale,
+  );
+  if (limited) return limited;
 
   try {
     const intent = parsed.data.intent ?? crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-    const locale = await requestLocale();
     const bill = await getOrCreateWebWalletTopup(
       auth.db,
       auth.userId,
@@ -82,16 +108,44 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     const msg = String(error);
     if (msg.includes("wallet_method_unavailable")) {
-      return jsonNoStore({ error: "Metode pembayaran sedang tidak tersedia untuk nominal ini." }, 503);
+      return jsonNoStore(
+        {
+          error: pickBuyerCopy(
+            locale,
+            "Metode pembayaran sedang tidak tersedia untuk nominal ini.",
+            "This payment method is currently unavailable for the selected amount.",
+          ),
+        },
+        503,
+      );
     }
     if (msg.includes("payment_maintenance")) {
-      return jsonNoStore({ error: "Pembayaran sedang dalam pemeliharaan." }, 503);
+      return jsonNoStore(
+        {
+          error: pickBuyerCopy(
+            locale,
+            "Pembayaran sedang dalam pemeliharaan.",
+            "Payments are temporarily under maintenance.",
+          ),
+        },
+        503,
+      );
     }
-    return jsonNoStore({ error: "Gagal membuat tagihan top up. Coba lagi sebentar." }, 503);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Gagal membuat tagihan top up. Coba lagi sebentar.",
+          "Could not create top-up invoice. Please try again shortly.",
+        ),
+      },
+      503,
+    );
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
@@ -103,13 +157,31 @@ export async function DELETE(req: NextRequest) {
 
   const parsed = cancelSchema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ error: "Kode tagihan tidak valid." }, 400);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Kode tagihan tidak valid.",
+          "Invalid invoice code.",
+        ),
+      },
+      400,
+    );
   }
 
   try {
     const cancelled = await cancelWebWalletTopup(auth.db, auth.userId, parsed.data.code);
     if (!cancelled) {
-      return jsonNoStore({ error: "Tagihan tidak dapat dibatalkan." }, 409);
+      return jsonNoStore(
+        {
+          error: pickBuyerCopy(
+            locale,
+            "Tagihan tidak dapat dibatalkan.",
+            "This invoice cannot be cancelled.",
+          ),
+        },
+        409,
+      );
     }
     return jsonNoStore({ ok: true });
   } catch {

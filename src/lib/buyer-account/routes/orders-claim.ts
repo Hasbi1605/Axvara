@@ -1,8 +1,16 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http-body";
-import { guardBuyerAccountApi, jsonNoStore, requireClerkBuyerId } from "@/lib/buyer-account/http";
+import {
+  buyerRequestLocale,
+  guardBuyerAccountApi,
+  jsonNoStore,
+  pickBuyerCopy,
+  requireClerkBuyerId,
+} from "@/lib/buyer-account/http";
 import { buyerOrderAccessMatches } from "@/lib/order-access";
+import { buyerContactMatches, emailMatches, isValidWaNumber } from "@/lib/order-contact";
+import { admitBuyerPin, releaseSuccessfulBuyerPin } from "@/lib/orders/pin-attempts";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -10,72 +18,206 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
   code: z.string().trim().min(10).max(32),
   accessCode: z.string().trim().max(32).optional(),
+  contact: z.string().trim().max(254).optional(),
 });
 
 export async function POST(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
   const auth = await requireClerkBuyerId(req);
   if (!auth.ok) return auth.response;
-  if (!auth.db.d1) return jsonNoStore({ error: "Layanan belum tersedia." }, 503);
+  if (!auth.db.d1) {
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Layanan belum tersedia.",
+          "Service is temporarily unavailable.",
+        ),
+      },
+      503,
+    );
+  }
 
   const body = await readJsonBody(req, 2_000);
   if (!body.ok) return body.response;
 
   const parsed = schema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ error: "Format kode pesanan tidak valid." }, 400);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Format kode pesanan tidak valid.",
+          "Invalid order code format.",
+        ),
+      },
+      400,
+    );
   }
 
   const code = parsed.data.code.toUpperCase();
   if (!/^(?:AXV|AXG|AXP)-\d{8}-[A-Z0-9]{8}$/.test(code)) {
-    return jsonNoStore({ error: "Format kode pesanan tidak valid." }, 400);
+    return jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Format kode pesanan tidak valid.",
+          "Invalid order code format.",
+        ),
+      },
+      400,
+    );
   }
 
+  const claimDenied = () =>
+    jsonNoStore(
+      {
+        error: pickBuyerCopy(
+          locale,
+          "Pesanan tidak ditemukan atau tidak cocok dengan akun Anda.",
+          "Order not found or does not match your account.",
+        ),
+      },
+      404,
+    );
+
   const order = await auth.db.queryFirst(
-    `SELECT code, order_kind, customer_email, buyer_user_id, buyer_access_version, buyer_access_format
+    `SELECT code, order_kind, customer_email, customer_wa, telegram_user_id,
+            buyer_user_id, buyer_access_version, buyer_access_format
      FROM orders WHERE code=?`,
     code,
   );
   if (!order || String(order.order_kind || "apps") === "wallet_topup") {
-    return jsonNoStore({ error: "Pesanan tidak ditemukan atau tidak cocok dengan akun Anda." }, 404);
-  }
-  if (order.buyer_user_id && String(order.buyer_user_id) !== auth.userId) {
-    return jsonNoStore({ error: "Pesanan sudah tertaut ke akun lain." }, 409);
+    return claimDenied();
   }
   if (String(order.buyer_user_id || "") === auth.userId) {
     return jsonNoStore({ ok: true, code, alreadyClaimed: true });
   }
-
-  const orderEmail = typeof order.customer_email === "string" ? order.customer_email.trim().toLowerCase() : "";
-  const buyerEmail = auth.user.email.trim().toLowerCase();
-  const emailVerifiedMatch =
-    Boolean(orderEmail) &&
-    Boolean(buyerEmail) &&
-    !buyerEmail.endsWith(".invalid") &&
-    orderEmail === buyerEmail;
-
-  let pinMatch = false;
-  if (parsed.data.accessCode && Number(order.buyer_access_version ?? 0) > 0) {
-    pinMatch = await buyerOrderAccessMatches(parsed.data.accessCode, order).catch(() => false);
+  if (order.buyer_user_id && String(order.buyer_user_id) !== auth.userId) {
+    return claimDenied();
   }
 
-  if (!emailVerifiedMatch && !pinMatch) {
-    return jsonNoStore(
-      { error: "Pesanan tidak cocok. Pastikan email checkout sama dengan email akun atau masukkan kode akses pesanan." },
-      403,
+  const walletLink = await auth.db.queryFirst(
+    `SELECT wa.telegram_user_id
+     FROM wallet_accounts wa
+     JOIN buyer_users bu ON bu.id = wa.buyer_id AND bu.deleted_at IS NULL
+     WHERE wa.buyer_id = ? AND wa.telegram_user_id IS NOT NULL`,
+    auth.userId,
+  );
+  const linkedTgId = walletLink?.telegram_user_id
+    ? String(walletLink.telegram_user_id).trim()
+    : "";
+  const orderTgId =
+    order.telegram_user_id != null ? String(order.telegram_user_id).trim() : "";
+
+  if (orderTgId) {
+    const otherLinkedOwner = await auth.db.queryFirst(
+      `SELECT wa.buyer_id
+       FROM wallet_accounts wa
+       JOIN buyer_users bu ON bu.id = wa.buyer_id AND bu.deleted_at IS NULL
+       WHERE wa.telegram_user_id = ? AND wa.buyer_id IS NOT NULL AND wa.buyer_id != ?`,
+      orderTgId,
+      auth.userId,
     );
+    if (otherLinkedOwner) {
+      return claimDenied();
+    }
+  }
+
+  const buyerEmail = auth.user.email.trim().toLowerCase();
+  const hasVerifiedBuyerEmail =
+    Boolean(buyerEmail) && !buyerEmail.endsWith(".invalid");
+  const tgSafeForAutoClaim = !orderTgId || (Boolean(linkedTgId) && orderTgId === linkedTgId);
+
+  const emailVerifiedMatch =
+    hasVerifiedBuyerEmail &&
+    tgSafeForAutoClaim &&
+    emailMatches(buyerEmail, order.customer_email);
+
+  let manualClaimVerified = false;
+  if (!emailVerifiedMatch) {
+    const providedAccessCode = parsed.data.accessCode?.trim() || "";
+    if (!providedAccessCode || Number(order.buyer_access_version ?? 0) <= 0) {
+      return claimDenied();
+    }
+    if (orderTgId && (!linkedTgId || orderTgId !== linkedTgId)) {
+      return claimDenied();
+    }
+
+    const version = Math.max(1, Number(order.buyer_access_version ?? 1));
+    const admission = await admitBuyerPin(auth.db, String(order.code), version);
+    if (!admission.allowed) {
+      return NextResponse.json(
+        {
+          error: admission.unavailable
+            ? pickBuyerCopy(
+                locale,
+                "Verifikasi PIN belum tersedia. Coba lagi sebentar.",
+                "PIN verification is temporarily unavailable. Try again shortly.",
+              )
+            : pickBuyerCopy(
+                locale,
+                "Terlalu banyak percobaan kode akses. Tunggu hingga 15 menit.",
+                "Too many access code attempts. Wait up to 15 minutes.",
+              ),
+        },
+        {
+          status: admission.unavailable ? 503 : 429,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Retry-After": String(admission.retryAfter),
+          },
+        },
+      );
+    }
+
+    const contactMatched =
+      (parsed.data.contact ? buyerContactMatches(parsed.data.contact, order) : false) ||
+      (hasVerifiedBuyerEmail && emailMatches(buyerEmail, order.customer_email)) ||
+      (isValidWaNumber(auth.user.whatsapp) && buyerContactMatches(auth.user.whatsapp, order));
+
+    const pinMatch = await buyerOrderAccessMatches(providedAccessCode, order).catch(
+      () => false,
+    );
+    if (!contactMatched || !pinMatch) {
+      return claimDenied();
+    }
+
+    await releaseSuccessfulBuyerPin(
+      auth.db,
+      String(order.code),
+      version,
+      admission.window,
+    );
+    manualClaimVerified = true;
+  }
+
+  if (!emailVerifiedMatch && !manualClaimVerified) {
+    return claimDenied();
   }
 
   const res = await auth.db.execRun(
     `UPDATE orders SET buyer_user_id=?, updated_at=datetime('now')
-     WHERE code=? AND buyer_user_id IS NULL AND COALESCE(order_kind,'apps')!='wallet_topup'`,
+     WHERE code=?
+       AND buyer_user_id IS NULL
+       AND COALESCE(order_kind,'apps')!='wallet_topup'
+       AND (telegram_user_id IS NULL OR telegram_user_id='' OR telegram_user_id=?)`,
     auth.userId,
     code,
+    linkedTgId,
   );
   if (!res.changes) {
-    return jsonNoStore({ error: "Pesanan tidak dapat ditautkan." }, 409);
+    const raced = await auth.db.queryFirst(
+      "SELECT buyer_user_id FROM orders WHERE code=?",
+      code,
+    );
+    if (String(raced?.buyer_user_id ?? "") === auth.userId) {
+      return jsonNoStore({ ok: true, code, alreadyClaimed: true });
+    }
+    return claimDenied();
   }
 
   return jsonNoStore({ ok: true, code });

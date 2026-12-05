@@ -39,11 +39,41 @@ export function orderLineLabel(items: unknown, itemIndex: number): string {
   return qty > 1 ? `${name} ×${qty}` : name;
 }
 
-function paymentMethodLabel(method: unknown): string {
-  const value = String(method ?? "").trim().toLowerCase();
-  if (value === "qris") return "QRIS";
-  if (!value) return "";
-  return value.charAt(0).toUpperCase() + value.slice(1);
+const GATEWAY_EWALLET_LABELS: Record<string, string> = {
+  SHOPEEPAY: "ShopeePay",
+  DANA_REALTIME: "DANA",
+  DANA: "DANA",
+  GOPAY: "GoPay",
+  OVO: "OVO",
+  LINKAJA: "LinkAja",
+  ASTRAPAY: "AstraPay",
+  VIRGO: "Virgo",
+};
+
+/** Label metode pembayaran white-label AXVARA untuk tanda terima email pembeli. */
+export function buyerReceiptPaymentLabel(method: unknown, locale: "id" | "en" = "id"): string {
+  const value = String(method ?? "").trim();
+  const lower = value.toLowerCase();
+  if (!lower) return "";
+  if (lower === "qris" || lower.startsWith("qris:")) return "QRIS";
+  if (lower === "wallet") return locale === "en" ? "AXVARA Balance" : "Saldo AXVARA";
+  if (lower === "crypto" || lower.startsWith("nowpayments")) {
+    const rawTicker = lower.startsWith("nowpayments:") ? lower.slice(12).toUpperCase() : "";
+    const coin = rawTicker.replace(/(?:BSC|TRC20|ERC20|SOL|MATIC|POLYGON|ARB|BASE|OP|TON)$/i, "") || rawTicker;
+    return coin ? `Crypto (${coin})` : "Crypto";
+  }
+  if (lower.startsWith("sekalipay_gateway")) {
+    const channel = (value.split(":")[1] ?? "").trim().toUpperCase();
+    if (channel && GATEWAY_EWALLET_LABELS[channel]) return GATEWAY_EWALLET_LABELS[channel];
+    if (channel.includes("VA")) {
+      const bank = channel.replace(/_ALTERNATIVE$/i, "").replace(/VA$/i, "").trim();
+      if (bank) return `${bank} Virtual Account`;
+    }
+    return "Virtual Account / E-Wallet";
+  }
+  if (lower.startsWith("bank:")) return value.slice(5).trim().toUpperCase();
+  if (/sekalipay|nowpayments/i.test(lower)) return locale === "en" ? "Online Payment" : "Pembayaran Online";
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
 function siteUrl(fallback: string): string {
@@ -107,7 +137,7 @@ export async function sendWebDeliveryEmail(params: {
     buyerAccessCode: buyerAccessCode || undefined,
     receipt: {
       total: Number(order.payable_amount ?? order.subtotal ?? 0),
-      method: paymentMethodLabel(order.payment_method),
+      method: buyerReceiptPaymentLabel(order.payment_method, en ? "en" : "id"),
       lines: orderLines(order.items).map(line => `${translateProductName(String(line.name || (en ? "Product" : "Produk")), en ? "en" : "id")}${Number(line.qty)>1 ? ` ×${line.qty}` : ""}`),
     },
   });

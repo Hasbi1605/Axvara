@@ -25,12 +25,20 @@ function getToken(): string {
   return token;
 }
 
+function redactTelegramSecrets(raw: string, token?: string): string {
+  let out = raw.replace(/https?:\/\/api\.telegram\.org\/(?:file\/)?bot[^/\s"']+/gi, "https://api.telegram.org/bot[REDACTED]");
+  if (token && token.length >= 8) {
+    out = out.split(token).join("[REDACTED]");
+  }
+  return out;
+}
+
 export async function sendDocument(params: SendDocumentParams): Promise<TelegramApiResponse<TelegramMessage>> {
   let token: string;
   try {
     token = getToken();
   } catch (error) {
-    return { ok: false, description: error instanceof Error ? error.message : "token_missing" };
+    return { ok: false, description: redactTelegramSecrets(error instanceof Error ? error.message : "token_missing") };
   }
   const url = `${TELEGRAM_API_BASE}/bot${token}/sendDocument`;
 
@@ -50,12 +58,17 @@ export async function sendDocument(params: SendDocumentParams): Promise<Telegram
   try {
     // Do NOT set Content-Type: fetch must add the multipart boundary.
     const res = await fetch(url, { method: "POST", body: form, signal: controller.signal });
-    return (await res.json()) as TelegramApiResponse<TelegramMessage>;
+    const parsed = (await res.json()) as TelegramApiResponse<TelegramMessage>;
+    if (parsed && typeof parsed.description === "string") {
+      parsed.description = redactTelegramSecrets(parsed.description, token);
+    }
+    return parsed;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       return { ok: false, description: "Request timeout" };
     }
-    return { ok: false, description: error instanceof Error ? error.message : "Unknown error" };
+    const raw = error instanceof Error ? error.message : "Unknown error";
+    return { ok: false, description: redactTelegramSecrets(raw, token) };
   } finally {
     clearTimeout(timer);
   }

@@ -29,6 +29,7 @@ import { transitionPendingOrder } from "@/lib/db";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { pediaPaymentMethodProblem, resolvePediaMethodSelection } from "@/lib/pedia/payment-methods";
 import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
+import { getOptionalClerkBuyerId } from "@/lib/buyer-account/http";
 import type { Locale } from "@/lib/i18n/locale";
 
 export const runtime = "edge";
@@ -43,6 +44,19 @@ const schemaFor = (locale: Locale) => z.object({
   payment_method: z.string().trim().max(64).optional().default("qris"),
 });
 
+function toUtcIsoString(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed.includes("T") && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+      ? `${trimmed}Z`
+      : trimmed;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
 /** Durable checkout already exists: retry only its invoice, never debit again. */
 async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknown>, reused: boolean, locale: Locale) {
   const job = await db.queryFirst(`SELECT credit_used FROM pedia_order_items WHERE order_code=?`, order.code);
@@ -56,7 +70,9 @@ async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknow
       try {
         const { createActiveQrisInvoice } = await import("@/lib/payments/qris");
         const inv = await createActiveQrisInvoice(String(order.code), payable);
-        qris = { payable_amount: inv.payableAmount, unique_code: inv.uniqueCode, image_url: inv.qrisUrl, expires_at: inv.expiresAt };
+        await shortenToProviderDeadline(db, String(order.code), inv.expiresAt);
+        const expiresIso = toUtcIsoString(inv.expiresAt) ?? inv.expiresAt;
+        qris = { payable_amount: inv.payableAmount, unique_code: inv.uniqueCode, image_url: inv.qrisUrl, expires_at: expiresIso };
       } catch {
         return NextResponse.json({ error: pick(locale, "Pesanan tersimpan. QRIS belum tersedia; coba lanjutkan lagi dengan data yang sama.", "The order is saved. QRIS is not available yet; try continuing again with the same details."), code: order.code }, { status: 503 });
       }
@@ -82,13 +98,10 @@ async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknow
 }
 
 /** Order expiry = min(batas rail AXVARA, deadline provider) — tidak pernah memanjangkan. */
-async function shortenToProviderDeadline(db: DatabaseAccess, code: string) {
+async function shortenToProviderDeadline(db: DatabaseAccess, code: string, fallbackExpiresAt?: string | null) {
   const tx = await db.queryFirst("SELECT expires_at FROM payment_transactions WHERE order_code=? ORDER BY id DESC LIMIT 1", code).catch(() => null);
-  const raw = tx?.expires_at == null ? "" : String(tx.expires_at);
-  if (!raw) return;
-  const parsed = Date.parse(raw.includes("T") ? raw : raw.replace(" ", "T"));
-  if (!Number.isFinite(parsed)) return;
-  const iso = new Date(parsed).toISOString();
+  const iso = toUtcIsoString(tx?.expires_at ?? fallbackExpiresAt ?? null);
+  if (!iso) return;
   await db.execRun(
     `UPDATE orders SET expires_at=datetime(?)
       WHERE code=? AND status='pending' AND datetime(expires_at)>datetime(?)`,
@@ -239,14 +252,16 @@ export async function POST(req: NextRequest) {
     refill_days: quote.refill_days ?? (Number(tier.refill_days) || 0), min_profit_rp: quote.min_profit_rp ?? (Number(tier.min_profit_rp) || 0), service_copy: quote.service_copy, ...(quote.custom_comments ? { custom_comments: quote.custom_comments } : {}) });
   const owned = `EXISTS(SELECT 1 FROM orders WHERE code=? AND quote_id=?)`;
   const statement = (sql: string, ...params: unknown[]) => db.d1!.prepare(sql).bind(...params);
+  const buyerUserId = await (getOptionalClerkBuyerId as (req?: NextRequest) => Promise<string | null>)(req);
+  const expiryWindow = selection.kind === "gateway" ? "+30 minutes" : selection.kind === "crypto" ? "+60 minutes" : "+15 minutes";
   let claimed = false;
   try {
     const result = await db.d1.batch([
-      statement(`INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale)
-        SELECT ?,?,?,?,?,?,?,?,?,?,'web','pedia',?,CASE WHEN ?=0 THEN datetime('now') ELSE NULL END,datetime('now','${payment_method.startsWith("sekalipay_gateway:") ? "+30 minutes" : "+60 minutes"}'),1,'pin6',?
+      statement(`INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale,buyer_user_id)
+        SELECT ?,?,?,?,?,?,?,?,?,?,'web','pedia',?,CASE WHEN ?=0 THEN datetime('now') ELSE NULL END,datetime('now',?),1,'pin6',?,?
         WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ('awaiting_payment','queued','submitting','submitted','in_progress','needs_check'))`,
         code,quoteIdRow,derivedName,normalizeWa(customer_wa),customer_email,items,freshTotal,payment_method,selection.paymentAccount,payable ? "pending" : "lunas",payable ? "pending" : "paid",payable,
-        quote.locale ?? locale, quote.target_normalized, quote.product_id),
+        expiryWindow, quote.locale ?? locale, buyerUserId, quote.target_normalized, quote.product_id),
       statement(`INSERT INTO pedia_order_items(order_code,product_id,tier_id,snapshot_json,target_raw,target_normalized,quantity,unit_price,total,credit_used,supplier,supplier_service_id,supplier_rate_snapshot,status,submit_attempts)
         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',0 WHERE ${owned}`,
         code,quote.product_id,quote.tier_id,snapshot,quote.target_raw,quote.target_normalized,qty,quote.unit_price,freshTotal,creditUsed,quote.supplier,quote.supplier_service_id,quote.supplier_rate_snapshot,code,quoteIdRow),

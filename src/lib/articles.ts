@@ -3,11 +3,29 @@ import { z } from "zod";
 export const ARTICLE_STATUSES = ["draft", "review", "scheduled", "published", "rejected"] as const;
 export type ArticleStatus = (typeof ARTICLE_STATUSES)[number];
 
+export function isSafeHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 600) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export const httpsSourceUrlSchema = z
+  .string()
+  .trim()
+  .max(600)
+  .refine(isSafeHttpsUrl, "URL sumber harus menggunakan https:// yang valid");
+
 export const articleInputSchema = z.object({
   title: z.string().trim().min(6).max(140),
   content: z.string().trim().min(50).max(50_000),
   cover_url: z.string().trim().max(600).nullable().optional(),
-  source_urls: z.array(z.string().url().max(600)).max(20).default([]),
+  source_urls: z.array(httpsSourceUrlSchema).max(20).default([]),
   status: z.enum(ARTICLE_STATUSES).optional(),
   scheduled_at: z.string().datetime().nullable().optional(),
 });
@@ -20,7 +38,7 @@ export function isSafeMarkdown(value: string): boolean {
     if (doc.type !== "doc") return true;
     const nodes = new Set(["doc","paragraph","text","heading","bulletList","orderedList","listItem","blockquote","hardBreak","horizontalRule","image"]);
     const marks = new Set(["bold","italic","strike","link"]);
-    const walk=(node:unknown):boolean=>{if(!node||typeof node!=="object")return true;const n=node as {type?:string;attrs?:{href?:string;src?:string};marks?:{type?:string;attrs?:{href?:string}}[];content?:unknown[]};if(!n.type||!nodes.has(n.type))return false;if(n.type==="image"&&!(typeof n.attrs?.src==="string"&&n.attrs.src.startsWith("/r2/articles/content/")))return false;if(n.marks?.some(m=>!m.type||!marks.has(m.type)||(m.type==="link"&&!/^https:\/\//.test(m.attrs?.href??""))))return false;return !n.content||n.content.every(walk)};
+    const walk=(node:unknown):boolean=>{if(!node||typeof node!=="object")return true;const n=node as {type?:string;attrs?:{href?:string;src?:string};marks?:{type?:string;attrs?:{href?:string}}[];content?:unknown[]};if(!n.type||!nodes.has(n.type))return false;if(n.type==="image"&&!(typeof n.attrs?.src==="string"&&n.attrs.src.startsWith("/r2/articles/content/")))return false;if(n.marks?.some(m=>!m.type||!marks.has(m.type)||(m.type==="link"&&!isSafeHttpsUrl(m.attrs?.href))))return false;return !n.content||n.content.every(walk)};
     return walk(doc);
   } catch { return true; }
 }
@@ -62,15 +80,42 @@ export function excerptFromMarkdown(value: string): string {
   return clean.length > 160 ? `${clean.slice(0, 157).trimEnd()}…` : clean;
 }
 
-export function normalizeArticle(row: Record<string, unknown>): Record<string, unknown> & { status: ArticleStatus; is_published: number; source_urls: unknown } {
+export function normalizeArticle(row: Record<string, unknown>): Record<string, unknown> & { status: ArticleStatus; is_published: number; source_urls: string[] } {
   const status = (row.status as ArticleStatus | undefined) ?? ((row.is_published as number) === 1 ? "published" : "draft");
   let sourceUrls: unknown = row.source_urls ?? [];
   if (typeof row.source_urls === "string") {
     try { sourceUrls = JSON.parse(row.source_urls || "[]"); }
     catch { sourceUrls = []; }
   }
+  const safeSourceUrls = Array.isArray(sourceUrls)
+    ? sourceUrls.filter(isSafeHttpsUrl).map((u) => u.trim())
+    : [];
   return { ...row, status, is_published: status === "published" ? 1 : 0,
-    source_urls: sourceUrls };
+    source_urls: safeSourceUrls };
+}
+
+function maskEditorialActor(value: unknown, fallback: string | null): unknown {
+  if (value == null) return value;
+  const text = String(value).trim();
+  if (!text) return fallback;
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  if ((adminEmail && text.toLowerCase() === adminEmail) || text.includes("@")) {
+    return fallback;
+  }
+  return text;
+}
+
+export function agentArticle(row: Record<string, unknown>) {
+  const article = normalizeArticle(row);
+  return {
+    ...article,
+    author_name: article.author_type === "admin"
+      ? "AXVARA"
+      : maskEditorialActor(article.author_name, "AXVARA"),
+    reviewed_by: article.reviewed_by == null
+      ? article.reviewed_by
+      : maskEditorialActor(article.reviewed_by, "admin"),
+  };
 }
 
 export function publicArticle(row: Record<string, unknown>, detail = false) {

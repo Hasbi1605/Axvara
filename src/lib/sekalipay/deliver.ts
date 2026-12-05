@@ -491,13 +491,6 @@ export async function decryptSkDetails(ciphertext: string, iv: string): Promise<
 
 const SK_DELIVERY_EMAIL_TIMEOUT_MS = 8_000;
 
-function skPaymentMethodLabel(method: unknown): string {
-  const value = String(method ?? "").trim().toLowerCase();
-  if (value === "qris") return "QRIS";
-  if (!value) return "";
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
 /**
  * Kirim email kredensial SK via template "Pesanan Siap" Axvara yang SAMA
  * PERSIS dengan jalur WR (`deliverWebCredentialViaEmail`) dan non-WR
@@ -540,11 +533,6 @@ export async function sendSkCredentialEmail(
   if (!ciphertext || !iv) throw new Error("sk_credential_empty");
 
   const key = itemId > 0 ? `email:sk-credential:${code}:${itemId}` : `email:sk-credential:${code}:legacy`;
-  const ledger = await db
-    .queryFirst(`SELECT status FROM buyer_notice_log WHERE idempotency_key=?`, key)
-    .catch(() => null);
-  if (String(ledger?.status ?? "") === "sent") return true;
-
   const { decryptSecret } = await import("@/lib/fulfillment/crypto");
   const plaintext = await decryptSecret(ciphertext, iv);
   if (!plaintext.trim()) throw new Error("sk_credential_empty");
@@ -552,6 +540,7 @@ export async function sendSkCredentialEmail(
   const order = await db
     .queryFirst(
       `SELECT o.customer_name, o.customer_email, o.items, o.subtotal, o.payment_method, o.locale,
+              o.buyer_access_version, o.buyer_access_format,
               (SELECT pt.payable_amount FROM payment_transactions pt WHERE pt.order_code=o.code
                 ORDER BY pt.id DESC LIMIT 1) AS payable_amount,
               (SELECT fi.item_index FROM fulfillment_items fi WHERE fi.id=?) AS item_index
@@ -560,39 +549,44 @@ export async function sendSkCredentialEmail(
     )
     .catch(() => null);
   if (!order) throw new Error("order_not_found");
+  const { buyerReceiptPaymentLabel, isValidBuyerEmail, orderLineLabel } = await import("@/lib/fulfillment/delivery/buyer-email");
   const to = String(order.customer_email ?? "").trim();
-  if (!to || !to.includes("@")) return false;
+  if (!isValidBuyerEmail(to)) return false;
 
   const { isForwardEmailConfigured, sendForwardEmail } = await import("@/lib/warung-rebahan/forward-sender");
   if (!isForwardEmailConfigured()) throw new Error("forward_email_not_configured");
+  const { claimNotice, settleNotice } = await import("@/lib/notify-buyer");
+  if (!(await claimNotice(db, key, code, "email"))) return true;
+
   const { buildOrderReadyTemplate } = await import("@/lib/warung-rebahan/email-forward");
-  const { orderLineLabel } = await import("@/lib/fulfillment/delivery/buyer-email");
+  const { deriveOrderAccessCode } = await import("@/lib/order-access");
   const { SITE } = await import("@/lib/site");
   const siteUrl = (process.env.SITE_URL || SITE.webUrl).replace(/\/$/, "");
-  let items: { line: string }[] = [];
-  try {
-    const parsed = JSON.parse(String(order.items ?? "[]"));
-    if (Array.isArray(parsed)) items = parsed as { line: string }[];
-  } catch { /* label fallback di bawah */ }
   const en = String(order.locale ?? "id") === "en";
+  const locale = en ? "en" : "id";
   const { translateProductName } = await import("@/lib/i18n/product-name");
-  const label = translateProductName(orderLineLabel(order.items, Number((order as Record<string, unknown>).item_index ?? 0)), en ? "en" : "id");
-  void items;
+  const label = translateProductName(orderLineLabel(order.items, Number((order as Record<string, unknown>).item_index ?? 0)), locale);
+  const buyerAccessCode = await deriveOrderAccessCode({
+    code,
+    buyer_access_version: order.buyer_access_version,
+    buyer_access_format: order.buyer_access_format,
+  });
   const template = buildOrderReadyTemplate({
-    locale: en ? "en" : "id",
+    locale,
     axvaraOrderCode: code,
     buyerName: String(order.customer_name ?? ""),
     invoiceUrl: `${siteUrl}/pesanan/${encodeURIComponent(code)}`,
     supportWa: SITE.adminWaLocal,
     items: [{ label, details: plaintext }],
+    buyerAccessCode: buyerAccessCode || undefined,
     receipt: {
       total: Number(order.payable_amount ?? order.subtotal ?? 0),
-      method: skPaymentMethodLabel(order.payment_method),
+      method: buyerReceiptPaymentLabel(order.payment_method, locale),
       lines: (() => {
         try {
           const parsed = JSON.parse(String(order.items ?? "[]"));
           if (!Array.isArray(parsed)) return [label];
-          return (parsed as unknown[]).map((_, index) => translateProductName(orderLineLabel(order.items, index), en ? "en" : "id"));
+          return (parsed as unknown[]).map((_, index) => translateProductName(orderLineLabel(order.items, index), locale));
         } catch {
           return [label];
         }
@@ -602,14 +596,7 @@ export async function sendSkCredentialEmail(
   const sent = await sendForwardEmail({
     to, subject: template.subject, html: template.html, text: template.text, timeoutMs: SK_DELIVERY_EMAIL_TIMEOUT_MS,
   }).catch((error: unknown) => ({ ok: false as const, providerId: undefined, error: error instanceof Error ? error.message : "resend_failed" }));
-  await db.execRun(
-    `INSERT INTO buyer_notice_log (idempotency_key, order_code, channel, status, provider_id, error)
-     VALUES (?, ?, 'email', ?, ?, ?)
-     ON CONFLICT(idempotency_key) DO UPDATE SET status=excluded.status, provider_id=excluded.provider_id,
-       error=excluded.error, updated_at=datetime('now')`,
-    key, code, sent.ok ? "sent" : "failed", sent.providerId ?? null,
-    sent.ok ? null : String(sent.error || "send_failed").slice(0, 300),
-  ).catch(() => undefined);
+  await settleNotice(db, key, sent.ok, sent.providerId, sent.error).catch(() => undefined);
   if (!sent.ok) throw new Error(`sk_credential_email_failed:${String(sent.error || "send_failed").slice(0, 200)}`);
   return true;
 }

@@ -6,6 +6,8 @@ import { privateWalletMessage, walletAmount, walletActivityLabel } from "@/lib/i
 import type { InlineKeyboardButton } from "@/lib/telegram/types";
 import { consumeWalletLink, getWalletLinkHint, issueWalletLinkRequest, readLinkedTelegramWallet } from "@/lib/wallet/link";
 import { getOrCreateWalletTopup, getPendingWalletTopup, refreshWalletTopup, TOPUP_AMOUNTS, type TopupBill } from "@/lib/wallet/topups";
+import { cancelGuardForNowpaymentsRow } from "@/lib/payments/payment-view";
+import { walletTopupBillActionRows } from "@/lib/telegram/keyboards";
 import { replaceWithText, type ScreenSourceMeta } from "./shared";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -30,6 +32,7 @@ export async function handleWalletScreen(params:string[],chatId:number,from?:{id
   const displayBill=async (bill:TopupBill)=>{
     const rows:InlineKeyboardButton[][]=[];
     let details:string;
+    const isUnderReview = /manual_review|partial|underpaid|late|unknown|race/i.test(String(bill.last_error ?? ""));
     if (bill.payment_status==="paid") details=t("✅ Pembayaran diterima. Saldo sudah masuk.","✅ Payment received. Balance credited.");
     else if (bill.expired || bill.status!=="pending") details=t("⚠ Tagihan tidak aktif. Jangan bayar.","⚠ Invoice no longer active. Do not pay.");
     else if (!bill.last_error && bill.tx_status==="pending" && bill.method==="qris" && bill.qris_url && bill.payable_amount) {
@@ -39,7 +42,13 @@ export async function handleWalletScreen(params:string[],chatId:number,from?:{id
     } else if (!bill.last_error && bill.tx_status==="pending" && bill.method==="crypto" && bill.pay_address && bill.pay_amount_text && bill.pay_currency) {
       details=t(`🪙 Kirim tepat ${bill.pay_amount_text}`,`🪙 Send exactly ${bill.pay_amount_text}`)+` ${bill.pay_currency.toUpperCase()}\n${t("Jaringan","Network")}: ${bill.pay_network || "BSC"}\n${bill.pay_address}`;
     } else details=t("⏳ Tagihan sedang diperiksa. Jangan bayar dulu atau membuat tagihan kedua.","⏳ Invoice under review. Do not pay or create another invoice yet.");
-    if (bill.status==="pending" && !bill.expired) rows.push([button(t("🔄 Perbarui status","🔄 Refresh status"),`wl:refresh:${bill.code}`)]);
+    const canAct = bill.status==="pending" && !bill.expired && bill.payment_status!=="paid";
+    rows.push(...walletTopupBillActionRows({
+      orderCode: bill.code,
+      canRefresh: canAct,
+      canCancel: canAct && !isUnderReview,
+      locale,
+    }));
     await show(`${t("💳 Isi Saldo","💳 Top up")} · ${bill.code}\n${t("Saldo Belanja","Shopping Balance")}: +${rp(bill.amount)}\n${details}\n${t("⏱ Batas waktu","⏱ Deadline")}: ${bill.expires_at} UTC`,[...rows,back]);
   };
   try {
@@ -69,6 +78,135 @@ export async function handleWalletScreen(params:string[],chatId:number,from?:{id
     if (action==="refresh") {
       const bill=await refreshWalletTopup(db,tg,arg);
       if (bill) await displayBill(bill); else await show(t("⚠ Tagihan tidak ditemukan.","⚠ Invoice not found."),[back]);
+      return;
+    }
+    if (action==="cancel") {
+      const targetCode = String(arg || "").trim().toUpperCase();
+      if (!/^AXV-\d{8}-[A-F0-9]{8}$/.test(targetCode) || !db.d1) {
+        await show(t("⚠ Tagihan tidak ditemukan.","⚠ Invoice not found."),[back]);
+        return;
+      }
+      const row = await db.d1.prepare(
+        `SELECT o.code, o.status, o.payment_status, o.paid_at,
+                pt.provider AS payment_provider, pt.status AS tx_status,
+                pt.provider_status_text, pt.actually_paid_text, pt.pay_amount_text,
+                pt.last_error AS payment_last_error, pt.paid_at AS tx_paid_at
+           FROM wallet_accounts a
+           JOIN wallet_topups w ON w.wallet_account_id=a.id
+           JOIN orders o ON o.code=w.order_code
+           LEFT JOIN payment_transactions pt ON pt.order_code=o.code
+          WHERE a.buyer_id IS NOT NULL AND a.telegram_user_id=?
+            AND o.code=? AND o.order_kind='wallet_topup'
+          LIMIT 1`,
+      ).bind(tg.id, targetCode).first() as Record<string, unknown> | null;
+      if (!row) {
+        await show(t("⚠ Tagihan tidak ditemukan.","⚠ Invoice not found."),[back]);
+        return;
+      }
+      if (String(row.payment_provider ?? "") === "nowpayments") {
+        const guard = cancelGuardForNowpaymentsRow({
+          provider: row.payment_provider,
+          provider_status_text: row.provider_status_text,
+          actually_paid_text: row.actually_paid_text,
+          pay_amount_text: row.pay_amount_text,
+          last_error: row.payment_last_error,
+        });
+        if (guard.cancelBlocked) {
+          await show(
+            locale === "en"
+              ? "⏳ Crypto payment is being confirmed or under review. Self-cancellation is unavailable — contact admin if funds were not sent."
+              : (guard.reason || "⏳ Pembayaran sedang diperiksa; pembatalan tidak tersedia."),
+            [back],
+          );
+          return;
+        }
+      }
+      if (
+        (row.payment_provider === "sekalipay_gateway" &&
+          (row.payment_last_error ||
+            row.tx_paid_at ||
+            ["paid", "completed"].includes(String(row.provider_status_text ?? "").toLowerCase()))) ||
+        /manual_review|partial|underpaid|late|unknown|race/i.test(String(row.payment_last_error ?? "")) ||
+        row.paid_at ||
+        row.tx_paid_at
+      ) {
+        await show(
+          t(
+            "⏳ Pembayaran sedang diperiksa; pembatalan mandiri tidak tersedia.",
+            "⏳ Payment is under review; self-cancellation is unavailable.",
+          ),
+          [back],
+        );
+        return;
+      }
+      if (String(row.status) !== "pending" || !["unpaid", "pending"].includes(String(row.payment_status))) {
+        await show(
+          t(
+            "❌ Tagihan isi saldo sudah tidak aktif atau telah selesai.",
+            "❌ This top-up invoice is no longer pending.",
+          ),
+          [back],
+        );
+        return;
+      }
+      const guardId = `${targetCode}:wallet-topup-cancel:${crypto.randomUUID()}`;
+      try {
+        await db.d1.batch([
+          db.d1.prepare(
+            `INSERT INTO operation_guards(operation_id, valid)
+             SELECT ?, CASE WHEN EXISTS(
+               SELECT 1 FROM wallet_accounts a
+               JOIN wallet_topups w ON w.wallet_account_id=a.id
+               JOIN orders o ON o.code=w.order_code
+               WHERE a.buyer_id IS NOT NULL AND a.telegram_user_id=?
+                 AND o.code=? AND o.order_kind='wallet_topup'
+                 AND o.status='pending' AND o.payment_status IN ('unpaid','pending') AND o.paid_at IS NULL
+             ) AND NOT EXISTS(
+               SELECT 1 FROM payment_transactions pt
+               WHERE pt.order_code=?
+                 AND (
+                   pt.status NOT IN ('initializing','pending','unpaid','expired','failed','cancelled')
+                   OR pt.paid_at IS NOT NULL
+                   OR COALESCE(pt.last_error,'') LIKE '%manual_review%'
+                   OR (pt.provider='nowpayments' AND (
+                     LOWER(COALESCE(pt.provider_status_text,'')) NOT IN ('','waiting','expired')
+                     OR COALESCE(pt.actually_paid_text,'') NOT IN ('','0','0.0','0.00')
+                   ))
+                   OR (pt.provider='sekalipay_gateway' AND (
+                     COALESCE(pt.last_error,'') != ''
+                     OR LOWER(COALESCE(pt.provider_status_text,'')) IN ('paid','completed')
+                   ))
+                 )
+             ) THEN 1 ELSE 0 END`,
+          ).bind(guardId, tg.id, targetCode, targetCode),
+          db.d1.prepare(
+            `UPDATE payment_transactions SET status='cancelled', updated_at=datetime('now')
+              WHERE order_code=? AND status IN ('initializing','pending','unpaid','expired')`,
+          ).bind(targetCode),
+          db.d1.prepare(
+            `UPDATE orders SET status='dibatalkan', payment_status='failed', updated_at=datetime('now')
+              WHERE code=? AND order_kind='wallet_topup' AND status='pending'
+                AND payment_status IN ('unpaid','pending') AND paid_at IS NULL`,
+          ).bind(targetCode),
+          db.d1.prepare(`DELETE FROM operation_guards WHERE operation_id=?`).bind(guardId),
+        ]);
+      } catch {
+        await show(
+          t(
+            "❌ Tagihan tidak dapat dibatalkan karena statusnya baru saja berubah.",
+            "❌ Invoice could not be cancelled because its status just changed.",
+          ),
+          [back],
+        );
+        return;
+      }
+      await show(
+        t(
+          `✅ Tagihan isi saldo ${targetCode} berhasil dibatalkan. Kamu bisa membuat nominal baru kapan saja.`,
+          `✅ Top-up invoice ${targetCode} has been cancelled. You can create a new top-up anytime.`,
+        ),
+        [[button(t("➕ Isi Saldo","➕ Top up"),"wl:amounts",{style:"success"})], back],
+      );
       return;
     }
     const pending=await getPendingWalletTopup(db,tg);

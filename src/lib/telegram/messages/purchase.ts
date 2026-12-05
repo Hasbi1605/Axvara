@@ -134,7 +134,7 @@ export function confirmBuyMessage(productName: string, price: number, qty = 1, o
     en ? `Quantity: ${quantity}` : `Jumlah: ${quantity}`,
     `<b>Subtotal: ${sub}</b>`,
   ];
-  if (opts?.usdEquivalentText) lines.push(`≈ ${opts.usdEquivalentText}`);
+  if (opts?.usdEquivalentText) lines.push(`≈ ${escapeHtml(opts.usdEquivalentText)}`);
   if (opts?.usdUnavailable) lines.push(en ? "USD equivalent unavailable — shown in IDR." : "Perkiraan USD tidak tersedia — ditampilkan dalam IDR.");
   lines.push(
     "",
@@ -480,7 +480,7 @@ export function paymentMethodOfferMessage(
     en ? "💳 <b>Choose payment</b>" : "💳 <b>Pilih pembayaran</b>",
     en ? `Product : ${escapeItemSummary(params.productName, 220)}` : `Produk : ${escapeItemSummary(params.productName, 220)}`,
     `${en ? "Total   :" : "Total  :"} <b>${formatIdr(params.subtotal, locale)}</b>`,
-    ...(opts?.usdEquivalentText ? [`≈ ${opts.usdEquivalentText}`] : []),
+    ...(opts?.usdEquivalentText ? [`≈ ${escapeHtml(opts.usdEquivalentText)}`] : []),
   ].join("\n");
 }
 

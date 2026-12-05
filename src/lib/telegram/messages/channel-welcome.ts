@@ -22,7 +22,7 @@ export function channelWelcomeMessage(params: {
   whatsappGroupUrl?: string;
 }): string {
   const en = params.locale === "en";
-  const channel = `@${(params.channelUsername ?? "axvaratech").replace(/^@/, "")}`;
+  const channel = escapeHtml(`@${(params.channelUsername ?? "axvaratech").replace(/^@/, "")}`);
   const waUrl = escapeHtml(params.whatsappGroupUrl || WA_GROUP_HREF);
   const name = escapeHtml(truncate(String(params.firstName ?? "").trim(), 40));
   const greeting = params.variant === "dm"

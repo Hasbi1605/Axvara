@@ -13,6 +13,10 @@ function setPediaEnv() {
   vi.stubEnv("PEDIA_ENABLED", "true");
   vi.stubEnv("PEDIA_ORDERS_ENABLED", "true");
   vi.stubEnv("ADMIN_JWT_SECRET", "test-pedia-qa-secret");
+  vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris");
+  vi.stubEnv("KLIKQRIS_ENABLED", "true");
+  vi.stubEnv("KLIKQRIS_API_KEY", "fixture-qris-key");
+  vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123456");
 }
 
 async function seedActive() {

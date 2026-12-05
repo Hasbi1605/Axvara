@@ -99,7 +99,13 @@ export function GameStatus({ code }: { code: string }) {
   const compact = awaiting && (Boolean(qris) || payment !== null);
   const seconds = Math.max(0, Math.ceil(((parseExpiry(qris?.expires_at ?? "") ?? 0) - now) / 1000));
   const countdown = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const method = payment?.kind === "crypto" ? `${payment.symbol}${payment.networkLabel ? ` (${payment.networkLabel})` : ""}` : payment || order.payment_method === "qris" ? paymentMethodLabel(payment, order.payment_method).replace(/\s+realtime\b/ig, "") : t.noSelection;
+  const method = payment?.kind === "crypto"
+    ? `${payment.symbol}${payment.networkLabel ? ` (${payment.networkLabel})` : ""}`
+    : order.payment_method.toLowerCase() === "wallet"
+      ? paymentMethodLabel(null, "wallet", locale)
+      : payment || order.payment_method === "qris"
+        ? paymentMethodLabel(payment, order.payment_method, locale).replace(/\s+realtime\b/ig, "")
+        : t.noSelection;
   const paymentTitle = payment ? (payment.kind === "crypto" ? t.payCrypto : fillGames(t.payGateway, { label: payment.label })) : t.payTitle;
   const paidAt = order.paid_at ? formatWibDateTime(order.paid_at, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
   const visual = VISUAL[s];

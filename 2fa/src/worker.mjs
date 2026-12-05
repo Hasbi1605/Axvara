@@ -1,5 +1,6 @@
 export function securityHeaders() {
   return {
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
     "content-security-policy":
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "x-content-type-options": "nosniff",

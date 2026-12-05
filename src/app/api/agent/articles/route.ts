@@ -3,10 +3,11 @@ import { readJsonBody } from "@/lib/http-body";
 import { z } from "zod";
 import { audit, requireAgent } from "@/lib/agent-auth";
 import {
+  agentArticle,
   articleInputSchema,
   excerptFromMarkdown,
+  httpsSourceUrlSchema,
   isSafeMarkdown,
-  normalizeArticle,
   slugify,
 } from "@/lib/articles";
 import { execRun, queryAll, queryFirst } from "@/lib/db";
@@ -15,7 +16,7 @@ export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const createSchema = articleInputSchema.extend({
-  source_urls: z.array(z.string().url().max(600)).min(1).max(20),
+  source_urls: z.array(httpsSourceUrlSchema).min(1).max(20),
   idempotency_key: z.string().trim().min(8).max(160),
   topic: z.string().trim().max(200).optional(),
 });
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const rows = await queryAll("SELECT * FROM articles ORDER BY updated_at DESC,id DESC");
   return NextResponse.json(
-    { articles: rows.map(normalizeArticle) },
+    { articles: rows.map(agentArticle) },
     { headers: { "Cache-Control": "private, no-store" } },
   );
 }
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
     data.idempotency_key,
   );
   if (existing) {
-    return NextResponse.json({ article: normalizeArticle(existing), idempotent: true });
+    return NextResponse.json({ article: agentArticle(existing), idempotent: true });
   }
 
   const now = new Date().toISOString();

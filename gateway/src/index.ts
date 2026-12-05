@@ -52,6 +52,8 @@ const AXVARA_WEBHOOK_TOKEN = process.env.AXVARA_WEBHOOK_TOKEN || "";
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
 const TARGET_GROUP_ID = process.env.TARGET_GROUP_ID || "120363412672344593@g.us";
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+const MAX_CACHED_MEDIA = 16;
+const MAX_CACHED_MEDIA_TOTAL_BYTES = 16 * 1024 * 1024;
 const MESSAGE_TTL_MS = 20 * 60 * 1000;
 const MEDIA_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHED_MESSAGES = 500;
@@ -158,6 +160,15 @@ function cleanupCaches(): void {
     const oldest = inboundMessages.keys().next().value;
     if (!oldest) break;
     inboundMessages.delete(oldest);
+  }
+  let totalMediaBytes = 0;
+  for (const value of mediaFiles.values()) totalMediaBytes += value.buffer.byteLength;
+  while (mediaFiles.size > MAX_CACHED_MEDIA || totalMediaBytes > MAX_CACHED_MEDIA_TOTAL_BYTES) {
+    const oldest = mediaFiles.keys().next().value;
+    if (!oldest) break;
+    const evicted = mediaFiles.get(oldest);
+    mediaFiles.delete(oldest);
+    if (evicted) totalMediaBytes = Math.max(0, totalMediaBytes - evicted.buffer.byteLength);
   }
 }
 
@@ -367,25 +378,39 @@ async function startSocket(): Promise<void> {
 
       rememberInbound(message);
 
-      let mediaPayload: { url: string; filename: string; extension: string } | undefined;
-      if (imageMessage && PUBLIC_BASE_URL && sock) {
-        try {
-          const downloaded = await downloadMediaMessage(
-            message,
-            "buffer",
-            {},
-            { logger: logger as any, reuploadRequest: socket.updateMediaMessage },
-          );
-          const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded);
-          const contentType = imageMessage.mimetype || "image/jpeg";
-          if (buffer.byteLength <= MAX_MEDIA_BYTES && ["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
-            const token = randomBytes(24).toString("hex");
-            const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
-            mediaFiles.set(token, { buffer, contentType, expiresAt: Date.now() + MEDIA_TTL_MS });
-            mediaPayload = { url: `${PUBLIC_BASE_URL}/media/${token}`, filename: `bukti-${inboxId}.${extension}`, extension };
+      let mediaPayload: { url?: string; media?: string; filename: string; extension: string } | undefined;
+      if (imageMessage) {
+        const contentType = imageMessage.mimetype || "image/jpeg";
+        const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
+        if (isGroup) {
+          // FX-15: bukti bayar grup sudah dipensiunkan; jangan pernah mengunduh gambar grup ke RAM dyno.
+          mediaPayload = { media: "whatsapp:group-image", filename: `bukti-${inboxId}.${extension}`, extension };
+        } else if (PUBLIC_BASE_URL && sock && ["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+          const rawLen = imageMessage.fileLength as unknown;
+          const declaredBytes = typeof rawLen === "number"
+            ? rawLen
+            : rawLen && typeof (rawLen as { toNumber?: () => number }).toNumber === "function"
+              ? (rawLen as { toNumber: () => number }).toNumber()
+              : Number(rawLen ?? 0);
+          if (Number.isFinite(declaredBytes) && declaredBytes > 0 && declaredBytes <= MAX_MEDIA_BYTES) {
+            try {
+              const downloaded = await downloadMediaMessage(
+                message,
+                "buffer",
+                {},
+                { logger: logger as any, reuploadRequest: socket.updateMediaMessage },
+              );
+              const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded);
+              if (buffer.byteLength > 0 && buffer.byteLength <= MAX_MEDIA_BYTES) {
+                const token = randomBytes(24).toString("hex");
+                mediaFiles.set(token, { buffer, contentType, expiresAt: Date.now() + MEDIA_TTL_MS });
+                cleanupCaches();
+                mediaPayload = { url: `${PUBLIC_BASE_URL}/media/${token}`, filename: `bukti-${inboxId}.${extension}`, extension };
+              }
+            } catch (error) {
+              logger.warn({ error, inboxId }, "Unable to cache incoming image");
+            }
           }
-        } catch (error) {
-          logger.warn({ error, inboxId }, "Unable to cache incoming image");
         }
       }
 
@@ -502,7 +527,10 @@ function captureSendSession() {
 
 app.get("/notification-status", async (request, reply) => sessionMutex.runExclusive(async () => {
   if (!validGatewayToken(request.headers["x-gateway-token"])) return reply.status(401).send({ reason: "unauthorized" });
-  if (configurationFailed) await reloadBotIdentity();
+  if (configurationFailed) {
+    await reloadBotIdentity();
+    promoBot.onMainBotNumberChanged();
+  }
   let error: string | undefined;
   let group: { id: string; subject: string } | null = null;
   try { group = await resolveNotificationGroup(); } catch (e) { error = e instanceof Error ? e.message : "Grup belum tersedia"; }
@@ -544,6 +572,7 @@ app.post("/notification-number", async (request, reply) => sessionMutex.runExclu
     await stopSocket();
     notificationGroup = null; groupMetadataCache.clear(); latestQr = false; pairingCode = "";
     await reloadBotIdentity().catch(() => {});
+    promoBot.onMainBotNumberChanged();
     return reply.status(503).send({ reason: "Tidak dapat mengganti nomor bot. Cek koneksi sebelum mencoba lagi." });
   } finally { switching = false; }
 }));
@@ -553,6 +582,7 @@ app.post("/notification-pair", async (request, reply) => sessionMutex.runExclusi
   if (!matchesBotIdentity((request.body || {}) as { botNumber?: string; botRevision?: string })) return reply.status(409).send({ reason: "bot_configuration_changed" });
   if (configurationFailed) {
     await reloadBotIdentity();
+    promoBot.onMainBotNumberChanged();
     if (!matchesBotIdentity((request.body || {}) as { botNumber?: string; botRevision?: string })) return reply.status(409).send({ reason: "bot_configuration_changed" });
     blocked = false; configurationFailed = false; latestQr = false; lastDisconnectCode = null;
     authNeedsRelink = false; consecutive500 = 0; lastError = undefined;

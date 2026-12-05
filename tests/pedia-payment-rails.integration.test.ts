@@ -38,7 +38,7 @@ vi.mock("@/lib/payments/nowpayments", async (importOriginal) => {
 
 const fixtures: ReturnType<typeof createD1Fixture>[] = [];
 afterEach(() => { for (const f of fixtures.splice(0)) f.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); resetCryptoMarketMemo(); });
-beforeEach(() => { clearRateLimitBucketsForTest(); resetCryptoMarketMemo(); vi.stubEnv("PEDIA_ENABLED", "true"); vi.stubEnv("PEDIA_ORDERS_ENABLED", "true"); vi.stubEnv("ADMIN_JWT_SECRET", "pedia-rails-test-secret"); });
+beforeEach(() => { clearRateLimitBucketsForTest(); resetCryptoMarketMemo(); vi.stubEnv("PEDIA_ENABLED", "true"); vi.stubEnv("PEDIA_ORDERS_ENABLED", "true"); vi.stubEnv("ADMIN_JWT_SECRET", "pedia-rails-test-secret"); vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris"); vi.stubEnv("KLIKQRIS_ENABLED", "true"); vi.stubEnv("KLIKQRIS_API_KEY", "fixture-qris-key"); vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123456"); });
 
 const WA = "081234567890", EMAIL = "buyer@example.com";
 const iso = (ms: number) => new Date(Date.now() + ms).toISOString();

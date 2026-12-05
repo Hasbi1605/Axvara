@@ -111,11 +111,13 @@ it("fails closed on unavailable JWKS without issuing or refreshing cookies", asy
   const token = await access(), cookie = await cookies();
   const { POST } = await import("@/app/api/auth/login/route");
   expect((await POST(login(token))).status).toBe(503);
-  for (const path of ["me", "refresh"]) {
-    const route = path === "me" ? await import("@/app/api/auth/me/route") : await import("@/app/api/auth/refresh/route");
-    const response = await route.GET(new NextRequest(`https://axvara.test/api/auth/${path}`, { headers: { cookie, "cf-access-jwt-assertion": token } }));
-    expect(response.status).toBe(503); expect(response.headers.get("set-cookie")).toBeNull();
-  }
+  const meRoute = await import("@/app/api/auth/me/route");
+  const meRes = await meRoute.GET(new NextRequest("https://axvara.test/api/auth/me", { headers: { cookie, "cf-access-jwt-assertion": token } }));
+  expect(meRes.status).toBe(503); expect(meRes.headers.get("set-cookie")).toBeNull();
+  const refreshRoute = await import("@/app/api/auth/refresh/route");
+  expect((refreshRoute as Record<string, unknown>).GET).toBeUndefined();
+  const refreshRes = await refreshRoute.POST(new NextRequest("https://axvara.test/api/auth/refresh", { method: "POST", headers: { cookie, "cf-access-jwt-assertion": token } }));
+  expect(refreshRes.status).toBe(503); expect(refreshRes.headers.get("set-cookie")).toBeNull();
 });
 
 it("reports an expired Access session separately from the app session for renewal", async () => {

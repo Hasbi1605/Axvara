@@ -34,6 +34,7 @@ import { isFutureIso } from "@/lib/expiry";
 import { execRun } from "@/lib/db";
 import { sendMessage, sendPhoto } from "@/lib/telegram/api";
 import { invoiceMessage } from "@/lib/telegram/messages";
+import { escapeHtml } from "@/lib/telegram/messages/format";
 import { qrisInvoiceKeyboard } from "@/lib/telegram/keyboards";
 import { telegramOrderItemSummary } from "@/lib/telegram/order-summary";
 
@@ -56,7 +57,7 @@ async function readInvoiceOrder(orderCode: string, database: DatabaseAccess = cr
   const row = await queryFirst(
     `SELECT code, order_kind, items, telegram_chat_id, telegram_user_id, subtotal, locale, buyer_access_version, buyer_access_format,
             telegram_invoice_sent_at, telegram_invoice_attempts
-     FROM orders WHERE code=? AND sales_channel='telegram' AND status='pending'`,
+     FROM orders WHERE code=? AND sales_channel='telegram' AND COALESCE(order_kind,'apps')!='wallet_topup' AND status='pending'`,
     orderCode,
   );
   if (!row) return null;
@@ -100,12 +101,12 @@ export async function settleAmbiguousInvoiceSend(
   locale: "id" | "en" = "id",
 ): Promise<void> {
   await markInvoiceSent(orderCode, database);
-  const link = /^https:\/\//.test(qrisUrl) ? `\n\nBuka QRIS: ${qrisUrl}` : "";
+  const link = /^https:\/\//.test(qrisUrl) ? `\n\nBuka QRIS: ${escapeHtml(qrisUrl)}` : "";
   await sendMessage({
     chat_id: chatId,
     text: locale === "en"
-      ? `Slow connection — QRIS for <code>${orderCode}</code> may arrive shortly.${link}\nDo not reorder; tap Check Payment.`
-      : `Koneksi lambat — QRIS <code>${orderCode}</code> mungkin menyusul.${link}\nJangan order ulang; tekan Cek Pembayaran.`,
+      ? `Slow connection — QRIS for <code>${escapeHtml(orderCode)}</code> may arrive shortly.${link}\nDo not reorder; tap Check Payment.`
+      : `Koneksi lambat — QRIS <code>${escapeHtml(orderCode)}</code> mungkin menyusul.${link}\nJangan order ulang; tekan Cek Pembayaran.`,
     parse_mode: "HTML",
     disable_web_page_preview: true,
     reply_markup: qrisInvoiceKeyboard(orderCode, { locale }),
@@ -183,8 +184,8 @@ export async function settleAmbiguousProviderInvoice(
   await sendMessage({
     chat_id: chatId,
     text: locale === "en"
-      ? `Slow connection — details for <code>${orderCode}</code> may arrive shortly.\nDo not reorder; tap Refresh status.`
-      : `Koneksi lambat — detail <code>${orderCode}</code> mungkin menyusul.\nJangan order ulang; tekan Refresh status.`,
+      ? `Slow connection — details for <code>${escapeHtml(orderCode)}</code> may arrive shortly.\nDo not reorder; tap Refresh status.`
+      : `Koneksi lambat — detail <code>${escapeHtml(orderCode)}</code> mungkin menyusul.\nJangan order ulang; tekan Refresh status.`,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: [[{ text: locale === "en" ? "🔄 Refresh status" : "🔄 Refresh status", callback_data: `refresh:${orderCode}` }]] },
   }).catch(() => {});
@@ -317,7 +318,7 @@ export async function retryInvoicePendingTelegramInvoices(limit = 25, database: 
   const pending = await queryAll(
     `SELECT o.code,pt.provider FROM orders o
      JOIN payment_transactions pt ON pt.order_code=o.code AND pt.provider IN ('gopay','klikqris','nowpayments','sekalipay_gateway') AND pt.status='pending'
-     WHERE o.sales_channel='telegram' AND o.status='pending'
+     WHERE o.sales_channel='telegram' AND COALESCE(o.order_kind,'apps')!='wallet_topup' AND o.status='pending'
        AND o.telegram_invoice_sent_at IS NULL AND o.telegram_invoice_attempts < 5
        AND (pt.provider IN ('gopay','klikqris') OR COALESCE(o.updated_at,o.created_at) IS NULL
          OR julianday(COALESCE(o.updated_at,o.created_at))<=julianday('now','-60 seconds'))

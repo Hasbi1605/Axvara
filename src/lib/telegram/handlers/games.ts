@@ -29,7 +29,9 @@ import {
   buttonPrice, cb, minimalMenuKeyboard, paymentMethodOfferKeyboard,
   type TgPriceCtx,
 } from "@/lib/telegram/keyboards";
+import { escapeHtml } from "@/lib/telegram/messages/format";
 import { paymentMethodNoticeMessage, paymentMethodOfferDetails } from "@/lib/telegram/messages/purchase";
+import { buildTelegramOfferWalletView } from "@/lib/telegram/wallet-checkout";
 import {
   gamesAccountInputPromptMessage,
   gamesCatalogListMessage,
@@ -604,8 +606,8 @@ export async function handleGamesRegions(
     chat_id: chatId,
     message_id: messageId,
     text: en
-      ? `<b>🌏 Choose Region / Type — ${detail.game.name}</b>`
-      : `<b>🌏 Pilih Region / Tipe — ${detail.game.name}</b>`,
+      ? `<b>🌏 Choose Region / Type — ${escapeHtml(detail.game.name)}</b>`
+      : `<b>🌏 Pilih Region / Tipe — ${escapeHtml(detail.game.name)}</b>`,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: rows },
   }, sourceMeta);
@@ -847,21 +849,42 @@ async function showGamesReviewAndPaymentOffer(
 ): Promise<void> {
   const ctx = await tgCtxFor(from.id);
   const en = ctx.locale === "en";
+  const productId = Number(row.id);
+  const resetZoneToAccountPrompt = async () => {
+    if (allowPendingAction?.startsWith("gm_zone:") && productId > 0) {
+      await execRun(
+        `UPDATE telegram_users SET pending_action=?, updated_at=datetime('now') WHERE user_id=? AND pending_action=?`,
+        `gm_acct:${productId}`,
+        String(from.id),
+        allowPendingAction,
+      ).catch(() => ({}));
+    }
+  };
+  const retryIdKeyboard: InlineKeyboardMarkup | undefined = productId > 0
+    ? {
+        inline_keyboard: [[
+          { text: en ? "✏️ Re-enter ID" : "✏️ Masukkan Ulang ID", callback_data: cb.gamesEditId(productId), style: "primary" },
+          { text: en ? "✖️ Cancel" : "✖️ Batal", callback_data: cb.gamesHome(), style: "danger" },
+        ]],
+      }
+    : undefined;
+
   const contract = parseGamesSkContract(row.required_fields_json);
   const validated = contract ? validateGamesSkTarget(contract, rawTarget) : null;
   if (!contract?.supported || !validated?.ok) {
+    await resetZoneToAccountPrompt();
     await sendMessage({
       chat_id: chatId,
       text: en
-        ? "❌ Invalid account ID format. Please double-check and send again, or type /batal."
-        : "❌ Format ID akun tidak valid. Periksa lagi lalu kirim ulang, atau ketik /batal.",
+        ? "❌ Invalid account ID format. Please double-check and send again, or tap Re-enter ID."
+        : "❌ Format ID akun tidak valid. Periksa lagi lalu kirim ulang, atau tekan Masukkan Ulang ID.",
       parse_mode: "HTML",
+      ...(retryIdKeyboard ? { reply_markup: retryIdKeyboard } : {}),
     });
     return;
   }
 
   const slug = String(row.game_slug ?? "").trim();
-  const productId = Number(row.id);
   const skVariantId = Number(row.sk_variant_id);
   const price = Number(row.sell_price);
   const cost = Number(row.cost);
@@ -887,12 +910,14 @@ async function showGamesReviewAndPaymentOffer(
     if (nick.status === "ok") {
       nickname = nick.nickname;
     } else if (nick.status === "invalid") {
+      await resetZoneToAccountPrompt();
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? "❌ Game account ID was not found. Please check your ID and try again, or type /batal."
-          : "❌ ID akun game tidak ditemukan. Periksa ulang ID kamu lalu kirim lagi, atau ketik /batal.",
+          ? "❌ Game account ID was not found. Please check your User ID & Zone ID and send again."
+          : "❌ ID akun game tidak ditemukan. Periksa ulang User ID & Zone ID kamu lalu kirim lagi.",
         parse_mode: "HTML",
+        ...(retryIdKeyboard ? { reply_markup: retryIdKeyboard } : {}),
       });
       return;
     } else {
@@ -988,9 +1013,13 @@ async function showGamesReviewAndPaymentOffer(
     total: price,
     ctx,
   });
+  const [wallet, gameRef] = await Promise.all([
+    buildTelegramOfferWalletView(String(from.id), price).catch(() => undefined),
+    gameCallbackRef(slug),
+  ]);
   const methodDetails = paymentMethodOfferDetails(frozen.state.methods, { locale: ctx.locale, subtotal: price });
   const baseMarkup = paymentMethodOfferKeyboard(
-    { nonce: frozen.state.nonce, methods: frozen.state.methods, source: { kind: "games", productId, slug }, idrSubtotal: price },
+    { nonce: frozen.state.nonce, methods: frozen.state.methods, source: { kind: "games", productId, slug: gameRef }, idrSubtotal: price, wallet },
     { locale: ctx.locale },
   );
   const inlineKeyboard: InlineKeyboardMarkup = switchRegionRow
@@ -1041,7 +1070,7 @@ export async function handleGamesPendingInput(
     if (!matches.length) {
       await sendMessage({
         chat_id: chatId,
-        text: en ? `No games found for "<b>${q.slice(0, 40)}</b>".` : `Game "<b>${q.slice(0, 40)}</b>" belum ditemukan.`,
+        text: en ? `No games found for "<b>${escapeHtml(q.slice(0, 40))}</b>".` : `Game "<b>${escapeHtml(q.slice(0, 40))}</b>" belum ditemukan.`,
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[
@@ -1102,8 +1131,8 @@ export async function handleGamesPendingInput(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `No matching packages for "<b>${text.trim().slice(0, 40)}</b>" in ${detail.game.name}.`
-          : `Nominal "<b>${text.trim().slice(0, 40)}</b>" tidak ditemukan di ${detail.game.name}.`,
+          ? `No matching packages for "<b>${escapeHtml(text.trim().slice(0, 40))}</b>" in ${escapeHtml(detail.game.name)}.`
+          : `Nominal "<b>${escapeHtml(text.trim().slice(0, 40))}</b>" tidak ditemukan di ${escapeHtml(detail.game.name)}.`,
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[
@@ -1127,8 +1156,8 @@ export async function handleGamesPendingInput(
     await sendMessage({
       chat_id: chatId,
       text: en
-        ? `🔢 Matching packages in <b>${detail.game.name}</b> (${matched.length}):`
-        : `🔢 Nominal cocok di <b>${detail.game.name}</b> (${matched.length}):`,
+        ? `🔢 Matching packages in <b>${escapeHtml(detail.game.name)}</b> (${matched.length}):`
+        : `🔢 Nominal cocok di <b>${escapeHtml(detail.game.name)}</b> (${matched.length}):`,
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: rows },
     });
@@ -1195,8 +1224,13 @@ export async function handleGamesPendingInput(
       await sendMessage({ chat_id: chatId, text: en ? "Session expired. Please choose the package again." : "Sesi berakhir. Silakan pilih nominal ulang.", parse_mode: "HTML", reply_markup: minimalMenuKeyboard({ locale: ctx.locale }) });
       return true;
     }
+    const contract = parseGamesSkContract(row.required_fields_json);
+    const fullInput = contract ? parseGamesAccountInput(text, contract) : null;
     const zoneId = text.trim().replace(/^[(\s]+|[)\s]+$/g, "");
-    await showGamesReviewAndPaymentOffer(chatId, 0, row, { note, zone_id: zoneId }, from, action);
+    const target = fullInput && !fullInput.needsZoneStep && fullInput.zone_id
+      ? { note: fullInput.note, zone_id: fullInput.zone_id }
+      : { note, zone_id: zoneId };
+    await showGamesReviewAndPaymentOffer(chatId, 0, row, target, from, action);
     return true;
   }
 

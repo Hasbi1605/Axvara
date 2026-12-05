@@ -3,7 +3,8 @@
 import { rememberPediaContact } from "@/lib/pedia/buyer-session";
 import { orderCheckoutPath } from "@/lib/order-access-client";
 import { isValidWaNumber } from "@/lib/order-contact";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { z } from "zod";
 import { detectPediaLink, PEDIA_PLATFORM_LABEL, pediaTargetMatches, type PediaPlatform, type PediaTargetKind } from "@/lib/pedia/link";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
@@ -86,6 +87,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   );
   const [walletPin, setWalletPin] = useState("");
   const userPickedMethod = useRef(false);
+  const holdNullMethod = useRef(false);
   const tier = product.tiers.find((t) => t.id === tierId);
   const productCopy = product.description_md?.trim() ?? "";
   const productDescription = productCopy === `${product.name}. Pilih layanan dan jumlah, gunakan link yang sesuai, lalu lanjutkan ke pembayaran QRIS.` ? "" : pediaServiceText(productCopy, locale);
@@ -111,26 +113,11 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
   const currentQuote = quote?.key === key ? quote : null;
   const [sheet, setSheet] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const sheetOpener = useRef<HTMLElement | null>(null);
+  const closeSheet = useCallback(() => setSheet(false), []);
   useEffect(() => { setSheet(false); }, [stage]);
-  useEffect(() => {
-    if (!sheet) return;
-    const panel = sheetRef.current;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    panel?.querySelector<HTMLElement>("button")?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setSheet(false); return; }
-      if (event.key !== "Tab" || !panel) return;
-      const items = [...panel.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")];
-      if (!items.length) return;
-      const first = items[0], last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => { document.body.style.overflow = previousOverflow; document.removeEventListener("keydown", onKey); sheetOpener.current?.focus({ preventScroll: true }); };
-  }, [sheet]);
+  useModalA11y({ active: sheet, containerRef: sheetRef, onClose: closeSheet, initialFocusRef: sheetCloseRef, returnFocusRef: sheetOpener });
   // Harga acuan persetujuan: harga paket tersimpan bila jumlah persis paket,
   // selainnya total tepat dari endpoint harga server. Quote server tetap penentu
   // akhir (token JWE mengikat total persis); selisih apa pun memicu consent.
@@ -155,22 +142,35 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
         setMethod("wallet");
       }
     } else if (method === "wallet") {
-      setMethod("qris");
+      holdNullMethod.current = true;
+      setMethod(null);
+      setSelectionNotice(
+        locale === "en"
+          ? "AXVARA Balance is not sufficient for this total. Choose another payment method."
+          : "Saldo AXVARA tidak mencukupi untuk total ini. Pilih metode pembayaran lain.",
+      );
     }
-  }, [stage, walletCanPay, method]);
+  }, [stage, walletCanPay, method, locale]);
 
   const walletSlot: WalletPaymentSlot | null = useMemo(() => {
     if (!buyerAccountEnabled && !memberWallet) return null;
     const crossHost = isCrossSubdomainHost();
     if (!memberWallet) {
       const returnTarget = `/pedia/o/${product.slug}`;
+      const crossReturn =
+        crossHost && typeof window !== "undefined"
+          ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+          : returnTarget;
       return {
         status: "guest",
-        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
+        loginHref: crossHost
+          ? buildBuyerPortalHref(`/masuk?redirect_url=${encodeURIComponent(crossReturn)}`)
+          : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
         crossHost,
       };
     }
-    if (effectiveWalletTotal <= 0 || memberWallet.shopping < effectiveWalletTotal) {
+    if (effectiveWalletTotal <= 0) return null;
+    if (memberWallet.shopping < effectiveWalletTotal) {
       return {
         status: "insufficient",
         balance: memberWallet.shopping,
@@ -261,13 +261,25 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [methodsOpen, stage, offerKey, methodsAttempt, attempted, quantityValid, targetOk]);
 
-  // Pilihan mengikuti daftar bertanda tangan; QRIS dipilih eksplisit bila pilihan hilang.
+  // Pertahankan pilihan user bila masih tersedia di daftar metode terbaru;
+  // bila metode pilihan user tidak lagi tersedia, wajibkan pemilihan eksplisit (null).
   useEffect(() => {
     if (!methodOptions.length) return;
     if (method === "wallet" && walletCanPay) return;
-    const previous = methodOptions.find((option) => option.id === method);
+    if (method === null && (userPickedMethod.current || holdNullMethod.current)) return;
+    const matched = methodOptions.find((option) => option.id === method);
+    if (matched?.available) {
+      previousMethodLabel.current = matched.label;
+      return;
+    }
+    const fromLabel = matched?.label ?? previousMethodLabel.current ?? method ?? "";
+    if (userPickedMethod.current) {
+      setMethod(null);
+      setSelectionNotice(fill(t.orderMethodCleared, { label: fromLabel }));
+      return;
+    }
     const result = reconcileSelection(methodOptions, method === "wallet" ? null : method, previousMethodLabel.current);
-    previousMethodLabel.current = previous?.label ?? previousMethodLabel.current;
+    previousMethodLabel.current = matched?.label ?? previousMethodLabel.current;
     if (result.selectedId !== method) setMethod(result.selectedId);
     setSelectionNotice(result.notice
       ? (result.notice.kind === "fallback"
@@ -309,6 +321,11 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
 
   const pay = async () => {
     if (!ordersEnabled || inFlight.current || !validate()) return;
+    if (!method) {
+      setMethodsOpen(true);
+      setError(locale === "en" ? "Choose a payment method first." : "Pilih metode pembayaran terlebih dahulu.");
+      return;
+    }
     if (method === "wallet") {
       if (!walletCanPay) {
         setError(locale === "en" ? "Insufficient Shopping Balance. Choose another payment method or top up first." : "Saldo Belanja tidak mencukupi. Pilih metode lain atau isi saldo terlebih dahulu.");
@@ -318,6 +335,9 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
         setError(locale === "en" ? "Enter your 6-digit Transaction PIN to pay with AXVARA Balance." : "Masukkan 6 digit PIN Transaksi untuk membayar dengan Saldo AXVARA.");
         return;
       }
+    } else if (methodOptions.length > 0 && !methodOptions.some((o) => o.id === method && o.available)) {
+      setError(locale === "en" ? "The selected payment method is not available. Choose another method." : "Metode pembayaran yang dipilih tidak tersedia. Pilih metode pembayaran lain.");
+      return;
     }
     inFlight.current = true;
     const requestKey = key;
@@ -388,15 +408,18 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
           // WAJIB mengambil /api/pedia/quote baru (token baru), bukan memakai ulang.
           prefetch.current = null;
           setMethods(null);
+          setMethodsOpen(true);
           setMethodsAttempt((value) => value + 1);
           setAttempted(false);
-          // QRIS = default aman (bukan metode berbiaya yang baru gagal);
-          // pilihan eksplisit pembeli berikutnya menggantikannya.
-          setMethod("qris");
+          // Kembali ke default aman lewat reconcileSelection (QRIS bila tersedia, atau null).
+          holdNullMethod.current = false;
+          userPickedMethod.current = false;
+          setMethod(null);
           serverMessage = data.error ?? null;
           throw new Error(data.error ?? t.orderMethodsNone);
         }
-        if (response.status >= 500 && typeof data.code === "string" && /^AXP-\d{8}-[A-Z0-9]{8}$/.test(data.code)) setRecoveryCode(data.code);
+        const hasOrderCode = typeof data.code === "string" && /^AXP-\d{8}-[A-Z0-9]{8}$/.test(data.code);
+        if (response.status >= 500 && hasOrderCode) setRecoveryCode(data.code);
         if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
           setAttempted(false);
           setQuote(null);
@@ -577,6 +600,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
                         selected={isWalletMethod}
                         disabled={attempted}
                         onSelect={() => {
+                          holdNullMethod.current = false;
                           userPickedMethod.current = true;
                           setSelectionNotice(null);
                           setMethod("wallet");
@@ -595,7 +619,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
                 )
                 : methodsBusy && methodOptions.length === 0 ? <p role="status" className="mt-2 text-xs text-white/55">{t.orderMethodsLoading}</p>
                 : methodsError ? <div role="alert" className="mt-2 rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-xs leading-5 text-red-200">{methodsError} <button type="button" onClick={() => setMethodsAttempt((value) => value + 1)} className="min-h-11 font-semibold text-[#00E5FF] underline underline-offset-4">{t.orderMethodsRetry}</button></div>
-                : methodOptions.length > 0 ? <div className="mt-2"><PaymentMethodPicker options={methodOptions} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; setSelectionNotice(null); setMethod(id); }} locale={locale} disabled={attempted} notice={selectionNotice} wallet={walletSlot} /></div>
+                : methodOptions.length > 0 ? <div className="mt-2"><PaymentMethodPicker options={methodOptions} selectedId={method} onSelect={(id) => { holdNullMethod.current = false; userPickedMethod.current = true; setSelectionNotice(null); setMethod(id); }} locale={locale} disabled={attempted} notice={selectionNotice} wallet={walletSlot} /></div>
                 : <p className="mt-2 text-xs text-white/55">{t.orderMethodsNone} <button type="button" onClick={() => setMethodsAttempt((value) => value + 1)} className="min-h-11 font-semibold text-[#00E5FF] underline underline-offset-4">{t.orderMethodsRetry}</button></p>}
             </div>
             <div className="ax-glass-card rounded-2xl p-3.5 text-[13px] leading-6 text-white/70 sm:col-span-2">{termLines.length > 0 && <><h3 className="text-sm font-bold text-white">{t.orderTermsTitle}</h3><ul className="mt-2 space-y-1.5">{shownTerms.map((l, i) => <li key={i} className="flex gap-2 break-words"><span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-[#00E5FF]" /><span>{pediaServiceText(l, locale)}</span></li>)}</ul>{moreTerms.length > 0 && <details className="mt-1.5"><summary className="flex min-h-9 cursor-pointer list-none items-center text-[13px] font-semibold text-[#00E5FF] [&::-webkit-details-marker]:hidden">{fill(t.orderTermsAll, { count: pediaNumber(termLines.length, locale) })}</summary><ul className="space-y-1.5">{moreTerms.map((l, i) => <li key={i} className="flex gap-2 break-words"><span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-white/40" /><span>{pediaServiceText(l, locale)}</span></li>)}</ul></details>}</>}<div className={termLines.length > 0 ? "mt-3 border-t border-white/10 pt-2" : ""}><label className="flex min-h-11 cursor-pointer items-start gap-3 text-[13px] leading-6 text-white/80 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#00E5FF]"><input id="pedia-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="peer sr-only" /><span aria-hidden="true" className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-white/40 text-transparent transition peer-checked:border-[#00E5FF] peer-checked:bg-[#00E5FF] peer-checked:text-[#080C1E]"><Check size={12} strokeWidth={3} /></span><span>{agreeBefore}<a href="/pedia/ketentuan" target="_blank" rel="noopener noreferrer" className="text-[#00E5FF] underline underline-offset-4">{t.orderAgreeLink}</a>{agreeAfter}</span></label>{inlineError("agree")}</div></div>
@@ -613,8 +637,8 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
     <div className={embedded ? "mt-5 xl:hidden" : "pedia-mobile-action ax-glass-strong fixed inset-x-0 bottom-0 z-40 rounded-t-2xl px-4 pt-3.5 xl:hidden"} style={embedded ? undefined : { paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}>{canOpenSheet && <span aria-hidden="true" className="absolute left-1/2 top-1.5 h-1 w-9 -translate-x-1/2 rounded-full bg-white/25" />}{cta}</div>
     {sheet && canOpenSheet && <div className="fixed inset-0 z-[60] xl:hidden">
       <div aria-hidden="true" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setSheet(false)} />
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={t.orderSheetAria} className="pedia-sheet ax-glass-strong absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[24px] bg-[#0e1224]" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-        <button type="button" onClick={() => setSheet(false)} aria-label={t.orderSheetClose} className="absolute right-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/15 hover:text-white"><X size={18} aria-hidden="true" /></button>
+      <div ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.orderSheetAria} className="pedia-sheet ax-glass-strong absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[24px] bg-[#0e1224]" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <button ref={sheetCloseRef} type="button" onClick={closeSheet} aria-label={t.orderSheetClose} className="absolute right-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/15 hover:text-white"><X size={18} aria-hidden="true" /></button>
         {summary(false)}
       </div>
     </div>}

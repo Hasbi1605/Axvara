@@ -24,7 +24,7 @@ export async function zeroMissingVariants(
     `SELECT w.wr_variant_id, w.axvara_variant_id FROM wr_variants w
      LEFT JOIN product_variants pv ON pv.id = w.axvara_variant_id
      WHERE w.is_active=1 AND w.wr_variant_id NOT LIKE 'jaspay:%'
-       AND (w.wr_stock > 0 OR COALESCE(pv.stock, 0) > 0)`,
+       AND (w.wr_stock != 0 OR COALESCE(pv.stock, 0) != 0)`,
   ).catch(() => [] as Row[]);
   let zeroed = 0;
   for (const row of rows) {
@@ -66,7 +66,7 @@ export async function zeroVariantsByIds(ids: string[], db: DatabaseAccess): Prom
       `SELECT w.wr_variant_id, w.axvara_variant_id, pv.product_id FROM wr_variants w
        LEFT JOIN product_variants pv ON pv.id = w.axvara_variant_id
        WHERE w.is_active=1 AND w.wr_variant_id IN (${placeholders(part.length)})
-         AND (w.wr_stock > 0 OR COALESCE(pv.stock, 0) > 0)`,
+         AND (w.wr_stock != 0 OR COALESCE(pv.stock, 0) != 0)`,
       ...part,
     );
     rows.push(...chunkRows);

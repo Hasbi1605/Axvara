@@ -127,12 +127,27 @@ export async function handleMyOrders(
   messageId = 0,
   sourceMeta?: ScreenSourceMeta,
 ) {
-  if (from) {
-    const { handleExtraCallback } = await import("./extras");
-    if (await handleExtraCallback("mo", [], chatId, messageId ?? 0, from)) return;
+  if (
+    !from ||
+    !Number.isSafeInteger(chatId) ||
+    chatId <= 0 ||
+    chatId !== from.id ||
+    (sourceMeta?.chatType && sourceMeta.chatType !== "private")
+  ) {
+    const { SITE } = await import("@/lib/site");
+    const { groupCheckoutRedirectMessage } = await import("@/lib/telegram/messages");
+    const { telegramSenderLocale } = await import("@/lib/telegram/preferences");
+    await sendMessage({
+      chat_id: chatId,
+      text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+      parse_mode: "HTML",
+    });
+    return;
   }
-  const ctx = await tgCtxFor(from?.id ?? chatId);
-  if (!from || !isD1Mode()) {
+  const { handleExtraCallback } = await import("./extras");
+  if (await handleExtraCallback("mo", [], chatId, messageId ?? 0, from)) return;
+  const ctx = await tgCtxFor(from.id);
+  if (!isD1Mode()) {
     await replaceWithText({
       chat_id: chatId,
       message_id: messageId,
@@ -146,20 +161,21 @@ export async function handleMyOrders(
     `SELECT o.code, o.items, pt.payable_amount, o.payment_status, o.fulfillment_status, o.created_at
      FROM orders o
      LEFT JOIN payment_transactions pt ON pt.order_code=o.code
-     WHERE o.sales_channel='telegram' AND o.telegram_user_id=?
+     WHERE o.sales_channel='telegram' AND o.telegram_user_id=? AND COALESCE(o.order_kind,'apps')!='wallet_topup'
      ORDER BY o.created_at DESC
      LIMIT 10`,
     String(from.id),
   );
+  const defaultProductLabel = ctx.locale === "en" ? "Product" : "Produk";
   const orders: TelegramOrderRow[] = (rows as {
     code: string; items: string; payable_amount: number | null;
     payment_status: string; fulfillment_status: string; created_at: string | null;
   }[]).map((row) => {
-    let productName = "Produk";
+    let productName = defaultProductLabel;
     let productId: number | null = null;
     try {
       const items = JSON.parse(String(row.items ?? "[]")) as { product_id?: number; name?: string; qty?: number }[];
-      productName = items.map(item => `${String(item.name ?? "Produk").slice(0, 70)} ×${Number(item.qty ?? 1)}`).join("\n");
+      productName = items.map(item => `${String(item.name ?? defaultProductLabel).slice(0, 70)} ×${Number(item.qty ?? 1)}`).join("\n");
       productId = Number(items[0]?.product_id) || null;
     } catch { /* keep defaults */ }
     return {
@@ -329,45 +345,89 @@ export async function handlePendingQtyInput(
   );
   const action = user?.pending_action ? String(user.pending_action) : "";
   if (!action.startsWith("qty_for:")) return false;
-  const ctx = await tgCtxFor(from.id);
-  const en = ctx.locale === "en";
   const [, productIdRaw, variantIdRaw] = action.split(":");
   const productId = Number(productIdRaw);
   const variantId = Number(variantIdRaw);
-  if (!productId || !variantId) return false;
-  const typedQty = Number(text.trim());
-  if (!Number.isInteger(typedQty) || typedQty < 1 || typedQty > TELEGRAM_MAX_QTY) {
-    await sendMessage({
-      chat_id: chatId,
-      text: en ? `❌ Invalid quantity. Type a number 1–${TELEGRAM_MAX_QTY}, for example <code>5</code>.` : `❌ Jumlah tidak valid. Ketik angka 1–${TELEGRAM_MAX_QTY}, misalnya <code>5</code>.`,
-      parse_mode: "HTML",
-    });
-    return true;
+  const clearQtyExact = () =>
+    execRun(
+      `UPDATE telegram_users SET pending_action=NULL, updated_at=datetime('now') WHERE user_id=? AND pending_action=?`,
+      String(from.id),
+      action,
+    ).catch(() => {});
+  if (!productId || !variantId) {
+    await clearQtyExact();
+    return false;
   }
+  const trimmed = text.trim();
+  // handleShowQty sets qty_for: optimistically on screen render; if the buyer
+  // types non-numeric text (e.g. searching another product), release qty_for:
+  // cleanly so they are never trapped and search proceeds normally.
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    await clearQtyExact();
+    return false;
+  }
+  const ctx = await tgCtxFor(from.id);
+  const en = ctx.locale === "en";
+  const { cb } = await import("@/lib/telegram/keyboards");
+  const cancelRow = {
+    inline_keyboard: [[
+      { text: en ? "◀️ Back to Product" : "◀️ Kembali ke Produk", callback_data: cb.product(productId), style: "primary" as const },
+      { text: en ? "🏠 Home" : "🏠 Menu", callback_data: cb.home() },
+    ]],
+  };
+  const typedQty = Number(trimmed);
   // Validate against the live dynamic range; never silently clamp typed bulk.
   try {
     const { getActiveVariant } = await import("@/lib/catalog");
     const typedVariant = await getActiveVariant(variantId);
-    if (typedVariant) typedVariant.stock = effectiveVariantStock(typedVariant);
-    const need = Math.max(1, Number(typedVariant?.min_qty ?? 1) || 1);
-    const stockCap = typedVariant?.fulfillment_mode === "unique"
+    if (!typedVariant || typedVariant.product_id !== productId) {
+      await clearQtyExact();
+      await sendMessage({
+        chat_id: chatId,
+        text: outOfStockMessage({ locale: ctx.locale }),
+        parse_mode: "HTML",
+        reply_markup: minimalMenuKeyboard({ locale: ctx.locale }),
+      });
+      return true;
+    }
+    typedVariant.stock = effectiveVariantStock(typedVariant);
+    const need = Math.max(1, Number(typedVariant.min_qty ?? 1) || 1);
+    const stockCap = typedVariant.fulfillment_mode === "unique"
       ? Math.min(MAX_UNIQUE_UNITS_PER_ORDER, typedVariant.stock === -1 ? MAX_UNIQUE_UNITS_PER_ORDER : typedVariant.stock)
-      : typedVariant?.stock === -1 ? TELEGRAM_MAX_QTY : Math.min(Number(typedVariant?.stock ?? 0), TELEGRAM_MAX_QTY);
-    const max = typedVariant ? Math.min(typedVariant.max_qty ?? TELEGRAM_MAX_QTY, stockCap) : TELEGRAM_MAX_QTY;
-    if (typedVariant && (typedQty < need || typedQty > max)) {
+      : typedVariant.stock === -1 ? TELEGRAM_MAX_QTY : Math.min(Number(typedVariant.stock ?? 0), TELEGRAM_MAX_QTY);
+    const max = Math.min(typedVariant.max_qty ?? TELEGRAM_MAX_QTY, stockCap);
+    if (typedVariant.stock === 0 || max < need) {
+      await clearQtyExact();
+      await sendMessage({
+        chat_id: chatId,
+        text: outOfStockMessage({ locale: ctx.locale }),
+        parse_mode: "HTML",
+        reply_markup: minimalMenuKeyboard({ locale: ctx.locale }),
+      });
+      return true;
+    }
+    if (!Number.isSafeInteger(typedQty) || typedQty < need || typedQty > max) {
       await sendMessage({
         chat_id: chatId,
         text: en ? `❌ Out of range. Send a number ${need}–${max}, for example <code>${need}</code>.` : `❌ Jumlah di luar batas. Kirim angka ${need}–${max}, misalnya <code>${need}</code>.`,
         parse_mode: "HTML",
+        reply_markup: cancelRow,
       });
       return true;
     }
-  } catch { /* gagal baca = lanjut seperti biasa, stepper+invoice tetap jaga */ }
+  } catch {
+    if (!Number.isSafeInteger(typedQty) || typedQty < 1 || typedQty > TELEGRAM_MAX_QTY) {
+      await sendMessage({
+        chat_id: chatId,
+        text: en ? `❌ Invalid quantity. Type a number 1–${TELEGRAM_MAX_QTY}, for example <code>5</code>.` : `❌ Jumlah tidak valid. Ketik angka 1–${TELEGRAM_MAX_QTY}, misalnya <code>5</code>.`,
+        parse_mode: "HTML",
+        reply_markup: cancelRow,
+      });
+      return true;
+    }
+  }
   const qty = clampQty(typedQty);
-  await execRun(
-    `UPDATE telegram_users SET pending_action=NULL, updated_at=datetime('now') WHERE user_id=?`,
-    String(from.id),
-  ).catch(() => {});
+  await clearQtyExact();
   await handleShowReview(chatId, 0, productId, variantId, qty, from);
   return true;
 }
@@ -406,7 +466,7 @@ export async function handleBuyConfirm(chatId: number, messageId: number, produc
   // `,` menutupnya karena `product_id` selalu diikuti field lain pada item
   // order; varian `}` disertakan agar item berfield-tunggal tetap terdeteksi.
   const existingOrder = await queryFirst(
-    `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+    `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
      AND (items LIKE ? OR items LIKE ?)`,
     String(chatId), `%"product_id":${productId},%`, `%"product_id":${productId}}%`,
   );

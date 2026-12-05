@@ -127,7 +127,7 @@ export function pediaTierListMessage(params: {
       : tier.price_per_1k
         ? `${priceText(tier.price_per_1k, params.ctx)}/1.000`
         : "";
-    const rLabel = tier.refill_days > 0 ? `🛡 ${refillLabel(tier.refill_days)}` : "No Refill";
+    const rLabel = tier.refill_days > 0 ? `🛡 ${escapeHtml(refillLabel(tier.refill_days))}` : "No Refill";
     const dropPart = tier.drop_label && tier.drop_label !== "unknown" ? ` · ${pediaDropLabel(tier.drop_label, locale)}` : "";
     const minPart = tier.min_qty ? ` · Min ${pediaNumber(tier.min_qty, locale)}` : "";
     const commentTag = tier.input_kind === "comments" ? (en ? " · Custom Comments" : " · Komentar Custom") : "";
@@ -234,7 +234,7 @@ export function pediaReviewMessage(params: {
   const prod = en ? pediaServiceName(whiteLabel(params.productName), "en") : whiteLabel(params.productName);
   const tier = en ? pediaServiceName(whiteLabel(params.tierName), "en") : whiteLabel(params.tierName);
   const refillText = params.refillDays > 0
-    ? `🛡 ${refillLabel(params.refillDays)}${params.refillAnchor === "completed" ? (en ? " (since completed)" : " (sejak selesai)") : (en ? " (since created)" : " (sejak pesanan dibuat)")}`
+    ? `🛡 ${escapeHtml(refillLabel(params.refillDays))}${params.refillAnchor === "completed" ? (en ? " (since completed)" : " (sejak selesai)") : (en ? " (since created)" : " (sejak pesanan dibuat)")}`
     : "No Refill";
   const eta = params.etaFinish || params.etaStart || null;
   const qtyLabel = params.isComments
@@ -326,9 +326,9 @@ export function pediaCompletedNoticeMessage(params: {
       "",
       params.refillEligible
         ? (en
-          ? `🛡 Includes <b>${refillLabel(params.refillDays)}</b>. If the count drops during the refill period, tap <b>Request Refill</b> below.`
-          : `🛡 Layanan ini memiliki <b>${refillLabel(params.refillDays)}</b>. Bila jumlah turun dalam masa refill, tekan <b>Ajukan Refill</b> di bawah.`)
-        : `🛡 ${refillLabel(params.refillDays)}`,
+          ? `🛡 Includes <b>${escapeHtml(refillLabel(params.refillDays))}</b>. If the count drops during the refill period, tap <b>Request Refill</b> below.`
+          : `🛡 Layanan ini memiliki <b>${escapeHtml(refillLabel(params.refillDays))}</b>. Bila jumlah turun dalam masa refill, tekan <b>Ajukan Refill</b> di bawah.`)
+        : `🛡 ${escapeHtml(refillLabel(params.refillDays))}`,
     );
   }
   lines.push("", en ? "Thank you for ordering at AXVARA Pedia!" : "Terima kasih sudah memesan di AXVARA Pedia!");
@@ -392,11 +392,11 @@ export function pediaOrderDetailMessage(params: {
     if (params.itemStatus !== "completed" && params.remains != null) {
       lines.push(`${en ? "Remaining" : "Sisa"}: ${pediaNumber(params.remains, params.locale)}`);
     }
-    const refillTag = params.refill.days > 0 ? refillLabel(params.refill.days) : "No Refill";
-    const lastStatus = params.refill.status_label ? ` (${params.refill.status_label})` : "";
+    const refillTag = params.refill.days > 0 ? escapeHtml(refillLabel(params.refill.days)) : "No Refill";
+    const lastStatus = params.refill.status_label ? ` (${escapeHtml(params.refill.status_label)})` : "";
     lines.push(`Refill: ${refillTag}${lastStatus}`);
   }
-  if (params.createdAtText) lines.push(`${en ? "🗓 Ordered" : "🗓 Dibuat"}: ${params.createdAtText}`);
-  if (params.paidAtText) lines.push(`${en ? "✅ Paid" : "✅ Lunas"}: ${params.paidAtText}`);
+  if (params.createdAtText) lines.push(`${en ? "🗓 Ordered" : "🗓 Dibuat"}: ${escapeHtml(params.createdAtText)}`);
+  if (params.paidAtText) lines.push(`${en ? "✅ Paid" : "✅ Lunas"}: ${escapeHtml(params.paidAtText)}`);
   return lines.join("\n");
 }

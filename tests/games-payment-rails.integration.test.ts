@@ -83,6 +83,7 @@ beforeEach(() => {
   clearRateLimitBucketsForTest();
   resetCryptoMarketMemo();
   for (const [name, value] of Object.entries({ ADMIN_JWT_SECRET: "fixture-games-b2-secret",
+    QRIS_ACTIVE_PROVIDER: "klikqris", KLIKQRIS_ENABLED: "true", KLIKQRIS_API_KEY: "fixture-qris-key", KLIKQRIS_MERCHANT_ID: "123456",
     GAMES_SK_ENABLED: "true", SEKALIPAY_ENABLED: "true", SEKALIPAY_API_KEY: "fixture-sk", SEKALIPAY_SANDBOX: "",
     DIGIFLAZZ_USERNAME: "fixture",
     DIGIFLAZZ_API_KEY: "fixture", DIGIFLAZZ_TESTING: "", WARUNG_REBAHAN_PROXY_URL: "https://proxy.test", WARUNG_REBAHAN_PROXY_TOKEN: "fixture",

@@ -1,7 +1,105 @@
 export const BUYER_REFERRAL_COOKIE = "axvara_ref";
+export const APEX_HOST = "axvara.tech";
 
 export const LOCKOUT_MS = 15 * 60_000;
 export const MAX_PIN_FAILURES = 5;
+
+export function getGamesHost(): string {
+  return (process.env.GAMES_HOST || "games.axvara.tech").trim().toLowerCase();
+}
+
+export function getPediaHost(): string {
+  return (process.env.PEDIA_HOST || "pedia.axvara.tech").trim().toLowerCase();
+}
+
+export function extractRequestHostname(rawHost: string | null | undefined): string {
+  if (!rawHost) return "";
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]");
+    return close >= 0 ? trimmed.slice(0, close + 1) : "";
+  }
+  return trimmed.split(":")[0] || "";
+}
+
+export function isLoopbackHost(hostOnly: string): boolean {
+  return (
+    hostOnly === "localhost" ||
+    hostOnly === "127.0.0.1" ||
+    hostOnly === "[::1]" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostOnly)
+  );
+}
+
+export function isBuyerSubdomainHost(hostOnly: string): boolean {
+  return (
+    Boolean(hostOnly) &&
+    hostOnly !== APEX_HOST &&
+    (hostOnly === getGamesHost() || hostOnly === getPediaHost())
+  );
+}
+
+export function isTrustedBuyerOriginHost(hostOnly: string): boolean {
+  return (
+    hostOnly === APEX_HOST ||
+    hostOnly === getGamesHost() ||
+    hostOnly === getPediaHost()
+  );
+}
+
+const SUBDOMAIN_COMMON_ACCOUNT_PATHS = new Set([
+  "/api/account/session",
+  "/api/account/logout",
+  "/api/account/wallet",
+  "/api/account/profile",
+  "/api/account/orders",
+]);
+
+export function isAllowedSubdomainAccountPath(pathname: string, hostOnly: string): boolean {
+  if (!isBuyerSubdomainHost(hostOnly)) return false;
+  if (SUBDOMAIN_COMMON_ACCOUNT_PATHS.has(pathname)) return true;
+  if (hostOnly === getGamesHost() && pathname === "/api/account/games/pay-wallet") return true;
+  if (hostOnly === getPediaHost() && pathname === "/api/account/pedia/pay-wallet") return true;
+  return false;
+}
+
+/**
+ * Construct a redirect URL strictly from an allowlisted Host or canonical apex,
+ * never trusting client-controlled X-Forwarded-Host headers.
+ */
+export function buildCanonicalBuyerUrl(
+  req: {
+    headers: Headers;
+    nextUrl?: { host: string; protocol: string };
+    url: string;
+  },
+  pathname: string,
+  search = "",
+  options?: { forceApexInProd?: boolean },
+): URL {
+  const fallbackParsed = new URL(req.url);
+  const candidateHost = (req.headers.get("host")?.trim() || req.nextUrl?.host || fallbackParsed.host).toLowerCase();
+  const hostOnly = extractRequestHostname(candidateHost);
+  const nextHost = (req.nextUrl?.host || fallbackParsed.host).toLowerCase();
+  let origin = `https://${APEX_HOST}`;
+  if (
+    !options?.forceApexInProd &&
+    isLoopbackHost(hostOnly) &&
+    candidateHost === nextHost &&
+    /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(?::\d{1,5})?$/.test(candidateHost)
+  ) {
+    const proto = req.nextUrl?.protocol === "https:" || fallbackParsed.protocol === "https:" ? "https:" : "http:";
+    origin = `${proto}//${candidateHost}`;
+  } else if (!options?.forceApexInProd && isTrustedBuyerOriginHost(hostOnly)) {
+    origin = `https://${hostOnly}`;
+  }
+
+  const target = new URL(origin);
+  target.pathname = pathname;
+  target.search = search;
+  return target;
+}
 
 export function isBuyerAccountEnabled(): boolean {
   if (process.env.NODE_ENV === "production") {
@@ -57,13 +155,51 @@ const SAFE_BUYER_REDIRECT_PREFIXES = [
 
 export function safeBuyerRedirectPath(raw: string | null | undefined): string {
   if (!raw || typeof raw !== "string") return "/akun";
-  const trimmed = raw.trim();
-  if (
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.includes("\\") ||
-    /[\u0000-\u001f\u007f]/.test(trimmed)
-  ) {
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return "/akun";
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const ext = new URL(trimmed);
+      const extHost = extractRequestHostname(ext.host);
+      if (ext.port !== "" || !isTrustedBuyerOriginHost(extHost)) {
+        return "/akun";
+      }
+      const DisallowedSubPaths = ["/admin", "/api", "/mcp", "/masuk", "/daftar"];
+      if (
+        DisallowedSubPaths.some(
+          (p) => ext.pathname === p || ext.pathname.startsWith(`${p}/`),
+        )
+      ) {
+        return "/akun";
+      }
+      if (extHost === getGamesHost()) {
+        const sub =
+          ext.pathname === "/" || ext.pathname === "/games"
+            ? "/games"
+            : ext.pathname.startsWith("/games/")
+              ? ext.pathname
+              : `/games${ext.pathname}`;
+        trimmed = `${sub}${ext.search}`;
+      } else if (extHost === getPediaHost()) {
+        const sub =
+          ext.pathname === "/" || ext.pathname === "/pedia"
+            ? "/pedia"
+            : ext.pathname.startsWith("/pedia/")
+              ? ext.pathname
+              : `/pedia${ext.pathname}`;
+        trimmed = `${sub}${ext.search}`;
+      } else {
+        trimmed = `${ext.pathname}${ext.search}`;
+      }
+    } catch {
+      return "/akun";
+    }
+  }
+
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     return "/akun";
   }
   try {

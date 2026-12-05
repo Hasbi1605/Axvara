@@ -26,7 +26,9 @@ import {
   buttonPrice, cb, minimalMenuKeyboard, paymentMethodOfferKeyboard,
   type TgPriceCtx,
 } from "@/lib/telegram/keyboards";
+import { escapeHtml } from "@/lib/telegram/messages/format";
 import { paymentMethodNoticeMessage, paymentMethodOfferDetails } from "@/lib/telegram/messages/purchase";
+import { buildTelegramOfferWalletView } from "@/lib/telegram/wallet-checkout";
 import {
   pediaAllPlatformsMessage,
   pediaCommentsPromptMessage,
@@ -782,9 +784,10 @@ async function showPediaReviewAndPaymentOffer(
     total,
     ctx,
   });
+  const wallet = await buildTelegramOfferWalletView(String(from.id), total).catch(() => undefined);
   const methodDetails = paymentMethodOfferDetails(frozen.state.methods, { locale: ctx.locale, subtotal: total });
   const markup = paymentMethodOfferKeyboard(
-    { nonce: frozen.state.nonce, methods: frozen.state.methods, source: { kind: "pedia", productId: Number(product.id), tierId: Number(tier.id), qty }, idrSubtotal: total },
+    { nonce: frozen.state.nonce, methods: frozen.state.methods, source: { kind: "pedia", productId: Number(product.id), tierId: Number(tier.id), qty }, idrSubtotal: total, wallet },
     { locale: ctx.locale },
   );
 
@@ -845,8 +848,8 @@ async function handlePediaQtyInputPrompt(
   await sendMessage({
     chat_id: chatId,
     text: en
-      ? `✍️ Type the quantity you want (<b>${rangeText}</b>), e.g. <code>500</code>.\nType /batal to cancel.`
-      : `✍️ Ketik jumlah yang diinginkan (<b>${rangeText}</b>), mis. <code>500</code>.\nKetik /batal untuk membatalkan.`,
+      ? `✍️ Type the quantity you want (<b>${escapeHtml(rangeText)}</b>), e.g. <code>500</code>.\nType /batal to cancel.`
+      : `✍️ Ketik jumlah yang diinginkan (<b>${escapeHtml(rangeText)}</b>), mis. <code>500</code>.\nKetik /batal untuk membatalkan.`,
     parse_mode: "HTML",
     reply_markup: { force_reply: true, selective: true, input_field_placeholder: "500" },
   });
@@ -883,8 +886,8 @@ export async function handlePediaRefill(
   await sendMessage({
     chat_id: chatId,
     text: outcome.ok
-      ? `${en ? "<b>♻️ Refill submitted</b>" : "<b>♻️ Refill diajukan</b>"}\n<code>${code}</code>\n\n${outcome.message}`
-      : `${en ? "<b>ℹ️ Refill unavailable</b>" : "<b>ℹ️ Refill belum bisa diajukan</b>"}\n<code>${code}</code>\n\n${outcome.error}`,
+      ? `${en ? "<b>♻️ Refill submitted</b>" : "<b>♻️ Refill diajukan</b>"}\n<code>${escapeHtml(code)}</code>\n\n${escapeHtml(outcome.message)}`
+      : `${en ? "<b>ℹ️ Refill unavailable</b>" : "<b>ℹ️ Refill belum bisa diajukan</b>"}\n<code>${escapeHtml(code)}</code>\n\n${escapeHtml(outcome.error)}`,
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: [
@@ -923,8 +926,8 @@ export async function handlePediaPendingInput(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `No Pedia services found for "<b>${text.trim().slice(0, 40)}</b>".`
-          : `Layanan Pedia untuk "<b>${text.trim().slice(0, 40)}</b>" belum ditemukan.`,
+          ? `No Pedia services found for "<b>${escapeHtml(text.trim().slice(0, 40))}</b>".`
+          : `Layanan Pedia untuk "<b>${escapeHtml(text.trim().slice(0, 40))}</b>" belum ditemukan.`,
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[
@@ -971,8 +974,8 @@ export async function handlePediaPendingInput(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `❌ Link format not recognized.\nExample: <code>${pediaTargetExample(product.platform, product.target_kind)}</code>\nSend a valid link or type /batal.`
-          : `❌ Format link belum dikenali.\nContoh: <code>${pediaTargetExample(product.platform, product.target_kind)}</code>\nKirim link yang sesuai atau ketik /batal.`,
+          ? `❌ Link format not recognized.\nExample: <code>${escapeHtml(pediaTargetExample(product.platform, product.target_kind))}</code>\nSend a valid link or type /batal.`
+          : `❌ Format link belum dikenali.\nContoh: <code>${escapeHtml(pediaTargetExample(product.platform, product.target_kind))}</code>\nKirim link yang sesuai atau ketik /batal.`,
         parse_mode: "HTML",
       });
       return true;
@@ -1005,8 +1008,8 @@ export async function handlePediaPendingInput(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `⚠️ That looks like a <b>${platformLabelOf(detected.platform)} (${detected.targetKind})</b> link, while this service needs a <b>${platformLabelOf(product.platform)} (${product.target_kind})</b> link.${alternatives.length ? "\n\nOr pick a matching service below:" : ""}`
-          : `⚠️ Link itu terdeteksi sebagai <b>${platformLabelOf(detected.platform)} (${detected.targetKind})</b>, sedangkan layanan ini butuh link <b>${platformLabelOf(product.platform)} (${product.target_kind})</b>.${alternatives.length ? "\n\nAtau pilih layanan yang cocok di bawah:" : ""}`,
+          ? `⚠️ That looks like a <b>${escapeHtml(platformLabelOf(detected.platform))} (${escapeHtml(detected.targetKind)})</b> link, while this service needs a <b>${escapeHtml(platformLabelOf(product.platform))} (${escapeHtml(product.target_kind)})</b> link.${alternatives.length ? "\n\nOr pick a matching service below:" : ""}`
+          : `⚠️ Link itu terdeteksi sebagai <b>${escapeHtml(platformLabelOf(detected.platform))} (${escapeHtml(detected.targetKind)})</b>, sedangkan layanan ini butuh link <b>${escapeHtml(platformLabelOf(product.platform))} (${escapeHtml(product.target_kind)})</b>.${alternatives.length ? "\n\nAtau pilih layanan yang cocok di bawah:" : ""}`,
         parse_mode: "HTML",
         ...(altRows.length ? { reply_markup: { inline_keyboard: altRows } } : {}),
       });
@@ -1050,7 +1053,7 @@ export async function handlePediaPendingInput(
     if (!checked.ok) {
       await sendMessage({
         chat_id: chatId,
-        text: `❌ ${checked.error}\n${en ? "Send again or type /batal." : "Kirim ulang atau ketik /batal."}`,
+        text: `❌ ${escapeHtml(checked.error)}\n${en ? "Send again or type /batal." : "Kirim ulang atau ketik /batal."}`,
         parse_mode: "HTML",
       });
       return true;

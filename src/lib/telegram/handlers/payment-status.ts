@@ -96,7 +96,7 @@ async function renderProviderInvoiceStatus(
             pt.payable_amount, pt.gateway_fee_consent_required, pt.gateway_fee_consented_at,
             pt.provider_payment_id, pt.last_error
      FROM orders o LEFT JOIN payment_transactions pt ON pt.order_code=o.code
-     WHERE o.code=? AND o.sales_channel='telegram' AND o.telegram_user_id=?`,
+     WHERE o.code=? AND o.sales_channel='telegram' AND o.telegram_user_id=? AND COALESCE(o.order_kind,'apps')!='wallet_topup'`,
     orderCode.toUpperCase(), String(from.id),
   ).catch(() => null);
   if (!order) {
@@ -110,8 +110,11 @@ async function renderProviderInvoiceStatus(
   const orderKind = telegramOrderKindOf(order);
   const orderDetail = await readTelegramOrderDetail(order, savedLocale, opts?.database);
   const productName = orderDetail.summary;
-  const reorderCallback = orderDetail.kind === "games" && orderDetail.gameSlug
-    ? cb.gamesOpen(orderDetail.gameSlug)
+  const gameRef = orderDetail.kind === "games" && orderDetail.gameSlug
+    ? await (await import("./games")).gameCallbackRef(orderDetail.gameSlug)
+    : undefined;
+  const reorderCallback = gameRef
+    ? cb.gamesOpen(gameRef)
     : orderDetail.kind === "pedia" && orderDetail.productId && orderDetail.tierId
       ? cb.pediaSelect(orderDetail.productId, orderDetail.tierId)
       : undefined;
@@ -142,7 +145,7 @@ async function renderProviderInvoiceStatus(
           paid: true,
           pending: false,
           succeeded: orderDetail.buyerStatus === "success",
-          gameSlug: orderDetail.gameSlug,
+          gameSlug: gameRef,
           locale: savedLocale,
         }),
       });
@@ -246,10 +249,12 @@ async function renderProviderInvoiceStatus(
       ? "Wrong coin/network may lose funds. Gas paid by sender."
       : "Koin/jaringan salah berisiko dana hilang. Gas ditanggung pengirim.";
     const to = address ? copyableAddr(address) : en ? "(preparing — refresh in a moment)" : "(disiapkan — refresh sebentar lagi)";
-    const currency = String(order.price_currency ?? "").toUpperCase();
-    const fee = view.surcharge_amount_text && view.surcharge_bps !== null
-      ? (en ? ` (incl. crypto service fee US$${view.surcharge_amount_text})` : ` (termasuk biaya layanan crypto US$${view.surcharge_amount_text})`) : "";
-    const total = (currency === "USD" ? `US$${view.amount_text}` : `${view.amount_text} ${currency}`) + fee;
+    const currency = escapeHtml(String(order.price_currency ?? "").toUpperCase());
+    const safeAmountText = escapeHtml(String(view.amount_text ?? ""));
+    const safeSurchargeText = view.surcharge_amount_text ? escapeHtml(String(view.surcharge_amount_text)) : "";
+    const fee = safeSurchargeText && view.surcharge_bps !== null
+      ? (en ? ` (incl. crypto service fee US$${safeSurchargeText})` : ` (termasuk biaya layanan crypto US$${safeSurchargeText})`) : "";
+    const total = (currency === "USD" ? `US$${safeAmountText}` : `${safeAmountText} ${currency}`) + fee;
     const text = pendingInvoiceMessage({ orderCode: code, productName, total,
       expiresAt: String(order.expires_at ?? ""),
       bullets: [`${amountLine}\n${en ? "To" : "Ke"}: ${to}`, warning] }, { locale: savedLocale });
@@ -335,7 +340,7 @@ export async function handleRefreshProviderStatus(
 ): Promise<void> {
   const normalized = String(orderCode || "").toUpperCase();
   const owned = await queryFirst(
-    `SELECT code FROM orders WHERE code=? AND sales_channel='telegram' AND telegram_user_id=?`,
+    `SELECT code FROM orders WHERE code=? AND sales_channel='telegram' AND telegram_user_id=? AND COALESCE(order_kind,'apps')!='wallet_topup'`,
     normalized, String(from.id),
   ).catch(() => null);
   if (!owned) {

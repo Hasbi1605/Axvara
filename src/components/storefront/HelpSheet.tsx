@@ -35,7 +35,7 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[480px] rounded-t-[24px] border border-white/10 p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)] animate-[fadeInUp_0.25s_var(--ease-apple)]"
+        className="max-h-[85dvh] w-full max-w-[480px] overflow-y-auto rounded-t-[24px] border border-white/10 p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)] animate-[fadeInUp_0.25s_var(--ease-apple)]"
         style={{ background: "#0B1025" }}
       >
         <div className="flex items-center justify-between gap-3">
@@ -56,21 +56,21 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
 
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <StoreWhatsAppLink
-            message="saya butuh bantuan"
+            message={locale === "en" ? "Hi, I need help with AXVARA" : "saya butuh bantuan"}
             className="flex h-12 items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-gradient-to-b from-white/[0.07] to-white/[0.025] px-3 text-sm font-semibold text-white shadow-[0_4px_16px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.12),inset_0_-1px_0_rgba(255,255,255,0.02)] transition hover:border-[#25D366]/45 hover:from-white/[0.11] hover:to-white/[0.045]"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/whatsapp-circle.svg" alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-cover" draggable={false} /> WA Admin
+            <img src="/brand/whatsapp-circle.svg" alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-cover" draggable={false} /> {helpCopy.wa}
           </StoreWhatsAppLink>
           <a
             href={supportTelegramLink()}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Telegram @${SITE.supportTelegram}`}
+            aria-label={`${helpCopy.telegram} @${SITE.supportTelegram}`}
             className="flex h-12 items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-gradient-to-b from-white/[0.07] to-white/[0.025] px-3 text-sm font-semibold text-white shadow-[0_4px_16px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.12),inset_0_-1px_0_rgba(255,255,255,0.02)] transition hover:border-[#2AABEE]/45 hover:from-white/[0.11] hover:to-white/[0.045]"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/telegram.svg" alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-cover" draggable={false} /> Telegram
+            <img src="/brand/telegram.svg" alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-cover" draggable={false} /> {helpCopy.telegram}
           </a>
         </div>
 

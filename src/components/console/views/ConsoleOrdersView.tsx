@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Link2 } from "lucide-react";
 import OrderDetail from "@/components/console/OrderDetail";
@@ -42,8 +42,12 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
   const [claimAccessCode, setClaimAccessCode] = useState("");
   const [claimError, setClaimError] = useState("");
   const [claimBusy, setClaimBusy] = useState(false);
+  const fetchControllerRef = useRef<AbortController | null>(null);
 
   const loadOrders = useCallback(async (nextOffset: number, append: boolean) => {
+    fetchControllerRef.current?.abort();
+    const controller = new AbortController();
+    fetchControllerRef.current = controller;
     setLoading(true);
     setFailed(false);
     try {
@@ -53,14 +57,18 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
       });
       if (kind !== "all") qs.set("kind", kind);
       if (status !== "all") qs.set("status", status);
-      if (query.trim()) qs.set("q", query.trim());
+      const trimmed = query.trim();
+      if (trimmed) qs.set("q", trimmed);
 
       const res = await fetch(`/api/account/orders?${qs.toString()}`, {
         cache: "no-store",
         credentials: "same-origin",
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error("orders_load_failed");
       const data = (await res.json()) as AccountOrdersResponse;
+      if (controller.signal.aborted) return;
       const list = Array.isArray(data.orders) ? data.orders : [];
       const more = list.length > PAGE_LIMIT;
       const slice = more ? list.slice(0, PAGE_LIMIT) : list;
@@ -68,9 +76,9 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
       setTotalOrders(data.summary?.totalOrders ?? slice.length);
       setOrders((prev) => (append ? [...prev, ...slice] : slice));
     } catch {
-      setFailed(true);
+      if (!controller.signal.aborted) setFailed(true);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [kind, status, query]);
 
@@ -79,7 +87,10 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
       setOffset(0);
       void loadOrders(0, false);
     }, query ? 220 : 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      fetchControllerRef.current?.abort();
+    };
   }, [kind, status, query, loadOrders]);
 
   const hasFilter = query.trim() !== "" || status !== "all" || kind !== "all";

@@ -9,13 +9,30 @@ import { execRun } from "@/lib/db";
 
 export const runtime = "edge";
 
+const ADMIN_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
+
+function adminJson(body: unknown, init?: { status?: number; headers?: Record<string, string> }) {
+  return NextResponse.json(body, {
+    ...init,
+    headers: {
+      ...ADMIN_NO_STORE_HEADERS,
+      ...(init?.headers ?? {}),
+    },
+  });
+}
+
+function noStoreResponse(res: NextResponse) {
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
+}
+
 // GET — count inventory for a product
 export async function GET(request: NextRequest) {
   const admin = await requireAdmin(request);
-  if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!admin) return adminJson({ error: "unauthorized" }, { status: 401 });
 
   const productId = Number(request.nextUrl.searchParams.get("product_id") ?? 0);
-  if (!productId) return NextResponse.json({ error: "product_id required" }, { status: 400 });
+  if (!productId) return adminJson({ error: "product_id required" }, { status: 400 });
   const variantId = Number(request.nextUrl.searchParams.get("variant_id") ?? 0) || null;
 
   const target = variantId
@@ -24,7 +41,7 @@ export async function GET(request: NextRequest) {
         variantId, productId,
       )
     : await queryFirst(`SELECT id, fulfillment_mode FROM products WHERE id=?`, productId);
-  if (!target) return NextResponse.json({ error: variantId ? "variant_not_found" : "product_not_found" }, { status: 404 });
+  if (!target) return adminJson({ error: variantId ? "variant_not_found" : "product_not_found" }, { status: 404 });
 
   const counts = await countInventory(productId, variantId);
   // Peringatan selisih unique (2026-10-02, insiden Head 18 Bulan): kolom
@@ -82,7 +99,7 @@ export async function GET(request: NextRequest) {
       }
     }
   } catch { /* reveal pendukung — counts tetap dikembalikan */ }
-  return NextResponse.json({
+  return adminJson({
     product_id: productId,
     variant_id: variantId,
     fulfillment_mode: String(target.fulfillment_mode || "manual"),
@@ -98,14 +115,14 @@ export async function GET(request: NextRequest) {
 // POST — import inventory or set shared secret
 export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);
-  if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!admin) return adminJson({ error: "unauthorized" }, { status: 401 });
 
   // 100 × 2,000 code units can exceed 512 KB when encoded as UTF-8.
   const bounded = await readJsonBody(request, 1_000_000);
-  if (!bounded.ok) return bounded.response;
+  if (!bounded.ok) return noStoreResponse(bounded.response);
   const raw = bounded.data;
   if (!raw || typeof raw !== "object") {
-    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    return adminJson({ error: "invalid_json" }, { status: 400 });
   }
   const body = raw as {
     action: string;
@@ -120,35 +137,35 @@ export async function POST(request: NextRequest) {
 
   const productId = Number(body.product_id);
   const variantId = Number(body.variant_id ?? 0) || null;
-  if (!productId) return NextResponse.json({ error: "product_id required" }, { status: 400 });
+  if (!productId) return adminJson({ error: "product_id required" }, { status: 400 });
 
   // Verify product exists
   const product = await queryFirst(`SELECT id, fulfillment_mode FROM products WHERE id=?`, productId);
-  if (!product) return NextResponse.json({ error: "product_not_found" }, { status: 404 });
+  if (!product) return adminJson({ error: "product_not_found" }, { status: 404 });
   if (variantId) {
     const variant = await queryFirst(
       `SELECT id FROM product_variants WHERE id=? AND product_id=?`,
       variantId, productId,
     );
-    if (!variant) return NextResponse.json({ error: "variant_not_found" }, { status: 404 });
+    if (!variant) return adminJson({ error: "variant_not_found" }, { status: 404 });
   }
 
   if (body.action === "reorder") {
     if (!variantId || !Array.isArray(body.inventory_ids) || !body.inventory_ids.length || body.inventory_ids.length > 100
       || body.inventory_ids.some(id => !Number.isSafeInteger(id) || id <= 0)
       || new Set(body.inventory_ids).size !== body.inventory_ids.length) {
-      return NextResponse.json({ error: "invalid_inventory_order" }, { status: 400 });
+      return adminJson({ error: "invalid_inventory_order" }, { status: 400 });
     }
     const saved = await reorderInventory(productId, variantId, body.inventory_ids);
-    if (!saved) return NextResponse.json({ error: "Stok berubah. Muat ulang lalu atur urutan kembali." }, { status: 409 });
-    return NextResponse.json({ ok: true });
+    if (!saved) return adminJson({ error: "Stok berubah. Muat ulang lalu atur urutan kembali." }, { status: 409 });
+    return adminJson({ ok: true });
   }
 
   // Set fulfillment mode
   if (body.action === "set_mode" && body.fulfillment_mode) {
     const validModes = ["manual", "shared", "unique"];
     if (!validModes.includes(body.fulfillment_mode)) {
-      return NextResponse.json({ error: "invalid_mode" }, { status: 400 });
+      return adminJson({ error: "invalid_mode" }, { status: 400 });
     }
     if (variantId) {
       await execRun(
@@ -163,27 +180,27 @@ export async function POST(request: NextRequest) {
     }
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("market");
-    return NextResponse.json({ ok: true, mode: body.fulfillment_mode });
+    return adminJson({ ok: true, mode: body.fulfillment_mode });
   }
 
   // Template pesan serah terima (varian Made By Order non-WR, migrasi 0043).
   // Bukan rahasia (teks instruksi), jadi disimpan polos; kosong = hapus.
   if (body.action === "set_handover_template") {
-    if (!variantId) return NextResponse.json({ error: "variant_id required" }, { status: 400 });
+    if (!variantId) return adminJson({ error: "variant_id required" }, { status: 400 });
     const template = String(body.handover_template ?? "").trim();
-    if (template.length > 2000) return NextResponse.json({ error: "template_too_long" }, { status: 400 });
+    if (template.length > 2000) return adminJson({ error: "template_too_long" }, { status: 400 });
     await execRun(
       `UPDATE product_variants SET handover_template=?, updated_at=datetime('now') WHERE id=? AND product_id=?`,
       template || null, variantId, productId,
     );
-    return NextResponse.json({ ok: true, handover_template: template });
+    return adminJson({ ok: true, handover_template: template });
   }
 
   // Set shared secret
   if (body.action === "set_shared_secret" && body.shared_secret) {
     const trimmed = body.shared_secret.trim();
     if (trimmed.length < 3 || trimmed.length > 5000) {
-      return NextResponse.json({ error: "secret_length_invalid" }, { status: 400 });
+      return adminJson({ error: "secret_length_invalid" }, { status: 400 });
     }
     const { ciphertext, iv } = await encryptSecret(trimmed);
     if (variantId) {
@@ -202,19 +219,19 @@ export async function POST(request: NextRequest) {
     }
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("market");
-    return NextResponse.json({ ok: true, mode: "shared" });
+    return adminJson({ ok: true, mode: "shared" });
   }
 
   // Import unique inventory
   if (body.action === "import" && body.secrets) {
     if (!process.env.FULFILLMENT_ENCRYPTION_KEY) {
-      return NextResponse.json({ error: "encryption_key_not_configured" }, { status: 503 });
+      return adminJson({ error: "encryption_key_not_configured" }, { status: 503 });
     }
     if (!Array.isArray(body.secrets) || body.secrets.length === 0) {
-      return NextResponse.json({ error: "secrets_required" }, { status: 400 });
+      return adminJson({ error: "secrets_required" }, { status: 400 });
     }
     if (body.secrets.length > 100) {
-      return NextResponse.json({ error: "max_100_per_request" }, { status: 400 });
+      return adminJson({ error: "max_100_per_request" }, { status: 400 });
     }
 
     const result = await importInventory(productId, body.secrets, variantId, { bumpRevision: false });
@@ -226,19 +243,19 @@ export async function POST(request: NextRequest) {
       const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
       await bumpCatalogRevision("market");
     }
-    return NextResponse.json({ ok: true, ...result, synced_stock: syncedStock });
+    return adminJson({ ok: true, ...result, synced_stock: syncedStock });
   }
 
-  return NextResponse.json({ error: "invalid_action" }, { status: 400 });
+  return adminJson({ error: "invalid_action" }, { status: 400 });
 }
 
 // DELETE — revoke available inventory
 export async function DELETE(request: NextRequest) {
   const admin = await requireAdmin(request);
-  if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!admin) return adminJson({ error: "unauthorized" }, { status: 401 });
 
   const bounded = await readJsonBody(request, 16_000);
-  if (!bounded.ok) return bounded.response;
+  if (!bounded.ok) return noStoreResponse(bounded.response);
   const body = (bounded.data ?? {}) as { inventory_id?: number; inventory_ids?: unknown; product_id?: unknown; variant_id?: unknown };
   // Hapus massal (16 Nov 2026): dibatasi ke satu produk/varian, maks 100 ID
   // unik. Baris yang sudah dipesan/terkirim dilewati, bukan error seluruhnya.
@@ -249,7 +266,7 @@ export async function DELETE(request: NextRequest) {
     if (!Number.isSafeInteger(productId) || productId <= 0 || (variantId !== null && (!Number.isSafeInteger(variantId) || variantId <= 0))
       || !Array.isArray(ids) || !ids.length || ids.length > 100
       || ids.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
-      return NextResponse.json({ error: "invalid_inventory_ids" }, { status: 400 });
+      return adminJson({ error: "invalid_inventory_ids" }, { status: 400 });
     }
     const { revokeInventoryBatch, syncUniqueVariantStock } = await import("@/lib/fulfillment/inventory");
     const revoked = await revokeInventoryBatch(productId, variantId, ids as number[], { bumpRevision: false });
@@ -258,15 +275,15 @@ export async function DELETE(request: NextRequest) {
       const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
       await bumpCatalogRevision("market");
     }
-    return NextResponse.json({ ok: true, revoked, skipped: ids.length - revoked });
+    return adminJson({ ok: true, revoked, skipped: ids.length - revoked });
   }
   if (!body.inventory_id) {
-    return NextResponse.json({ error: "inventory_id required" }, { status: 400 });
+    return adminJson({ error: "inventory_id required" }, { status: 400 });
   }
 
   const revoked = await revokeInventory(body.inventory_id, { bumpRevision: false });
   if (!revoked) {
-    return NextResponse.json({ error: "cannot_revoke" }, { status: 409 });
+    return adminJson({ error: "cannot_revoke" }, { status: 409 });
   }
   // Revoke mengurangi available → selaraskan kolom stock unique juga
   // (2026-10-02, cermin import di atas). variant_id dibaca dari barisnya.
@@ -281,5 +298,5 @@ export async function DELETE(request: NextRequest) {
   const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
   await bumpCatalogRevision("market");
 
-  return NextResponse.json({ ok: true });
+  return adminJson({ ok: true });
 }

@@ -96,9 +96,18 @@ function makeSecurityMockAdapter(overrides?: Partial<AuthAdapter>): AuthAdapter 
       hasPin = true;
       return { kind: "authenticated" };
     }),
-    resetPin: vi.fn<AuthAdapter["resetPin"]>(async (newPin: string, confirmEmail: string) => {
+    requestPinResetOtp: vi.fn<NonNullable<AuthAdapter["requestPinResetOtp"]>>(async () => ({
+      kind: "ok" as const,
+      challengeToken: "tok_reset_1",
+      expiresInSeconds: 600,
+      cooldownSeconds: 60,
+    })),
+    resetPin: vi.fn<AuthAdapter["resetPin"]>(async (newPin: string, confirmEmail: string, otp?: string, challengeToken?: string) => {
       if (confirmEmail.toLowerCase() !== "ayu@example.com") {
         return { kind: "error", reason: "email_mismatch" };
+      }
+      if (challengeToken !== "tok_reset_1" || otp !== "654321") {
+        return { kind: "error", reason: "otp_invalid" };
       }
       if (newPin === "123456") return { kind: "error", reason: "weak_pin" };
       hasPin = true;
@@ -156,9 +165,12 @@ describe("console security & clerk session view", () => {
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Simpan PIN" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ubah PIN Transaksi" })).toBeNull());
 
-    // Forgot PIN / Reset PIN flow
+    // Forgot PIN / Reset PIN flow (step-up OTP email)
     fireEvent.click(screen.getByRole("button", { name: /Lupa PIN/ }));
     const resetDialog = screen.getByRole("dialog", { name: "Reset PIN Transaksi" });
+    fireEvent.click(within(resetDialog).getByRole("button", { name: "Kirim Kode OTP ke Email" }));
+    await waitFor(() => expect(within(resetDialog).queryByRole("status")).toBeTruthy());
+    fireEvent.change(within(resetDialog).getByLabelText("Kode OTP email (6 angka)"), { target: { value: "654321" } });
     fireEvent.change(within(resetDialog).getByLabelText("Konfirmasi email akun"), { target: { value: "wrong@example.com" } });
     fireEvent.change(within(resetDialog).getByLabelText("PIN baru (6 angka)"), { target: { value: "482913" } });
     fireEvent.change(within(resetDialog).getByLabelText("Ulangi PIN baru"), { target: { value: "482913" } });

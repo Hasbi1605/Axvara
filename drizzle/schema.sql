@@ -2918,10 +2918,12 @@ WHEN NEW.order_kind='wallet_topup' AND NEW.payment_status='paid' AND OLD.payment
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM operation_guards WHERE operation_id GLOB NEW.code||':payment:paid:*:event')
     THEN RAISE(ABORT,'wallet_topup_not_verified') END;
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM wallet_topups w
-    JOIN wallet_accounts a ON a.id=w.wallet_account_id JOIN payment_transactions p ON p.order_code=w.order_code
+    JOIN wallet_accounts a ON a.id=w.wallet_account_id
+    JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+    JOIN payment_transactions p ON p.order_code=w.order_code
     WHERE w.order_code=NEW.code AND a.buyer_id IS NOT NULL
       AND (
-        (NEW.sales_channel='telegram' AND a.telegram_user_id IS NOT NULL AND a.telegram_user_id=NEW.telegram_user_id)
+        (NEW.sales_channel='telegram' AND NEW.telegram_user_id IS NOT NULL AND (a.telegram_user_id=NEW.telegram_user_id OR a.telegram_user_id IS NULL))
         OR (NEW.sales_channel='web' AND a.buyer_id=NEW.buyer_user_id)
       )
       AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid'

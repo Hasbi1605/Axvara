@@ -180,6 +180,7 @@ export async function handleOrderStatus(chatId: number, orderCode: string, fromU
   if (orderKind === "games" || orderKind === "pedia") {
     const detail = await readTelegramOrderDetail(order, locale);
     if (detail.kind === "games") {
+      const gameRef = detail.gameSlug ? await (await import("./games")).gameCallbackRef(detail.gameSlug) : undefined;
       await sendMessage({
         chat_id: chatId,
         text: gamesOrderDetailMessage({
@@ -203,7 +204,7 @@ export async function handleOrderStatus(chatId: number, orderCode: string, fromU
           paid,
           pending,
           succeeded: detail.buyerStatus === "success",
-          gameSlug: detail.gameSlug,
+          gameSlug: gameRef,
           locale,
         }),
       });
@@ -419,6 +420,7 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
     const createdText = wibDateTimeText(order.created_at, locale);
     const paidText = wibDateTimeText(order.paid_at, locale);
     if (detail.kind === "games") {
+      const gameRef = detail.gameSlug ? await (await import("./games")).gameCallbackRef(detail.gameSlug) : undefined;
       await safeEditOrSend({
         chat_id: chatId,
         message_id: messageId,
@@ -443,7 +445,7 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
           paid,
           pending,
           succeeded: detail.buyerStatus === "success",
-          gameSlug: detail.gameSlug,
+          gameSlug: gameRef,
           locale,
         }),
       });
@@ -519,7 +521,7 @@ export async function handleQrisRenew(chatId: number, rawOrderCode: string) {
   if (!orderCode) return;
 
   const order = await queryFirst(
-    `SELECT code, order_kind, items, buyer_access_version,buyer_access_format, locale, payment_method FROM orders WHERE code=? AND sales_channel='telegram'`,
+    `SELECT code, order_kind, items, buyer_access_version,buyer_access_format, locale, payment_method FROM orders WHERE code=? AND sales_channel='telegram' AND COALESCE(order_kind,'apps')!='wallet_topup'`,
     orderCode,
   ).catch(() => null);
   if (!order) {
@@ -601,6 +603,7 @@ export async function handleOrderCancel(chatId: number, messageId: number, order
   try {
     order = await queryFirst(
       `SELECT code, order_kind, telegram_user_id, items, locale FROM orders WHERE code=? AND sales_channel='telegram'
+       AND COALESCE(order_kind,'apps')!='wallet_topup'
        AND status='pending' AND payment_status IN ('unpaid','pending')`,
       orderCode,
     );
@@ -652,6 +655,7 @@ export async function handleOrderCancel(chatId: number, messageId: number, order
       batch: statements => d1.batch([
         d1.prepare(`INSERT INTO operation_guards(operation_id,valid) SELECT ?,CASE WHEN EXISTS(
           SELECT 1 FROM orders WHERE code=? AND sales_channel='telegram' AND telegram_user_id=?
+          AND COALESCE(order_kind,'apps')!='wallet_topup'
           AND status='pending' AND payment_status IN ('unpaid','pending'))
           AND NOT EXISTS(SELECT 1 FROM payment_transactions WHERE order_code=?
             AND status NOT IN ('initializing','pending','unpaid','expired','failed','cancelled')) THEN 1 ELSE 0 END`)
@@ -779,7 +783,7 @@ function myOrdersPagedText(params: { tab: OrderTab; page: number; totalPages: nu
     return [header, "", en ? "No orders in this tab." : "Belum ada pesanan di tab ini."].join("\n");
   }
   return [header, "", `${en ? "Page" : "Halaman"} ${page + 1}/${totalPages}`, "", ...rows.map(row =>
-    `${telegramOrderIcon(row.order_kind)} <code>${row.code}</code> — ${rowLabelStatus(row, en)}${row.payable_amount != null ? ` · Rp${Number(row.payable_amount).toLocaleString("id-ID")}` : ""}`,
+    `${telegramOrderIcon(row.order_kind)} <code>${escapeHtml(row.code)}</code> — ${rowLabelStatus(row, en)}${row.payable_amount != null ? ` · Rp${Number(row.payable_amount).toLocaleString("id-ID")}` : ""}`,
   )].join("\n");
 }
 
@@ -920,7 +924,7 @@ export async function handleWarrantyClaim(chatId: number, messageId: number, ord
   try {
     order = await queryFirst(
       `SELECT code, order_kind, items, subtotal, locale, payment_status, fulfillment_status, status FROM orders
-        WHERE code=? AND sales_channel='telegram' AND telegram_user_id=?`,
+        WHERE code=? AND sales_channel='telegram' AND telegram_user_id=? AND COALESCE(order_kind,'apps')!='wallet_topup'`,
       code, String(from.id),
     );
   } catch {
@@ -993,7 +997,7 @@ export async function handleWarrantyClaimStart(chatId: number, messageId: number
   if (!Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) return;
   const code = String(orderCode || "").toUpperCase();
   const owned = await queryFirst(
-    `SELECT code, order_kind, locale FROM orders WHERE code=? AND sales_channel='telegram' AND telegram_user_id=? AND status='lunas' AND payment_status='paid'`,
+    `SELECT code, order_kind, locale FROM orders WHERE code=? AND sales_channel='telegram' AND telegram_user_id=? AND COALESCE(order_kind,'apps')!='wallet_topup' AND status='lunas' AND payment_status='paid'`,
     code, String(from.id),
   ).catch(() => null);
   const locale = orderLocaleOf(owned);

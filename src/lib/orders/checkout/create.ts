@@ -38,6 +38,7 @@ type CreateContext = {
   paymentAccount: string;
   proofUrl: string | null;
   ip: string;
+  buyerUserId?: string | null;
 };
 
 type CreateDeps = {
@@ -99,6 +100,7 @@ export async function createCheckoutOrder(
       paymentAccount,
       proofUrl: ctx.proofUrl,
       locale: ctx.locale ?? "id",
+      buyerUserId: ctx.buyerUserId ?? null,
     });
   } catch (e: unknown) {
     if (e instanceof StockReservationError) {

@@ -36,23 +36,42 @@ export type ModalA11yOptions = {
   onClose: () => void;
   /** Elemen yang difokuskan pertama; default container. */
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Elemen pemicu untuk mengembalikan fokus saat modal ditutup; fallback ke activeElement sebelumnya. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
-export function useModalA11y({ active, containerRef, onClose, initialFocusRef }: ModalA11yOptions): void {
+let bodyScrollLockCount = 0;
+let savedBodyOverflow: string | null = null;
+
+/** True when at least one modal managed by useModalA11y is currently active. */
+export function isAnyModalActive(): boolean {
+  return bodyScrollLockCount > 0;
+}
+
+export function useModalA11y({ active, containerRef, onClose, initialFocusRef, returnFocusRef }: ModalA11yOptions): void {
   useEffect(() => {
     if (!active) return;
     if (typeof document === "undefined") return;
 
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (bodyScrollLockCount === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    bodyScrollLockCount += 1;
 
-    // setTimeout 0: elemen modal baru saja dirender, fokus langsung pada
-    // commit render bisa mengenai node yang belum terpasang di document.
-    const focusTimer = window.setTimeout(() => {
-      const target = initialFocusRef?.current ?? containerRef.current;
-      target?.focus();
-    }, 0);
+    // Fokuskan target awal segera bila sudah terpasang; fallback setTimeout(0)
+    // menjaga kasus node baru muncul sesudah frame commit.
+    let focusTimer: number | undefined;
+    const initialTarget = initialFocusRef?.current ?? containerRef.current;
+    if (initialTarget && document.contains(initialTarget)) {
+      initialTarget.focus();
+    } else {
+      focusTimer = window.setTimeout(() => {
+        const target = initialFocusRef?.current ?? containerRef.current;
+        target?.focus();
+      }, 0);
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -94,8 +113,13 @@ export function useModalA11y({ active, containerRef, onClose, initialFocusRef }:
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previousFocus?.focus();
+      bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1);
+      if (bodyScrollLockCount === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? "";
+        savedBodyOverflow = null;
+      }
+      if (returnFocusRef?.current) returnFocusRef.current.focus();
+      else previousFocus?.focus();
     };
-  }, [active, containerRef, onClose, initialFocusRef]);
+  }, [active, containerRef, onClose, initialFocusRef, returnFocusRef]);
 }

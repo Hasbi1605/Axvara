@@ -66,10 +66,10 @@ function timeLeft(expiresAt: string, now: number) {
   const seconds = Math.max(0, Math.floor(((parseExpiry(expiresAt) ?? now) - now) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
-function clock(expiresAt: string) {
+function clock(expiresAt: string, locale: PayLocale) {
   const parsed = parseExpiry(expiresAt);
   if (parsed === null) return null;
-  return `${new Date(parsed).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB`;
+  return `${new Date(parsed).toLocaleTimeString(locale === "en" ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB`;
 }
 
 function CheckButton({ checking, onCheck, c, compact }: { checking: boolean; onCheck: () => void; c: ReturnType<typeof orderPanelCopy>; compact?: boolean }) {
@@ -80,18 +80,18 @@ function CheckButton({ checking, onCheck, c, compact }: { checking: boolean; onC
   );
 }
 
-function Deadline({ expiresAt, now, c }: { expiresAt: string | null; now: number; c: ReturnType<typeof orderPanelCopy> }) {
+function Deadline({ expiresAt, now, c, locale }: { expiresAt: string | null; now: number; c: ReturnType<typeof orderPanelCopy>; locale: PayLocale }) {
   if (!expiresAt) return null;
-  const at = clock(expiresAt);
+  const at = clock(expiresAt, locale);
   if (!at) return null;
   return <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[#FFB800]"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#FFB800]" />{c.payBefore(at)} · {timeLeft(expiresAt, now)}</p>;
 }
 
 /** Hitung mundur tahap pending: titik gold berdenyut + "Berlaku mm:ss · sebelum HH.MM WIB". */
-function PendingCountdown({ expiresAt, now, c, align = "center" }: { expiresAt: string | null; now: number; c: ReturnType<typeof orderPanelCopy>; align?: "center" | "start" }) {
+function PendingCountdown({ expiresAt, now, c, locale, align = "center" }: { expiresAt: string | null; now: number; c: ReturnType<typeof orderPanelCopy>; locale: PayLocale; align?: "center" | "start" }) {
   if (!expiresAt) return null;
   const left = timeLeft(expiresAt, now);
-  const at = clock(expiresAt);
+  const at = clock(expiresAt, locale);
   return (
     <p className={`mt-1 flex items-center gap-1.5 text-[11px] text-[#FFB800] ${align === "start" ? "justify-center sm:justify-start" : "justify-center"}`}>
       <span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#FFB800]" />
@@ -138,7 +138,7 @@ function GatewayPanel({ view, locale, now, checking, onCheck, contactKnown, cons
           <div className="flex justify-between gap-3"><dt className="text-white/60">{view.fee !== null ? c.feeFor(view.label) : c.estFee}</dt><dd className="tabular-nums text-white">{view.fee !== null ? formatRupiah(view.fee) : view.estimatedFee !== null ? formatRupiah(view.estimatedFee) : "—"}</dd></div>
           <div className="flex justify-between gap-3 border-t border-white/10 pt-2"><dt className="font-semibold text-white">{c.finalTotal}</dt><dd className="font-display text-xl font-bold tabular-nums text-white">{total !== null ? formatRupiah(total) : "—"}</dd></div>
         </dl>
-        <Deadline expiresAt={view.expiresAt} now={now} c={c} />
+        <Deadline expiresAt={view.expiresAt} now={now} c={c} locale={locale} />
         {total === null ? (
           <div className="mt-3"><p role="status" className="mb-2 text-xs text-amber-200">{c.gateway.totalUnavailable}</p><CheckButton checking={checking} onCheck={onCheck} c={c} /></div>
         ) : (
@@ -146,7 +146,7 @@ function GatewayPanel({ view, locale, now, checking, onCheck, contactKnown, cons
             {!contactKnown && (
               <div className="mb-3">
                 <label htmlFor="consent-contact" className="block text-xs font-medium text-white/70">{c.gateway.contactLabel}</label>
-                <input id="consent-contact" value={contact} onChange={(event) => setContact(event.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="0812… / nama@email.com" aria-describedby="consent-contact-help" className="mt-1 h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-3 text-sm text-white outline-none focus:border-[#00E5FF]/50" />
+                <input id="consent-contact" value={contact} onChange={(event) => setContact(event.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder={locale === "en" ? "0812… / name@email.com" : "0812… / nama@email.com"} aria-describedby="consent-contact-help" className="mt-1 h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-3 text-sm text-white outline-none focus:border-[#00E5FF]/50" />
                 <p id="consent-contact-help" className="mt-1 text-[11px] text-white/45">{c.gateway.contactHelp}</p>
               </div>
             )}
@@ -168,7 +168,7 @@ function GatewayPanel({ view, locale, now, checking, onCheck, contactKnown, cons
         <p className="mt-3 text-[10px] uppercase tracking-[0.12em] text-white/45">{c.totalPay}</p>
         <p className="font-display text-2xl font-bold leading-8 tabular-nums text-white">{formatRupiah(view.total ?? view.subtotal)}</p>
         {view.fee !== null && view.fee > 0 && <p className="text-[11px] text-white/50">{c.subtotal} {formatRupiah(view.subtotal)} · {c.fee} {formatRupiah(view.fee)}</p>}
-        <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} />
+        <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} locale={locale} />
         {view.virtualAccount && (
           <div className="mt-3 text-left">
             <p className="text-[10px] uppercase tracking-[0.12em] text-white/45">{c.gateway.virtualAccount}</p>
@@ -227,7 +227,7 @@ function CryptoPanel({ view, locale, now, checking, onCheck }: Omit<Props, "paym
       <section aria-label={c.h1.pendingCrypto} className={`${CARD} text-center`}>
         <span className={CHIP}>{c.awaitingPay}</span>
         <p role="status" className="mt-3 text-xs text-amber-200">{c.lead.preparing}</p>
-        <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} />
+        <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} locale={locale} />
         <div className="mt-3"><CheckButton checking={checking} onCheck={onCheck} c={c} /></div>
         <AutoStatus c={c} />
         <LockedNote c={c} />
@@ -267,7 +267,7 @@ function CryptoPanel({ view, locale, now, checking, onCheck }: Omit<Props, "paym
             <button type="button" onClick={() => void copy("amount", payAmount)} className={`inline-flex h-9 shrink-0 items-center rounded-lg border border-white/15 px-2.5 text-[11px] font-semibold text-white/80 transition hover:bg-white/10 ${FOCUS}`}>{c.crypto.copy}</button>
           </div>
           {breakdown && <p className="mt-1 text-[11px] leading-4 text-white/50" data-testid="crypto-breakdown">{breakdown}</p>}
-          <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} align="start" />
+          <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} locale={locale} align="start" />
           <p className="mt-3 text-[10px] uppercase tracking-[0.12em] text-white/45">{c.crypto.address}</p>
           <code className="mt-1 block min-w-0 break-all rounded-lg bg-black/30 px-3 py-2 font-mono text-[12px] leading-5 text-white" data-testid="crypto-address">{view.payAddress}</code>
           <div className="mt-3 grid grid-cols-2 gap-2">

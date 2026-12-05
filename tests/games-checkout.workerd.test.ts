@@ -41,7 +41,7 @@ it("quotes, atomically claims/reuses QRIS, authorizes status and expires Games i
     const db = await runtime.getD1Database("DB");
     const schema = readFileSync("drizzle/schema.sql", "utf8");
     // Real table DDL, not a hand-copied schema; migration/trigger tests live elsewhere.
-    const ddls = ["categories", "products", "product_variants", "orders", "operation_guards", "checkout_attempts", "checkout_claims",
+    const ddls = ["categories", "products", "product_variants", "orders", "operation_guards", "checkout_attempts", "checkout_claims", "order_contact_attempts",
       "games_meta", "games_products", "games_order_items", "payment_transactions", "payment_invoice_history", "fulfillment_inventory"].map((table) => {
       const ddl = schema.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`))?.[0];
       expect(ddl, table).toBeTruthy();

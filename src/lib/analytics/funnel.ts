@@ -43,6 +43,7 @@ const id = (value: unknown) => typeof value === "number" && Number.isSafeInteger
 
 /** Fixed vocabulary only: never sanitize arbitrary buyer strings into analytics. */
 function payment(method = "none"): [string, string] {
+  if (method === "wallet") return ["wallet", "wallet"];
   if (method === "qris" || /^qris:(dana|gopay|klikqris)$/.test(method)) return ["qris", method];
   const coin = method.startsWith("nowpayments:") ? getCryptoAsset(method.slice(12)) : null;
   if (coin) return ["crypto", `nowpayments:${coin.ticker}`];

@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
       referralCode,
       referralLink,
       affiliateBalance: 0,
+      totalEarned: 0,
       referredCount: 0,
       referrals: [],
       history: [],
@@ -34,11 +35,20 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [wallet, countRow, referredRows] = await Promise.all([
+    const [wallet, countRow, earnedRow, referredRows] = await Promise.all([
       readBuyerWallet(auth.db, auth.userId, { walletKind: "affiliate", limit: 30 }),
       auth.db.queryFirst(
         "SELECT COUNT(*) AS total FROM buyer_users WHERE referred_by_code=? AND deleted_at IS NULL",
         referralCode,
+      ),
+      auth.db.queryFirst(
+        `SELECT COALESCE(SUM(l.amount), 0) AS total_earned
+         FROM wallet_ledger l
+         JOIN wallet_accounts a ON a.id = l.wallet_account_id
+         WHERE a.buyer_id = ?
+           AND l.wallet_kind = 'affiliate'
+           AND l.amount > 0`,
+        auth.userId,
       ),
       auth.db.queryAll(
         `SELECT id, name, email, created_at FROM buyer_users
@@ -53,6 +63,7 @@ export async function GET(req: NextRequest) {
       referralCode,
       referralLink,
       affiliateBalance: wallet.affiliate,
+      totalEarned: Number(earnedRow?.total_earned ?? 0),
       referredCount: Number(countRow?.total ?? 0),
       referrals: referredRows.map((row) => ({
         id: String(row.id),

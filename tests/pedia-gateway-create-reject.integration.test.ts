@@ -15,6 +15,7 @@ beforeEach(() => {
   clearRateLimitBucketsForTest(); resetCryptoMarketMemo();
   vi.stubEnv("PEDIA_ENABLED", "true"); vi.stubEnv("PEDIA_ORDERS_ENABLED", "true");
   vi.stubEnv("ADMIN_JWT_SECRET", "pedia-reject-test-secret");
+  vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris"); vi.stubEnv("KLIKQRIS_ENABLED", "true"); vi.stubEnv("KLIKQRIS_API_KEY", "fixture-qris-key"); vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123456");
   vi.stubEnv("SEKALIPAY_GATEWAY_ENABLED", "true");
   vi.stubEnv("SEKALIPAY_GATEWAY_API_KEY", "fixture-gw-key");
   vi.stubEnv("SEKALIPAY_GATEWAY_SECRET_KEY", "fixture-gw-secret");

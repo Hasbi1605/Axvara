@@ -8,6 +8,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   requireClerkBuyerId,
+  resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { clientIp } from "@/lib/rateLimit";
@@ -158,7 +159,7 @@ export async function POST(req: NextRequest) {
   if (reused) return ownedExistingResponse(reused, auth.userId, locale);
 
   if (auth.user.pin_hash) {
-    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES);
+    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES, locale);
     if (limited) return limited;
     const pinCheck = await auth.store.verifyPin({ user: auth.user, pin: parsed.data.pin });
     if (!pinCheck.ok) {
@@ -175,6 +176,7 @@ export async function POST(req: NextRequest) {
         status,
       );
     }
+    await resetBuyerAuthAttempt(auth.db, "pin-verify", auth.userId);
   }
 
   try {

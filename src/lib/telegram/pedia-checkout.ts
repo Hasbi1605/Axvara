@@ -23,6 +23,8 @@ import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { sendChatAction, sendMessage, sendPhoto } from "@/lib/telegram/api";
 import { cb, minimalMenuKeyboard, orderStatusKeyboard, qrisInvoiceKeyboard } from "@/lib/telegram/keyboards";
 import { alreadyPendingMessage, errorMessage, invoiceMessage } from "@/lib/telegram/messages";
+import { escapeHtml } from "@/lib/telegram/messages/format";
+import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import {
   claimProviderInvoiceSend,
   isAmbiguousSendResult,
@@ -257,12 +259,27 @@ export async function createPediaTelegramOrderAtomic(params: {
 }): Promise<CreatePediaTelegramOrderResult> {
   const db = createDatabaseAccess();
 
+  const validPediaWinner = (row: Record<string, unknown> | null | undefined) => {
+    if (!row) return false;
+    if (String(row.order_kind ?? "") !== "pedia") return false;
+    if (String(row.quote_id ?? "") !== params.idempotencyKey) return false;
+    if (params.payWithWalletBuyerId) {
+      return (
+        String(row.status ?? "") === "lunas" &&
+        String(row.payment_status ?? "") === "paid" &&
+        String(row.buyer_user_id ?? "") === params.payWithWalletBuyerId
+      );
+    }
+    return true;
+  };
+
   // 1. Idempotent reuse by quote_id
   const reused = await db.queryFirst(
-    `SELECT code, subtotal FROM orders WHERE quote_id=?`,
+    `SELECT code, subtotal, order_kind, quote_id, status, payment_status, buyer_user_id FROM orders WHERE quote_id=?`,
     params.idempotencyKey,
   ).catch(() => null);
   if (reused) {
+    if (!validPediaWinner(reused)) return { ok: false, reason: "create_failed" };
     return {
       ok: true,
       code: String(reused.code),
@@ -275,7 +292,8 @@ export async function createPediaTelegramOrderAtomic(params: {
   // 2. Guard 1 pending order per chat Telegram
   const existingPending = await db.queryFirst(
     `SELECT code FROM orders
-      WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending')
+      WHERE telegram_chat_id=? AND COALESCE(order_kind,'apps')!='wallet_topup'
+        AND status='pending' AND payment_status IN ('unpaid','pending')
         AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
       ORDER BY id DESC LIMIT 1`,
     params.chatId,
@@ -342,7 +360,7 @@ export async function createPediaTelegramOrderAtomic(params: {
             `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale,buyer_user_id)
              SELECT ?,?,?,'',NULL,?,?,'wallet','Saldo Belanja','lunas','telegram','pedia',?,?,'paid',datetime('now'),datetime('now',?),0,'code26',?,?
               WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES})
-                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
             code, params.idempotencyKey, params.customerName, itemsJson, pre.total,
             params.chatId, params.ownerUserId, expiryModifier, params.locale, ownerBuyerId,
             params.source.targetNormalized, pre.productId,
@@ -375,7 +393,7 @@ export async function createPediaTelegramOrderAtomic(params: {
             `INSERT INTO orders(code,quote_id,customer_name,customer_wa,customer_email,items,subtotal,payment_method,payment_account,status,sales_channel,order_kind,telegram_chat_id,telegram_user_id,payment_status,paid_at,expires_at,buyer_access_version,buyer_access_format,locale)
              SELECT ?,?,?,'',NULL,?,?,?,?,?,'telegram','pedia',?,?,'pending',NULL,datetime('now',?),0,'code26',?
               WHERE NOT EXISTS(SELECT 1 FROM pedia_order_items WHERE target_normalized=? AND product_id=? AND status IN ${ACTIVE_PEDIA_ITEM_STATUSES})
-                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
+                AND NOT EXISTS(SELECT 1 FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')))`,
             code, params.idempotencyKey, params.customerName, itemsJson, pre.total,
             params.paymentMethod, params.paymentAccount, "pending", params.chatId, params.ownerUserId,
             expiryModifier, params.locale,
@@ -405,8 +423,14 @@ export async function createPediaTelegramOrderAtomic(params: {
         error: errMsg.slice(0, 200),
       });
     }
-    const winner = await db.queryFirst(`SELECT code, subtotal FROM orders WHERE quote_id=?`, params.idempotencyKey).catch(() => null);
-    if (winner) return { ok: true, code: String(winner.code), isExisting: true, subtotal: Number(winner.subtotal ?? pre.total), summary: pre.summary };
+    const winner = await db.queryFirst(
+      `SELECT code, subtotal, order_kind, quote_id, status, payment_status, buyer_user_id FROM orders WHERE quote_id=?`,
+      params.idempotencyKey,
+    ).catch(() => null);
+    if (winner) {
+      if (!validPediaWinner(winner)) return { ok: false, reason: "create_failed" };
+      return { ok: true, code: String(winner.code), isExisting: true, subtotal: Number(winner.subtotal ?? pre.total), summary: pre.summary };
+    }
     if (!/operation_guards|CHECK constraint/i.test(errMsg)) {
       return { ok: false, reason: "create_failed" };
     }
@@ -414,11 +438,17 @@ export async function createPediaTelegramOrderAtomic(params: {
   }
 
   if (!claimed) {
-    const raceWinner = await db.queryFirst(`SELECT code, subtotal FROM orders WHERE quote_id=?`, params.idempotencyKey).catch(() => null);
-    if (raceWinner) return { ok: true, code: String(raceWinner.code), isExisting: true, subtotal: Number(raceWinner.subtotal ?? pre.total), summary: pre.summary };
+    const raceWinner = await db.queryFirst(
+      `SELECT code, subtotal, order_kind, quote_id, status, payment_status, buyer_user_id FROM orders WHERE quote_id=?`,
+      params.idempotencyKey,
+    ).catch(() => null);
+    if (raceWinner) {
+      if (!validPediaWinner(raceWinner)) return { ok: false, reason: "create_failed" };
+      return { ok: true, code: String(raceWinner.code), isExisting: true, subtotal: Number(raceWinner.subtotal ?? pre.total), summary: pre.summary };
+    }
 
     const pendingNow = await db.queryFirst(
-      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')) ORDER BY id DESC LIMIT 1`,
+      `SELECT code FROM orders WHERE telegram_chat_id=? AND status='pending' AND COALESCE(order_kind,'apps')!='wallet_topup' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')) ORDER BY id DESC LIMIT 1`,
       params.chatId,
     ).catch(() => null);
     if (pendingNow) return { ok: false, reason: "pending_order_exists", existingOrderCode: String(pendingNow.code) };
@@ -484,6 +514,22 @@ export async function startPediaQrisFromOffer(
 
   const orderCode = generateOrderCode().replace(/^AXV-/, "AXP-");
   const idempotencyKey = `tg:pedia:qris:${from.id}:${state.nonce}`;
+  const slot = await consumeCheckoutSlot(
+    createDatabaseAccess(),
+    await checkoutSubjects({ ip: `tg:${from.id}`, wa: "", email: "" }),
+    idempotencyKey,
+  );
+  if (!slot.allowed) {
+    await sendMessage({
+      chat_id: chatId,
+      text: slot.reason === "unavailable"
+        ? (en ? "Checkout is temporarily busy. Please try again in a moment." : "Layanan checkout sedang sibuk. Silakan coba sesaat lagi.")
+        : (en ? "Too many new order attempts in a short time. Please wait a few minutes and try again." : "Terlalu banyak pembuatan pesanan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi."),
+      parse_mode: "HTML",
+      reply_markup: minimalMenuKeyboard({ locale }),
+    });
+    return;
+  }
   const created = await createPediaTelegramOrderAtomic({
     orderCode,
     idempotencyKey,
@@ -515,8 +561,8 @@ export async function startPediaQrisFromOffer(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `⚠️ This target link already has an active order${created.existingOrderCode ? ` (<code>${created.existingOrderCode}</code>)` : ""}. Wait for it to finish or cancel the pending order first.`
-          : `⚠️ Link tujuan ini masih memiliki pesanan aktif${created.existingOrderCode ? ` (<code>${created.existingOrderCode}</code>)` : ""}. Tunggu selesai atau batalkan pesanan pending terlebih dahulu.`,
+          ? `⚠️ This target link already has an active order${created.existingOrderCode ? ` (<code>${escapeHtml(created.existingOrderCode)}</code>)` : ""}. Wait for it to finish or cancel the pending order first.`
+          : `⚠️ Link tujuan ini masih memiliki pesanan aktif${created.existingOrderCode ? ` (<code>${escapeHtml(created.existingOrderCode)}</code>)` : ""}. Tunggu selesai atau batalkan pesanan pending terlebih dahulu.`,
         parse_mode: "HTML",
         reply_markup: created.existingOrderCode
           ? orderStatusKeyboard(created.existingOrderCode, { locale })
@@ -576,8 +622,8 @@ export async function startPediaQrisFromOffer(
     await sendMessage({
       chat_id: chatId,
       text: en
-        ? `You still have an order awaiting payment: <code>${finalCode}</code>. Use the same invoice.`
-        : `Masih ada pesanan menunggu pembayaran: <code>${finalCode}</code>. Gunakan tagihan yang sama.`,
+        ? `You still have an order awaiting payment: <code>${escapeHtml(finalCode)}</code>. Use the same invoice.`
+        : `Masih ada pesanan menunggu pembayaran: <code>${escapeHtml(finalCode)}</code>. Gunakan tagihan yang sama.`,
       parse_mode: "HTML",
       reply_markup: orderStatusKeyboard(finalCode, { locale }),
     });
@@ -612,8 +658,8 @@ export async function startPediaQrisFromOffer(
       await sendMessage({
         chat_id: chatId,
         text: en
-          ? `The invoice is not available yet. Order code: <code>${finalCode}</code>. Use Check Status for the same invoice; do not create a new order.`
-          : `Tagihan belum tersedia. Kode pesanan: <code>${finalCode}</code>. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`,
+          ? `The invoice is not available yet. Order code: <code>${escapeHtml(finalCode)}</code>. Use Check Status for the same invoice; do not create a new order.`
+          : `Tagihan belum tersedia. Kode pesanan: <code>${escapeHtml(finalCode)}</code>. Gunakan Cek status untuk memeriksa tagihan yang sama, jangan buat pesanan baru.`,
         parse_mode: "HTML",
         reply_markup: orderStatusKeyboard(finalCode, { locale }),
       });

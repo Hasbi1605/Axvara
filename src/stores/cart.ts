@@ -5,7 +5,7 @@ import { MAX_UNIQUE_UNITS_PER_ORDER } from "@/lib/fulfillment/units";
 import type { Product } from "@/lib/products";
 import type { BulkTier } from "@/lib/bulk-pricing";
 import type { BuyerFieldKey, CustomBuyerFieldsConfig } from "@/lib/buyer-fields";
-import { activeTier, bulkUnitEstimate, nextReachableTier, safeBulkTiers } from "@/lib/bulk-display";
+import { activeTier, bulkUnitEstimate, nextReachableTier, safeBulkTiers, usableBulkTiers, type BulkVariantFields } from "@/lib/bulk-display";
 
 /**
  * `price` TETAP harga dasar varian (juga yang dikirim sebagai expected_price ke
@@ -37,6 +37,8 @@ type CartStore = {
   subtotal: () => number;
   /** Buang cache tier baris varian ini (mis. setelah pembeli menyetujui harga baru dari server). */
   forgetBulkTiers: (variantIds: number[]) => void;
+  /** Segarkan metadata/harga/ketersediaan produk keranjang dari API katalog terbaru. */
+  refreshFromApi: () => Promise<void>;
 };
 
 /**
@@ -98,6 +100,36 @@ export function cartBulkHint(items: CartItem[], item: CartItem): { need: number;
 export function cartActiveTier(items: CartItem[], item: CartItem): BulkTier | null {
   return activeTier(safeBulkTiers(item.price, item.bulkTiers), aggregatedVariantQty(items, item));
 }
+
+let lastCartRefreshAt = 0;
+
+type CatalogRefreshVariant = BulkVariantFields & {
+  id: number;
+  price: number;
+  stock?: number;
+  min_qty?: number;
+  max_qty?: number | null;
+  buyer_field_key?: BuyerFieldKey | null;
+  custom_buyer_fields?: CustomBuyerFieldsConfig | null;
+  pixelverif_input?: boolean;
+  fulfillment_mode?: string;
+  inventory_available?: number | null;
+  is_active?: boolean | number;
+};
+
+type CatalogRefreshProduct = {
+  id?: number | string;
+  slug?: string;
+  name?: string;
+  name_en?: string | null;
+  image?: string;
+  image_url?: string;
+  price?: number;
+  stock?: number;
+  is_active?: boolean | number;
+  isActive?: boolean;
+  variants?: CatalogRefreshVariant[];
+};
 
 export const useCart = create<CartStore>()(
   persist(
@@ -174,7 +206,105 @@ export const useCart = create<CartStore>()(
       lineCount: () => get().items.length,
       subtotal: () => get().items.reduce((a, b) => a + estimatedUnitPrice(get().items, b) * b.qty, 0),
       forgetBulkTiers: (variantIds) => set((s) => ({ items: s.items.map((i) => (i.variantId !== undefined && variantIds.includes(i.variantId) && i.bulkTiers !== undefined ? { ...i, bulkTiers: undefined } : i)) })),
+      refreshFromApi: async () => {
+        if (typeof fetch !== "function") return;
+        const current = get().items;
+        if (current.length === 0) return;
+        const now = Date.now();
+        if (now - lastCartRefreshAt < 15_000) return;
+        lastCartRefreshAt = now;
+        const slugs = Array.from(new Set(current.map((item) => item.slug).filter((slug): slug is string => Boolean(slug))));
+        if (slugs.length === 0) return;
+        const updates = new Map<string, CatalogRefreshProduct | null>();
+        await Promise.all(
+          slugs.map(async (slug) => {
+            try {
+              const res = await fetch(`/api/catalog?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
+              if (res.status === 404) {
+                updates.set(slug, null);
+                return;
+              }
+              if (!res.ok) return;
+              const payload = (await res.json().catch(() => null)) as { product?: CatalogRefreshProduct } | null;
+              if (payload?.product) updates.set(slug, payload.product);
+            } catch {
+              // Keep existing cart snapshot when network is offline.
+            }
+          }),
+        );
+        if (updates.size === 0) return;
+        set((s) => {
+          let changed = false;
+          const nextItems = s.items.map((item) => {
+            if (!updates.has(item.slug)) return item;
+            const prod = updates.get(item.slug);
+            if (!prod || prod.is_active === false || prod.is_active === 0 || prod.isActive === false) {
+              if (item.isActive === false && item.stock === 0) return item;
+              changed = true;
+              return { ...item, isActive: false, stock: 0 };
+            }
+            const basePatch: Partial<CartItem> = {
+              name: prod.name || item.name,
+              nameEn: prod.name_en !== undefined ? (prod.name_en ?? undefined) : item.nameEn,
+              image: prod.image || prod.image_url || item.image,
+              isActive: true,
+            };
+            if (item.variantId !== undefined && Array.isArray(prod.variants)) {
+              const variant = prod.variants.find((v) => v.id === item.variantId);
+              if (!variant || variant.is_active === false || variant.is_active === 0) {
+                changed = true;
+                return { ...item, ...basePatch, isActive: false, stock: 0 };
+              }
+              const price = Number(variant.price);
+              const nextStock = variant.stock != null ? Number(variant.stock) : item.stock;
+              const nextInv = variant.inventory_available !== undefined ? variant.inventory_available : item.inventoryAvailable;
+              const nextMin = Math.max(1, Math.floor(Number(variant.min_qty ?? item.minQty ?? 1) || 1));
+              const nextMax = variant.max_qty !== undefined ? variant.max_qty : item.maxQty;
+              const nextMode = variant.fulfillment_mode ?? item.fulfillmentMode;
+              const nextTiers = usableBulkTiers(variant, Number.isFinite(price) ? price : item.price);
+              changed = true;
+              const updated: CartItem = {
+                ...item,
+                ...basePatch,
+                price: Number.isFinite(price) ? price : item.price,
+                stock: nextStock,
+                inventoryAvailable: nextInv,
+                minQty: nextMin,
+                maxQty: nextMax,
+                fulfillmentMode: nextMode,
+                buyerFieldKey: variant.buyer_field_key !== undefined ? variant.buyer_field_key : item.buyerFieldKey,
+                customBuyerFields: variant.custom_buyer_fields !== undefined ? variant.custom_buyer_fields : item.customBuyerFields,
+                pixelverifInput: variant.pixelverif_input !== undefined ? variant.pixelverif_input === true : item.pixelverifInput,
+                bulkTiers: nextTiers,
+              };
+              const eff = effectiveStockOf(updated);
+              const cap = Math.min(nextMax ?? WEB_MAX_QTY, nextMode === "unique" ? MAX_UNIQUE_UNITS_PER_ORDER : WEB_MAX_QTY);
+              const hi = eff === -1 ? cap : Math.min(cap, eff);
+              if (hi >= nextMin) {
+                updated.qty = Math.min(Math.max(nextMin, updated.qty), hi);
+              }
+              return updated;
+            }
+            const nextPrice = prod.price != null ? Number(prod.price) : item.price;
+            const nextStock = prod.stock != null ? Number(prod.stock) : item.stock;
+            changed = true;
+            return {
+              ...item,
+              ...basePatch,
+              price: Number.isFinite(nextPrice) ? nextPrice : item.price,
+              stock: nextStock,
+            };
+          });
+          return changed ? { items: nextItems } : s;
+        });
+      },
     }),
-    { name: "axvara-cart" }
+    {
+      name: "axvara-cart",
+      onRehydrateStorage: () => (state) => {
+        if (typeof window === "undefined" || !state || state.items.length === 0) return;
+        void state.refreshFromApi().catch(() => {});
+      },
+    }
   )
 );

@@ -7,6 +7,7 @@ import { isValidWaNumber } from "@/lib/order-contact";
 import { sendMessage } from "@/lib/telegram/api";
 import { minimalMenuKeyboard } from "@/lib/telegram/keyboards";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
+import { escapeHtml } from "@/lib/telegram/messages/format";
 import { paymentMethodNoticeMessage } from "@/lib/telegram/messages/purchase";
 import type { Payq1State } from "@/lib/telegram/payment-quote";
 import type { Locale } from "@/lib/i18n/locale";
@@ -40,8 +41,8 @@ export async function requestPayq1Contact(
   await sendMessage({
     chat_id: chatId,
     text: locale === "en"
-      ? `Reply with an active WhatsApp number (international format e.g. <code>+60123456789</code> / <code>+6281234567890</code> or <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`
-      : `Balas nomor WhatsApp aktif (format internasional mis. <code>+6281234567890</code> / <code>+60123456789</code> atau <code>081234567890</code>). Email: <code>${email.replace(/</g, "&lt;")}</code>.`,
+      ? `Reply with an active WhatsApp number (international format e.g. <code>+60123456789</code> / <code>+6281234567890</code> or <code>081234567890</code>). Email: <code>${escapeHtml(email)}</code>.`
+      : `Balas nomor WhatsApp aktif (format internasional mis. <code>+6281234567890</code> / <code>+60123456789</code> atau <code>081234567890</code>). Email: <code>${escapeHtml(email)}</code>.`,
     parse_mode: "HTML",
   });
   void messageId;

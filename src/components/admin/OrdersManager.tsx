@@ -49,7 +49,7 @@ const statusLabels: Record<string, string> = { pending: "Pending", lunas: "Lunas
 function methodLabel(method: string) {
   if (/^nowpayments:/i.test(method)) return `Crypto · ${method.split(":")[1].toUpperCase().replace("USDTBSC", "USDT BSC")}`;
   if (/^sekalipay_gateway:/i.test(method)) return `Gateway · ${method.split(":")[1].toUpperCase()}`;
-  return ({ qris: "QRIS", manual: "Transfer manual", seabank: "SeaBank", ewallet: "E-wallet" } as Record<string, string>)[method.toLowerCase()] || method.toUpperCase();
+  return ({ wallet: "Saldo AXVARA", qris: "QRIS", manual: "Transfer manual", seabank: "SeaBank", ewallet: "E-wallet" } as Record<string, string>)[method.toLowerCase()] || method.toUpperCase();
 }
 function StatusBadge({ status }: { status: string }) {
   return <Badge variant={status === "lunas" ? "success" : status === "pending" ? "warning" : status === "dibatalkan" ? "destructive" : "secondary"}>{statusLabels[status] || status}</Badge>;

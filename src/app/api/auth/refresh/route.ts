@@ -26,11 +26,7 @@ export async function POST(req: NextRequest) {
 
   const isHttps = isSecureForRequest(req);
   const freshIdle = await createIdleToken(check.payload.sid);
-  const res = NextResponse.json({ ok: true });
+  const res = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
   res.headers.set("Set-Cookie", cookieForIdle(freshIdle, isHttps));
   return res;
-}
-
-export async function GET(req: NextRequest) {
-  return POST(req);
 }

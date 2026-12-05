@@ -87,9 +87,15 @@ export default function ConsoleSecurityView({
   const [pinUpdated, setPinUpdated] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
 
-  // PIN reset ("Lupa PIN") state
+  // PIN reset ("Lupa PIN") state with email OTP step-up
   const [resetSheetOpen, setResetSheetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetOtp, setResetOtp] = useState("");
+  const [resetChallengeToken, setResetChallengeToken] = useState("");
+  const [resetOtpSent, setResetOtpSent] = useState(false);
+  const [resetOtpInfo, setResetOtpInfo] = useState("");
+  const [resetOtpBusy, setResetOtpBusy] = useState(false);
+  const [resetOtpCooldown, setResetOtpCooldown] = useState(0);
   const [resetPinVal, setResetPinVal] = useState("");
   const [resetPinConfirm, setResetPinConfirm] = useState("");
   const [resetError, setResetError] = useState("");
@@ -156,6 +162,14 @@ export default function ConsoleSecurityView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adapter]);
 
+  useEffect(() => {
+    if (resetOtpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetOtpCooldown]);
+
   const closePinSheet = () => {
     setPinSheetOpen(false);
     setCurrentPin("");
@@ -167,6 +181,11 @@ export default function ConsoleSecurityView({
   const closeResetSheet = () => {
     setResetSheetOpen(false);
     setResetEmail("");
+    setResetOtp("");
+    setResetChallengeToken("");
+    setResetOtpSent(false);
+    setResetOtpInfo("");
+    setResetOtpCooldown(0);
     setResetPinVal("");
     setResetPinConfirm("");
     setResetError("");
@@ -241,7 +260,62 @@ export default function ConsoleSecurityView({
     }
   };
 
+  const requestResetOtp = async () => {
+    if (resetOtpBusy || resetOtpCooldown > 0) return;
+    if (!adapter.requestPinResetOtp) {
+      setResetError(t("Layanan pengiriman OTP belum tersedia saat ini.", "OTP delivery service is currently unavailable."));
+      return;
+    }
+    setResetOtpBusy(true);
+    setResetError("");
+    setResetOtpInfo("");
+    try {
+      const result = await adapter.requestPinResetOtp();
+      if (result.kind === "ok") {
+        setResetChallengeToken(result.challengeToken);
+        setResetOtpSent(true);
+        setResetOtpCooldown(Math.max(1, Math.round(result.cooldownSeconds)));
+        const mins = Math.max(1, Math.round(result.expiresInSeconds / 60));
+        setResetOtpInfo(
+          t(
+            `Kode OTP 6 digit telah dikirim ke ${userEmail || "email akun Anda"}. Berlaku ${mins} menit.`,
+            `A 6-digit OTP code has been sent to ${userEmail || "your account email"}. Valid for ${mins} minutes.`,
+          ),
+        );
+        toast.success(t("Kode OTP terkirim ke email akun.", "OTP code sent to your account email."));
+      } else if (result.kind === "unavailable") {
+        setResetError(t("Layanan akun atau email sedang tidak tersedia. Coba sebentar lagi.", "Account or email service is unavailable. Try again shortly."));
+      } else if (result.reason === "cooldown" || result.reason === "rate_limited" || result.reason === "locked") {
+        if (result.retryAfterSeconds && result.retryAfterSeconds > 0) {
+          setResetOtpCooldown(Math.round(result.retryAfterSeconds));
+        }
+        setResetError(
+          result.message ||
+            t("Tunggu sebentar sebelum meminta kode OTP baru.", "Please wait before requesting a new OTP code."),
+        );
+      } else if (result.reason === "reauth_required" || result.reason === "step_up_failed") {
+        setResetError(
+          t("Verifikasi sesi gagal. Silakan masuk ulang lalu coba reset PIN kembali.", "Session verification failed. Please sign in again before resetting your PIN."),
+        );
+      } else {
+        setResetError(
+          result.message || t("Gagal mengirim kode OTP ke email. Coba lagi.", "Could not send OTP code to email. Please try again."),
+        );
+      }
+    } finally {
+      setResetOtpBusy(false);
+    }
+  };
+
   const submitResetPin = async () => {
+    if (!resetChallengeToken) {
+      setResetError(t("Kirim kode OTP ke email akun terlebih dahulu.", "Send the OTP code to your account email first."));
+      return;
+    }
+    if (!/^\d{6}$/.test(resetOtp)) {
+      setResetError(t("Masukkan kode OTP 6 angka dari email Anda.", "Enter the 6-digit OTP code from your email."));
+      return;
+    }
     if (!resetEmail.trim()) {
       setResetError(t("Ketik email akun Anda untuk konfirmasi.", "Enter your account email to confirm."));
       return;
@@ -257,7 +331,7 @@ export default function ConsoleSecurityView({
     setResetBusy(true);
     setResetError("");
     try {
-      const result = await adapter.resetPin(resetPinVal, resetEmail.trim());
+      const result = await adapter.resetPin(resetPinVal, resetEmail.trim(), resetOtp, resetChallengeToken);
       if (result.kind === "authenticated") {
         setHasPin(true);
         setPinUpdated(true);
@@ -268,6 +342,16 @@ export default function ConsoleSecurityView({
         setResetError(t("Layanan akun sedang tidak tersedia.", "Account service is unavailable."));
       } else if (result.reason === "email_mismatch") {
         setResetError(t("Email konfirmasi tidak cocok dengan email akun.", "Confirmation email does not match your account email."));
+      } else if (result.reason === "invalid_otp" || result.reason === "otp_invalid" || result.reason === "otp_mismatch") {
+        setResetError(t("Kode OTP 6 angka salah. Periksa email terbaru Anda.", "Invalid 6-digit OTP code. Check your latest email."));
+      } else if (result.reason === "otp_expired" || result.reason === "challenge_expired" || result.reason === "expired") {
+        setResetChallengeToken("");
+        setResetOtpSent(false);
+        setResetError(t("Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.", "OTP code has expired. Please request a new OTP code."));
+      } else if (result.reason === "cooldown" || result.reason === "locked" || result.reason === "rate_limited") {
+        setResetError(t("Terlalu banyak percobaan gagal. Tunggu beberapa menit sebelum mencoba lagi.", "Too many failed attempts. Wait a few minutes before trying again."));
+      } else if (result.reason === "reauth_required" || result.reason === "step_up_failed") {
+        setResetError(t("Verifikasi sesi tidak valid. Silakan masuk ulang lalu ulangi reset PIN.", "Session step-up verification failed. Please sign in again and retry."));
       } else {
         setResetError(
           result.message || t("Gunakan kombinasi 6 angka yang tidak lemah atau berurutan.", "Choose a strong 6-digit PIN."),
@@ -486,6 +570,11 @@ export default function ConsoleSecurityView({
                   type="button"
                   onClick={() => {
                     setResetEmail("");
+                    setResetOtp("");
+                    setResetChallengeToken("");
+                    setResetOtpSent(false);
+                    setResetOtpInfo("");
+                    setResetOtpCooldown(0);
                     setResetPinVal("");
                     setResetPinConfirm("");
                     setResetError("");
@@ -573,24 +662,27 @@ export default function ConsoleSecurityView({
           <PanelHeader
             id="notif-prefs-title"
             title={t("Preferensi notifikasi", "Notification preferences")}
-            desc={t("Pilih pembaruan yang dikirim ke email akun Anda.", "Choose which updates are sent to your account email.")}
+            desc={t(
+              "Pengaturan tersimpan di profil akun Anda untuk pemberitahuan via email. Notifikasi bot Telegram mengikuti status tautan Wallet Telegram.",
+              "Saved to your account profile for email notifications. Telegram bot notifications follow your linked Telegram Wallet status.",
+            )}
           />
           <ul className="divide-y divide-stone-200">
             {[
               {
                 key: "orders" as const,
                 title: t("Pesanan & pengiriman", "Orders & delivery"),
-                desc: t("Pembaruan status bayar, pengiriman kredensial, dan refund.", "Payment updates, credential delivery, and refunds."),
+                desc: t("Pembaruan status bayar, pengiriman kredensial, dan refund via email.", "Payment updates, credential delivery, and refunds by email."),
               },
               {
                 key: "topup" as const,
                 title: t("Top up & saldo", "Top-up & balances"),
-                desc: t("Konfirmasi top up masuk dan pemindahan Saldo Affiliate.", "Top-up confirmations and Affiliate Balance transfers."),
+                desc: t("Konfirmasi top up masuk dan pemindahan Saldo Affiliate via email.", "Top-up confirmations and Affiliate Balance transfers by email."),
               },
               {
                 key: "affiliate" as const,
                 title: t("Komisi affiliate", "Affiliate commissions"),
-                desc: t("Pemberitahuan saat komisi referral masuk.", "Alerts when referral commissions arrive."),
+                desc: t("Pemberitahuan saat komisi referral masuk ke akun via email.", "Alerts when referral commissions are credited by email."),
               },
             ].map((item) => (
               <li key={item.key} className="flex items-center justify-between gap-4 py-3 first:pt-0">
@@ -609,7 +701,7 @@ export default function ConsoleSecurityView({
                 />
               </li>
             ))}
-            <li className="flex items-center justify-between gap-4 py-3 last:pb-0">
+            <li className="flex items-center justify-between gap-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-stone-900">{t("Peringatan keamanan", "Security alerts")}</span>
@@ -618,10 +710,28 @@ export default function ConsoleSecurityView({
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-stone-500">
-                  {t("Selalu aktif untuk login perangkat baru dan perubahan keamanan akun.", "Always enabled for new device sign-ins and security updates.")}
+                  {t("Selalu aktif untuk login perangkat baru, OTP reset PIN, dan perubahan keamanan akun.", "Always enabled for new device sign-ins, PIN reset OTPs, and security updates.")}
                 </p>
               </div>
               <SwitchToggle id="notif-security" checked disabled label={t("Peringatan keamanan", "Security alerts")} />
+            </li>
+            <li className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-stone-900">{t("Kanal bot Telegram", "Telegram bot channel")}</span>
+                  <Badge tone={wallet?.linked ? "success" : "neutral"}>
+                    {wallet ? (wallet.linked ? t("Aktif di chat bot", "Active in bot chat") : t("Belum ditautkan", "Not linked")) : "—"}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  {wallet?.linked
+                    ? t("Pemberitahuan transaksi bot tetap dikirim langsung ke chat pribadi Telegram yang terhubung.", "Bot transaction notices are delivered directly to your linked private Telegram chat.")
+                    : t("Tautkan Wallet dari chat bot Telegram jika ingin menerima ringkasan transaksi di Telegram.", "Link your Wallet from the Telegram bot chat to receive transaction updates on Telegram.")}
+                </p>
+              </div>
+              <Link href="/akun/saldo" className="shrink-0 text-xs font-medium text-teal-800 underline">
+                {t("Kelola tautan", "Manage link")}
+              </Link>
             </li>
           </ul>
         </Panel>
@@ -706,21 +816,75 @@ export default function ConsoleSecurityView({
         onClose={closeResetSheet}
         title={t("Reset PIN Transaksi", "Reset Transaction PIN")}
         desc={t(
-          "Karena Anda sudah terautentikasi lewat Clerk, ketik ulang email akun untuk menyetel PIN baru.",
-          "Since your session is verified via Clerk, confirm your account email to set a new PIN.",
+          "Kirim kode OTP 6 digit ke email akun Anda, lalu konfirmasi email dan atur PIN 6 angka yang baru.",
+          "Send a 6-digit OTP code to your account email, then confirm your email and set a new 6-digit PIN.",
         )}
         footer={
           <>
             <button type="button" onClick={closeResetSheet} className="cx-order-secondary cursor-pointer">
               {t("Batal", "Cancel")}
             </button>
-            <button type="button" disabled={resetBusy} onClick={() => void submitResetPin()} className="cx-order-action cx-primary cursor-pointer">
+            <button
+              type="button"
+              disabled={resetBusy || !resetChallengeToken}
+              onClick={() => void submitResetPin()}
+              className="cx-order-action cx-primary cursor-pointer disabled:opacity-50"
+            >
               {resetBusy ? t("Mereset…", "Resetting…") : t("Reset PIN", "Reset PIN")}
             </button>
           </>
         }
       >
         <div className="space-y-4">
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-stone-900">
+                  {t("1. Verifikasi OTP Email", "1. Email OTP Verification")}
+                </p>
+                <p className="truncate text-[11px] text-stone-600">
+                  {userEmail || t("Email akun terdaftar", "Registered account email")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={resetOtpBusy || resetOtpCooldown > 0}
+                onClick={() => void requestResetOtp()}
+                className="min-h-9 shrink-0 cursor-pointer rounded-lg border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-900 hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {resetOtpBusy
+                  ? t("Mengirim…", "Sending…")
+                  : resetOtpCooldown > 0
+                    ? t(`Kirim ulang (${resetOtpCooldown} dtk)`, `Resend (${resetOtpCooldown}s)`)
+                    : resetOtpSent
+                      ? t("Kirim Ulang OTP", "Resend OTP")
+                      : t("Kirim Kode OTP ke Email", "Send OTP Code to Email")}
+              </button>
+            </div>
+            {resetOtpInfo && (
+              <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                {resetOtpInfo}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="reset-pin-otp" className="mb-1.5 block text-xs font-medium text-stone-900">
+              {t("Kode OTP email (6 angka)", "Email OTP code (6 digits)")}
+            </label>
+            <input
+              id="reset-pin-otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="000000"
+              value={resetOtp}
+              onChange={(e) => { setResetOtp(e.target.value.replace(/\D/g, "")); setResetError(""); }}
+              className={`${inputCls} cx-num text-center font-mono tracking-[0.35em]`}
+            />
+          </div>
+
           <div>
             <label htmlFor="reset-pin-email" className="mb-1.5 block text-xs font-medium text-stone-900">
               {t("Konfirmasi email akun", "Confirm account email")}

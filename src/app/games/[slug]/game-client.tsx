@@ -102,6 +102,8 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
   const userPickedMethod = useRef(false);
   const [quote, setQuote] = useState<{ token: string; total: number; options: PayOption[]; key: string; expires: number } | null>(null);
   const [method, setMethod] = useState<string | null>(null);
+  const preferredMethodRef = useRef<string | null>(null);
+  const [methodNotice, setMethodNotice] = useState<string | null>(null);
   const [retry, setRetry] = useState(0); const [busy, setBusy] = useState(false);
   const [failedMethod, setFailedMethod] = useState<{ key: string; id: string } | null>(null);
   const [quoteBusy, setQuoteBusy] = useState(false); const [error, setError] = useState("");
@@ -149,14 +151,21 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
     const crossHost = isCrossSubdomainHost();
     if (!memberWallet) {
       const returnTarget = `/games/${game.slug}`;
+      const crossReturn =
+        crossHost && typeof window !== "undefined"
+          ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+          : returnTarget;
       return {
         status: "guest",
-        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
+        loginHref: crossHost
+          ? buildBuyerPortalHref(`/masuk?redirect_url=${encodeURIComponent(crossReturn)}`)
+          : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`,
         crossHost,
       };
     }
     const required = quote?.total ?? selected?.price ?? 0;
-    if (required <= 0 || memberWallet.shopping < required) {
+    if (required <= 0) return null;
+    if (memberWallet.shopping < required) {
       return {
         status: "insufficient",
         balance: memberWallet.shopping,
@@ -210,7 +219,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
     });
     setNickname({ state: "idle" });
     setDescriptionExpanded(false);
-    setQuote(null); setMethod(null); setError("");
+    setQuote(null); setMethod(null); preferredMethodRef.current = null; setMethodNotice(null); setError("");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.buyer_sku_code]);
 
@@ -246,7 +255,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
 
   useEffect(() => {
     if (attempted.current) return;
-    setQuote(null); setMethod(null); setQuoteBusy(false);
+    setQuote(null); setQuoteBusy(false);
     if (!orderingOpen || !valid || !selected || !selected.available) return;
     const controller = new AbortController(); setQuoteBusy(true); setError("");
     const timer = setTimeout(async () => {
@@ -254,7 +263,40 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
         const res = await fetch("/api/games/quote", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ slug: game.slug, buyer_sku_code: selected.buyer_sku_code, fields: JSON.parse(valuesKey), ...(nickname.state === "ok" ? { nickname: nickname.value } : {}), locale }) });
         const data = await res.json(); const options = parsePayOptions(data.paymentMethods);
         if (!res.ok || typeof data.quote_token !== "string" || !Number.isSafeInteger(data.total) || data.total <= 0 || !options.length) throw new Error(data.message || data.error || t.quoteError);
-        if (!controller.signal.aborted) setQuote({ token: data.quote_token, total: data.total, options: options.map((p) => failedMethod?.key === quoteKey && p.id === failedMethod.id ? { ...p, available: false } : p), key: quoteKey, expires: Date.now() + 29 * 60_000 });
+        if (!controller.signal.aborted) {
+          const nextOptions = options.map((p) => failedMethod?.key === quoteKey && p.id === failedMethod.id ? { ...p, available: false } : p);
+          setQuote({ token: data.quote_token, total: data.total, options: nextOptions, key: quoteKey, expires: Date.now() + 29 * 60_000 });
+          const prev = preferredMethodRef.current;
+          if (prev === "wallet") {
+            const canWallet = Boolean(memberWallet && data.total > 0 && memberWallet.shopping >= data.total);
+            if (!canWallet) {
+              setMethod(null);
+              preferredMethodRef.current = null;
+              setMethodNotice(
+                locale === "en"
+                  ? "AXVARA Balance is not sufficient for this total. Choose another payment method."
+                  : "Saldo AXVARA tidak mencukupi untuk total ini. Pilih metode pembayaran lain.",
+              );
+            } else {
+              setMethod("wallet");
+              setMethodNotice(null);
+            }
+          } else if (prev) {
+            const stillAvailable = nextOptions.some((o) => o.id === prev && o.available);
+            if (stillAvailable) {
+              setMethod(prev);
+              setMethodNotice(null);
+            } else {
+              setMethod(null);
+              preferredMethodRef.current = null;
+              setMethodNotice(
+                locale === "en"
+                  ? "Your previously selected payment method is not available. Please choose another method."
+                  : "Metode pembayaran yang sebelumnya dipilih tidak tersedia. Pilih metode pembayaran lain.",
+              );
+            }
+          }
+        }
       } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t.quoteError); }
       finally { if (!controller.signal.aborted) setQuoteBusy(false); }
     }, 300);
@@ -330,9 +372,26 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
         : await fetch("/api/games/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ quote_token: payload.token, payment_method: payload.method, whatsapp: payload.wa, email: payload.email }) });
       const data = await res.json();
       if (!res.ok) {
-        if (res.status >= 500 && typeof data.code === "string" && /^AXG-\d{8}-[A-Z0-9]{8}$/.test(data.code)) { setRecoveryCode(data.code); rememberOrderContact(data.code, payload.email); }
-        if (res.status === 503 && data.error_code === "payment_method_unavailable") { attempted.current = null; setFailedMethod({ key: quoteKey, id: payload.method }); setQuote(null); setMethod(null); setRetry((n) => n + 1); }
-        else if (res.status < 500 && ![408, 429].includes(res.status)) { attempted.current = null; if (["quote_expired", "quote_stale"].includes(data.error_code ?? data.error ?? data.code)) { setQuote(null); setMethod(null); setRetry((n) => n + 1); } }
+        const hasOrderCode = typeof data.code === "string" && /^AXG-\d{8}-[A-Z0-9]{8}$/.test(data.code);
+        if (res.status >= 500 && hasOrderCode) { setRecoveryCode(data.code); rememberOrderContact(data.code, payload.email); }
+        if (res.status === 503 && data.error_code === "payment_method_unavailable") {
+          attempted.current = null;
+          setFailedMethod({ key: quoteKey, id: payload.method });
+          setQuote(null);
+          setMethod(null);
+          preferredMethodRef.current = null;
+          setRetry((n) => n + 1);
+        } else if ((res.status === 429 || res.status === 503) && !hasOrderCode) {
+          attempted.current = null;
+        } else if (res.status < 500 && res.status !== 408) {
+          attempted.current = null;
+          if (["quote_expired", "quote_stale"].includes(data.error_code ?? data.error ?? data.code)) {
+            setQuote(null);
+            setMethod(null);
+            preferredMethodRef.current = null;
+            setRetry((n) => n + 1);
+          }
+        }
         throw new Error(data.message || data.error || t.orderError);
       }
       if (typeof data.code !== "string" || !/^AXG-\d{8}-[A-Z0-9]{8}$/.test(data.code)) throw new Error(t.orderError);
@@ -377,7 +436,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
           <div role="radiogroup" aria-label={t.categories[category]} className="mt-2.5 grid grid-cols-2 gap-2.5 md:grid-cols-3">{items.map(({ p, iconSrc }) => <NominalCard locale={locale} key={p.buyer_sku_code} p={p} on={sku === p.buyer_sku_code && p.available} locked={!!attempted.current} category={category} iconSrc={iconSrc} priceText={p.price > 0 ? prices.text(p.price) : "—"} showType={activeType === "all"} t={t} onPick={pickSku} onPointer={notePointer} />)}</div>
         </div>)}
       </div></section>
-      <section id="game-payment" className={`${stepCard} scroll-mt-24`}><StepHeader n={3} title={t.payment} /><div className="px-4 py-4 sm:px-5">{quote ? <><PaymentMethodPicker options={quote.options} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; setMethod(id); }} locale={locale} disabled={!!attempted.current} wallet={walletSlot} /></> : quoteBusy ? <div role="status" aria-label={t.loading} className="space-y-3 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-white/5" /><div className="h-14 rounded-xl bg-white/5" /><span className="sr-only">{t.loading}</span></div> : <p className="text-sm text-white/60">{!orderingOpen ? t.previewPayment : t.paymentHint}</p>}</div></section>
+      <section id="game-payment" className={`${stepCard} scroll-mt-24`}><StepHeader n={3} title={t.payment} /><div className="px-4 py-4 sm:px-5">{quote ? <><PaymentMethodPicker options={quote.options} selectedId={method} onSelect={(id) => { userPickedMethod.current = true; preferredMethodRef.current = id; setMethodNotice(null); setMethod(id); }} locale={locale} disabled={!!attempted.current} wallet={walletSlot} notice={methodNotice} /></> : quoteBusy ? <div role="status" aria-label={t.loading} className="space-y-3 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-white/5" /><div className="h-14 rounded-xl bg-white/5" /><span className="sr-only">{t.loading}</span></div> : <p className="text-sm text-white/60">{!orderingOpen ? t.previewPayment : t.paymentHint}</p>}</div></section>
       <section id="game-contact" className={stepCard}><StepHeader n={4} title={t.contact} /><div className="px-4 py-4 sm:px-5"><p className="text-xs text-white/55">{t.contactHint}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-white/70">{t.whatsappLabel}<input type="tel" autoComplete="tel" placeholder={locale === "en" ? "+60 / +62 / 08…" : "08… / +62 / +60…"} disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={wa} onChange={(e) => setWa(e.target.value)} /></label><label className="text-xs font-medium text-white/70">{t.emailLabel}<input type="email" autoComplete="email" disabled={!!attempted.current} className={`${inputClass} mt-1.5`} value={email} onChange={(e) => setEmail(e.target.value)} /></label></div></div></section>
       {error && <div role="alert" className="rounded-xl border border-[#EF4444]/30 p-4 text-sm text-white/80">{error}{!quote && !quoteBusy && <button type="button" onClick={() => { setError(""); setRetry((n) => n + 1); }} className={`ml-3 min-h-11 text-[#00E5FF] ${focus}`}>{t.retry}</button>}</div>}
       {recoveryCode && <Link href={`/games/pesanan/${recoveryCode}`} className="inline-flex min-h-11 items-center text-sm text-[#00E5FF]">{t.recoveryOrder} · {recoveryCode}</Link>}

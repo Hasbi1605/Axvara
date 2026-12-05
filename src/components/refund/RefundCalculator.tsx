@@ -23,6 +23,8 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
   const [estimate, setEstimate] = useState<Estimate>();
   const [activeShare, setActiveShare] = useState(false);
   const [share, setShare] = useState("");
+  const [walletCreditedAll, setWalletCreditedAll] = useState(false);
+  const [creditedItems, setCreditedItems] = useState<Record<number, number | true>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -31,14 +33,52 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
   const locale = admin ? "id" : estimateLocale ?? browserLocale;
   const en = locale === "en";
   const t = (id: string, english: string) => en ? english : id;
+  const resetAdminOrderState = useCallback(() => {
+    setEstimate(undefined);
+    setInvoice("");
+    setSelected([]);
+    setShare("");
+    setActiveShare(false);
+    setWalletCreditedAll(false);
+    setCreditedItems({});
+    setError("");
+    setNotice("");
+    setRevokeInvoice(null);
+  }, []);
   const adminRequest = useCallback(async (action: string, target: string, extra?: object) => {
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await requestRefund("/api/admin/refund", { action, code: target, ...extra });
+      const result = (await requestRefund("/api/admin/refund", { action, code: target, ...extra })) as Awaited<ReturnType<typeof requestRefund>> & {
+        walletCredited?: boolean | number[] | Record<string, boolean | number>;
+        creditedAmount?: number;
+        outcome?: string;
+        item?: number;
+      };
       if (result.estimate) {
         setEstimate(result.estimate); setInvoice(target);
         const eligible = result.estimate.lines.filter(line => line.amount != null);
-        if (action === "lookup") setSelected(eligible.filter(line => eligible.length === 1 || line.claim != null).map(line => line.id));
+        if (action === "lookup") {
+          setSelected(eligible.filter(line => eligible.length === 1 || line.claim != null).map(line => line.id));
+          const nextCredited: Record<number, number | true> = {};
+          for (const line of result.estimate.lines) {
+            if ((line as { walletCredited?: boolean }).walletCredited === true) {
+              nextCredited[line.id] = line.amount ?? true;
+            }
+          }
+          if (Array.isArray(result.walletCredited)) {
+            for (const id of result.walletCredited) nextCredited[id] = true;
+            setWalletCreditedAll(false);
+          } else if (result.walletCredited && typeof result.walletCredited === "object") {
+            for (const [k, v] of Object.entries(result.walletCredited)) {
+              const id = Number(k);
+              if (Number.isInteger(id) && v) nextCredited[id] = typeof v === "number" ? v : true;
+            }
+            setWalletCreditedAll(false);
+          } else {
+            setWalletCreditedAll(result.walletCredited === true);
+          }
+          setCreditedItems(nextCredited);
+        }
         if (action === "claim" && typeof (extra as { item?: number })?.item === "number") {
           const id = (extra as { item: number }).item;
           setSelected(ids => ids.includes(id) ? ids : [...ids, id]);
@@ -48,8 +88,15 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
       if (result.token) setShare(`${window.location.origin}/kalkulator-refund/bagikan#s=${result.token}`);
       if (action === "revoke") { setShare(""); setNotice("Link dinonaktifkan."); }
       if (action === "credit_wallet") {
-        const credited = Number((result as { creditedAmount?: number }).creditedAmount ?? 0);
-        const replayed = (result as { outcome?: string }).outcome === "replayed";
+        const credited = Number(result.creditedAmount ?? 0);
+        const replayed = result.outcome === "replayed";
+        const itemId = typeof result.item === "number" ? result.item : (extra as { item?: number } | undefined)?.item;
+        if (typeof itemId === "number") {
+          setCreditedItems((prev) => ({ ...prev, [itemId]: credited > 0 ? credited : true }));
+        }
+        if (result.walletCredited === true && typeof itemId !== "number") {
+          setWalletCreditedAll(true);
+        }
         setNotice(replayed ? `Refund ${idr(credited)} sudah pernah dikreditkan ke Saldo Belanja.` : `Refund ${idr(credited)} berhasil dikreditkan ke Saldo Belanja pembeli.`);
       }
       return true;
@@ -61,6 +108,8 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
   }, []);
   useEffect(() => {
     if (admin) {
+      setCode(initialCode);
+      resetAdminOrderState();
       if (initialCode) void adminRequest("lookup", initialCode);
       return;
     }
@@ -69,7 +118,7 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
     loadHash();
     window.addEventListener("hashchange", loadHash);
     return () => window.removeEventListener("hashchange", loadHash);
-  }, [admin, initialCode, adminRequest, shared]);
+  }, [admin, initialCode, adminRequest, resetAdminOrderState, shared]);
   useEffect(() => {
     if (!shared) return;
     setEstimate(undefined);
@@ -91,7 +140,7 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
   const lookup = (event: FormEvent) => {
     event.preventDefault();
     const clean = code.trim().toUpperCase();
-    setEstimate(undefined); setInvoice(""); setShare(""); setActiveShare(false); setNotice("");
+    resetAdminOrderState();
     if (!MARKET_INVOICE.test(clean)) { setError("format"); return; }
     setCode(clean); void adminRequest("lookup", clean);
   };
@@ -129,12 +178,25 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
           <button className={`${refundButton} bg-cyan-300/15`} disabled={busy}><Search size={16} aria-hidden />Cek Invoice</button>
         </form>
         {estimate && <div key={invoice} className="mt-6 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
-          <RefundResult estimate={estimate} actions={line => <>
+          {(walletCreditedAll || Object.keys(creditedItems).length > 0) && (
+            <div role="status" className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-400/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200">
+              <span>✓</span>
+              <span>Refund sudah dikreditkan ke Saldo Belanja</span>
+            </div>
+          )}
+          <RefundResult estimate={estimate} actions={line => {
+            const lineCredited = walletCreditedAll || Boolean(creditedItems[line.id]);
+            const creditedAmt = typeof creditedItems[line.id] === "number" ? (creditedItems[line.id] as number) : line.amount;
+            return <>
             {line.amount != null && estimate.lines.filter(item => item.amount != null).length > 1 && <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-xs text-white/80">
               <input type="checkbox" aria-label={`Bagikan ${line.name}${line.unit == null ? "" : ` unit ${line.unit}`}`} className="h-4 w-4 accent-cyan-300" disabled={busy} checked={selected.includes(line.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, line.id] : ids.filter(id => id !== line.id))} /> Bagikan item ini
             </label>}
             {line.claim == null && line.start != null && ["ready", "ended", "warranty_ended"].includes(line.status) && <ClaimField disabled={busy} onSave={claim => adminRequest("claim", invoice, { item: line.id, claim })} />}
-            {line.claim != null && line.status === "ready" && line.amount != null && line.amount > 0 && (
+            {lineCredited ? (
+              <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/15 px-3 py-1 text-xs font-semibold text-emerald-200">
+                ✓ Dikreditkan ke Saldo Belanja{creditedAmt ? ` (${idr(creditedAmt)})` : ""}
+              </span>
+            ) : line.claim != null && line.status === "ready" && line.amount != null && line.amount > 0 ? (
               <button
                 type="button"
                 disabled={busy}
@@ -143,8 +205,9 @@ export function RefundCalculator({ admin = false, initialCode = "", shared = fal
               >
                 Kredit {idr(line.amount)} ke Saldo Belanja
               </button>
-            )}
-          </>} />
+            ) : null}
+          </>;
+          }} />
           {(estimate.lines.some(line => line.amount != null) || activeShare) && <div className="mt-5 flex flex-wrap gap-2">
             {estimate.lines.some(line => line.amount != null) && <button className={refundButton} disabled={busy || !selected.length} onClick={() => void adminRequest("share", invoice, { items: selected })}><Link2 size={16} aria-hidden />{activeShare ? "Ganti Link" : "Buat Link Bagikan"}</button>}
             {activeShare && <button className={refundButton} disabled={busy} onClick={() => setRevokeInvoice(invoice)}>Cabut Link</button>}

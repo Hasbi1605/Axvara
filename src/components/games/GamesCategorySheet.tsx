@@ -5,7 +5,7 @@
 // its rows are the game genres. Picking one filters the homepage catalog:
 // on the homepage through the `axvara:games-genre` CustomEvent, elsewhere by
 // navigating to `/games?genre=<slug>#games-catalog` (read by GamesHome).
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, Crosshair, Crown, LayoutGrid, Smile, Swords, Trophy, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { useModalA11y } from "@/hooks/useModalA11y";
@@ -34,6 +34,20 @@ export function GamesCategorySheet({ genres = GAMES_GENRES, onPick, onClose }: {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useModalA11y({ active: true, containerRef: panelRef, onClose, initialFocusRef: closeRef });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    if (mq.matches) {
+      onClose();
+      return;
+    }
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) onClose();
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [onClose]);
 
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 backdrop-blur-sm md:hidden" onClick={onClose}>

@@ -6,6 +6,7 @@ import { execRun, queryFirst } from "@/lib/db";
 import {
   ARTICLE_STATUSES,
   excerptFromMarkdown,
+  httpsSourceUrlSchema,
   isSafeMarkdown,
   normalizeArticle,
   publicArticle,
@@ -18,7 +19,7 @@ const patchSchema = z.object({
   title: z.string().trim().min(6).max(140).optional(),
   content: z.string().trim().min(50).max(50_000).optional(),
   cover_url: z.string().trim().max(600).nullable().optional(),
-  source_urls: z.array(z.string().url().max(600)).max(20).optional(),
+  source_urls: z.array(httpsSourceUrlSchema).max(20).optional(),
   status: z.enum(ARTICLE_STATUSES).optional(),
   scheduled_at: z.string().datetime().nullable().optional(),
 }).strict();

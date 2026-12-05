@@ -56,6 +56,22 @@ export function adminTelegramOrderCreatedMessage(params: {
   ].join("\n");
 }
 
+function formatTelegramAdminPaymentLabel(raw?: string): string {
+  const method = String(raw || "qris").trim();
+  const lower = method.toLowerCase();
+  if (!method || lower === "qris") return "QRIS dinamis";
+  if (lower === "wallet") return "Saldo AXVARA";
+  if (lower.startsWith("nowpayments:")) {
+    const coin = method.slice("nowpayments:".length).trim().toUpperCase();
+    return coin ? `Crypto (${coin})` : "Crypto";
+  }
+  if (lower.startsWith("sekalipay_gateway:")) {
+    const channel = method.slice("sekalipay_gateway:".length).trim().toUpperCase();
+    return channel ? `Gateway (${channel})` : "Gateway";
+  }
+  return method.toUpperCase();
+}
+
 export function adminTelegramOrderPaidMessage(params: {
   orderCode: string;
   productNames: string;
@@ -68,6 +84,8 @@ export function adminTelegramOrderPaidMessage(params: {
   delivery?: "instant" | "queued" | "manual";
   /** Email pembeli (2026-10-10, permintaan owner): wajib tampil agar admin bisa verifikasi order require-email. Kosong = "— tanpa email". */
   customerEmail?: string;
+  /** Metode pembayaran aktual order (wallet, qris, nowpayments:*, sekalipay_gateway:*). */
+  paymentMethod?: string;
 } & PaidStatus): string {
   const { orderCode, productNames, amount, customerName, telegramUser, customerWa } = params;
   const delivery = params.delivery ?? "manual";
@@ -94,7 +112,7 @@ export function adminTelegramOrderPaidMessage(params: {
       : delivery === "queued"
         ? "⏳ Made By Order — otomatis ke chat buyer saat selesai"
         : `📱 ${escapeHtml(truncate(wa, 30))}`,
-    `💳 QRIS dinamis`,
+    `💳 ${escapeHtml(formatTelegramAdminPaymentLabel(params.paymentMethod))}`,
     "",
     ...paidStatus(params),
   ].join("\n");

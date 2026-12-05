@@ -471,7 +471,12 @@ export async function sendTgHome(params: {
 }): Promise<void> {
   const photoUrl = tgBannerUrl("tg-welcome.jpg", TG_WELCOME_BANNER_VERSION);
   const caption = welcomeMessageLocalized(params.locale, params.firstName);
-  const linkedWallet = params.userId
+  const isPrivateOwner =
+    Number.isSafeInteger(params.chatId) &&
+    params.chatId > 0 &&
+    params.userId === params.chatId &&
+    (!params.sourceMeta?.chatType || params.sourceMeta.chatType === "private");
+  const linkedWallet = isPrivateOwner
     ? await (await import("@/lib/telegram/wallet-checkout"))
         .readLinkedTelegramBuyerWallet(String(params.userId))
         .catch(() => null)

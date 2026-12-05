@@ -141,7 +141,7 @@ export async function handleCallback(
   // + owned telegram_user_id before any DB read/write (private only).
   const ownerBound = new Set([
     "pay", "pm", "pmc", "pmb", "pmw", "pgo", "gconsent", "pmentry", "qinput", "epay", "eedit",
-    "cancel", "cancelok", "refresh", "order", "cred", "wainput", "qrenew",
+    "cancel", "cancelok", "refresh", "order", "cred", "wainput", "qrenew", "myorders", "mo",
     "gmv", "gmu", "gme", "pds", "pdl", "pdn", "pdni", "pdrf",
   ]);
   if (ownerBound.has(action)) {
@@ -409,8 +409,16 @@ export async function handleCallback(
         });
         break;
       }
-      const { readLinkedTelegramBuyerWallet } = await import("@/lib/telegram/wallet-checkout");
-      const linkedWallet = await readLinkedTelegramBuyerWallet(String(from.id)).catch(() => null);
+      const isPrivateOwner =
+        Number.isSafeInteger(chatId) &&
+        chatId > 0 &&
+        chatId === from.id &&
+        (!sourceMeta?.chatType || sourceMeta.chatType === "private");
+      const linkedWallet = isPrivateOwner
+        ? await (await import("@/lib/telegram/wallet-checkout"))
+            .readLinkedTelegramBuyerWallet(String(from.id))
+            .catch(() => null)
+        : null;
       await replaceWithText({
         chat_id: chatId, message_id: messageId,
         text: homeWelcome(homeCtx.locale, from.first_name),
@@ -504,7 +512,7 @@ export async function handleCallback(
 
     case "pmw": {
       const { handlePayWalletAction } = await import("@/lib/telegram/wallet-checkout");
-      await handlePayWalletAction(chatId, messageId, String(data), from, callbackId);
+      await handlePayWalletAction(chatId, messageId, String(data), from, callbackId, sourceMeta?.chatType);
       break;
     }
 

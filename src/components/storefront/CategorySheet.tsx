@@ -85,7 +85,7 @@ export function CategorySheet({ onClose }: { onClose: () => void }) {
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[480px] rounded-t-[24px] border border-white/10 p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)] animate-[fadeInUp_0.25s_var(--ease-apple)]"
+        className="max-h-[80dvh] w-full max-w-[480px] overflow-y-auto rounded-t-[24px] border border-white/10 p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)] animate-[fadeInUp_0.25s_var(--ease-apple)]"
         style={{ background: "#0B1025" }}
       >
         <div className="flex items-center justify-between gap-3">

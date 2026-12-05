@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
+import { AsyncConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Badge, Button, Card, Input, NativeSelect } from "./ui";
 import { formatRupiah } from "@/lib/utils";
 import { formatWibDateTime } from "@/lib/console/orders";
@@ -58,51 +59,98 @@ export function MembersManager() {
   const [reason, setReason] = useState<"admin_adjustment" | "refund" | "affiliate_commission">("admin_adjustment");
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    variant: "danger" | "default";
+    payload: Record<string, unknown>;
+    successMsg: string;
+    clearForm?: boolean;
+  } | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
+
+  const resetAdjustmentForm = useCallback(() => {
+    setWalletKind("shopping");
+    setDirection("credit");
+    setAmount("");
+    setReason("admin_adjustment");
+    setReference("");
+  }, []);
 
   const loadList = useCallback(async (search: string) => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
     setLoading(true);
     try {
       const qs = new URLSearchParams({ limit: "50" });
       if (search.trim()) qs.set("q", search.trim());
-      const res = await fetch(`/api/admin/members?${qs.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/members?${qs.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error("load_failed");
       const data = (await res.json()) as { members: MemberSummary[]; total: number };
+      if (controller.signal.aborted) return;
       setMembers(data.members ?? []);
       setTotal(data.total ?? 0);
     } catch {
-      toast.error("Gagal memuat daftar member.");
+      if (!controller.signal.aborted) toast.error("Gagal memuat daftar member.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [toast]);
 
   const loadDetail = useCallback(async (buyerId: string) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     setDetailLoading(true);
     try {
-      const res = await fetch(`/api/admin/members?buyerId=${encodeURIComponent(buyerId)}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/members?buyerId=${encodeURIComponent(buyerId)}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error("detail_failed");
       const data = (await res.json()) as { member: MemberDetail; ledger: LedgerRow[] };
+      if (controller.signal.aborted) return;
       setDetail(data.member);
       setLedger(data.ledger ?? []);
     } catch {
-      toast.error("Gagal memuat detail member.");
+      if (!controller.signal.aborted) toast.error("Gagal memuat detail member.");
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted) setDetailLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadList(q), q ? 250 : 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      listAbortRef.current?.abort();
+    };
   }, [q, loadList]);
 
   useEffect(() => {
-    if (selectedId) void loadDetail(selectedId);
-    else {
+    resetAdjustmentForm();
+    setPendingConfirm(null);
+    if (selectedId) {
+      setDetail(null);
+      setLedger([]);
+      void loadDetail(selectedId);
+    } else {
+      detailAbortRef.current?.abort();
       setDetail(null);
       setLedger([]);
     }
-  }, [selectedId, loadDetail]);
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, [selectedId, loadDetail, resetAdjustmentForm]);
 
   const runAction = async (payload: Record<string, unknown>, successMsg: string) => {
     setBusy(true);
@@ -114,30 +162,37 @@ export function MembersManager() {
       });
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       if (!res.ok) {
-        toast.error(data?.error || "Aksi gagal dijalankan.");
-        return false;
+        const msg = data?.error || "Aksi gagal dijalankan.";
+        toast.error(msg);
+        throw new Error(msg);
       }
       toast.success(successMsg);
       if (selectedId) await loadDetail(selectedId);
       await loadList(q);
-      return true;
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message) throw err;
       toast.error("Koneksi gagal.");
-      return false;
+      throw new Error("Koneksi gagal.");
     } finally {
       setBusy(false);
     }
   };
 
-  const submitAdjustment = async () => {
+  const requestAdjustmentConfirm = () => {
     if (!detail) return;
     const numeric = Math.floor(Number(amount.replace(/\D/g, "")));
     if (!Number.isSafeInteger(numeric) || numeric < 1) {
       toast.error("Masukkan nominal bulat positif.");
       return;
     }
-    const ok = await runAction(
-      {
+    const kindLabel = walletKind === "shopping" ? "Saldo Belanja" : "Saldo Affiliate";
+    const dirLabel = direction === "credit" ? "kredit (+)" : "debit (−)";
+    setPendingConfirm({
+      title: `Konfirmasi ${dirLabel} ${kindLabel}`,
+      description: `Terapkan ${dirLabel} sebesar ${formatRupiah(numeric)} pada ${kindLabel} milik ${detail.name} (${detail.email})? Aksi ini tercatat di ledger audit.`,
+      confirmLabel: direction === "debit" ? "Ya, kurangi saldo" : "Ya, tambah saldo",
+      variant: direction === "debit" ? "danger" : "default",
+      payload: {
         action: "adjust_wallet",
         buyerId: detail.id,
         walletKind,
@@ -147,12 +202,9 @@ export function MembersManager() {
         ...(reference.trim() ? { reference: reference.trim() } : {}),
         idempotencyKey: `${detail.id}:${Date.now()}:${crypto.randomUUID().slice(0, 8)}`,
       },
-      `Mutasi ${direction === "credit" ? "kredit" : "debit"} ${formatRupiah(numeric)} berhasil.`,
-    );
-    if (ok) {
-      setAmount("");
-      setReference("");
-    }
+      successMsg: `Mutasi ${direction === "credit" ? "kredit" : "debit"} ${formatRupiah(numeric)} berhasil.`,
+      clearForm: true,
+    });
   };
 
   return (
@@ -238,8 +290,21 @@ export function MembersManager() {
           ) : (
             <div className="space-y-4">
               <div className="border-b border-admin-border pb-3">
-                <h3 className="text-sm font-semibold text-admin-fg">{detail.name}</h3>
-                <p className="text-xs text-admin-muted">{detail.email}</p>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-admin-fg">{detail.name}</h3>
+                    <p className="text-xs text-admin-muted">{detail.email}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSelectedId(null)}
+                    className="h-7 shrink-0 px-2 text-[11px]"
+                  >
+                    Tutup
+                  </Button>
+                </div>
                 <p className="mt-1 font-mono text-[11px] text-admin-muted">
                   ID: {detail.id} · Ref: {detail.referralCode}
                 </p>
@@ -262,7 +327,16 @@ export function MembersManager() {
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void runAction({ action: "reset_pin", buyerId: detail.id }, "PIN member berhasil direset.")}
+                    onClick={() =>
+                      setPendingConfirm({
+                        title: "Reset PIN Transaksi member?",
+                        description: `PIN Transaksi milik ${detail.name} (${detail.email}) akan dihapus dan kunci lockout dibuka. Member perlu membuat PIN baru di akunnya.`,
+                        confirmLabel: "Reset PIN",
+                        variant: "danger",
+                        payload: { action: "reset_pin", buyerId: detail.id },
+                        successMsg: "PIN member berhasil direset.",
+                      })
+                    }
                   >
                     Reset PIN{detail.pinLockedUntil ? " (Terkunci)" : ""}
                   </Button>
@@ -274,7 +348,16 @@ export function MembersManager() {
                     size="sm"
                     disabled={busy}
                     className="text-admin-warning"
-                    onClick={() => void runAction({ action: "unlink_telegram", buyerId: detail.id }, "Tautan Telegram dilepas.")}
+                    onClick={() =>
+                      setPendingConfirm({
+                        title: "Putus tautan Telegram member?",
+                        description: `Tautan Telegram ID ${detail.telegramUserId} dari akun ${detail.name} (${detail.email}) akan dilepas. Chat bot tidak lagi bisa mengakses saldo akun web ini.`,
+                        confirmLabel: "Putus Telegram",
+                        variant: "danger",
+                        payload: { action: "unlink_telegram", buyerId: detail.id },
+                        successMsg: "Tautan Telegram dilepas.",
+                      })
+                    }
                   >
                     Putus Telegram ({detail.telegramUserId})
                   </Button>
@@ -326,7 +409,7 @@ export function MembersManager() {
                     placeholder="Referensi (opsional, mis. AXV-…)"
                     className="h-8 text-xs"
                   />
-                  <Button type="button" size="sm" disabled={busy} onClick={() => void submitAdjustment()} className="w-full">
+                  <Button type="button" size="sm" disabled={busy} onClick={requestAdjustmentConfirm} className="w-full">
                     {busy ? "Memproses…" : "Terapkan Mutasi Saldo"}
                   </Button>
                 </div>
@@ -363,6 +446,22 @@ export function MembersManager() {
           )}
         </Card>
       </div>
+      {pendingConfirm && (
+        <AsyncConfirmDialog
+          title={pendingConfirm.title}
+          description={pendingConfirm.description}
+          confirmLabel={pendingConfirm.confirmLabel}
+          variant={pendingConfirm.variant}
+          onClose={() => setPendingConfirm(null)}
+          onConfirm={async () => {
+            await runAction(pendingConfirm.payload, pendingConfirm.successMsg);
+            if (pendingConfirm.clearForm) {
+              setAmount("");
+              setReference("");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -37,6 +37,7 @@ function PortalLink({
   className,
   onClick,
   ariaLabel,
+  role,
   children,
 }: {
   href: string;
@@ -44,11 +45,12 @@ function PortalLink({
   className?: string;
   onClick?: () => void;
   ariaLabel?: string;
+  role?: string;
   children: React.ReactNode;
 }) {
   const targetHref = crossHost ? buildBuyerPortalHref(href) : href;
   return (
-    <a href={targetHref} className={className} onClick={onClick} aria-label={ariaLabel}>
+    <a href={targetHref} className={className} onClick={onClick} aria-label={ariaLabel} role={role}>
       {children}
     </a>
   );
@@ -98,9 +100,13 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   if (!enabled) return null;
 
   const crossHost = mounted && isCrossSubdomainHost();
-  const returnTarget = safeBuyerRedirectPath(pathname);
+  const currentSearch = mounted && typeof window !== "undefined" ? window.location.search : "";
+  const returnTarget =
+    crossHost && typeof window !== "undefined"
+      ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+      : safeBuyerRedirectPath(`${pathname}${currentSearch}`);
   const loginHref =
-    crossHost || returnTarget === "/akun"
+    returnTarget === "/akun"
       ? "/masuk"
       : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`;
 
@@ -189,6 +195,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
             <PortalLink
               href="/akun/topup"
               crossHost={crossHost}
+              role="menuitem"
               onClick={() => setOpen(false)}
               className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#00E5FF]/35 bg-[#00E5FF]/12 px-2.5 text-xs font-semibold text-[#7DF3FF] transition hover:bg-[#00E5FF]/20 ${FOCUS}`}
             >
@@ -205,6 +212,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
                   key={item.href}
                   href={item.href}
                   crossHost={crossHost}
+                  role="menuitem"
                   onClick={() => setOpen(false)}
                   className={`flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-white/80 transition hover:bg-white/[0.07] hover:text-white ${FOCUS}`}
                 >

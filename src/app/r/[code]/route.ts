@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isSecureForRequest } from "@/lib/auth";
-import { buildReferralCookie, isBuyerAccountEnabled, sanitizeReferralCode } from "@/lib/buyer-account/config";
+import {
+  buildCanonicalBuyerUrl,
+  buildReferralCookie,
+  isBuyerAccountEnabled,
+  sanitizeReferralCode,
+} from "@/lib/buyer-account/config";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -14,9 +19,12 @@ export async function GET(
   }
   const { code } = await params;
   const clean = sanitizeReferralCode(code);
-  const target = new URL(req.url);
-  target.pathname = "/daftar";
-  target.search = clean ? `?ref=${encodeURIComponent(clean)}` : "";
+  const target = buildCanonicalBuyerUrl(
+    req,
+    "/daftar",
+    clean ? `?ref=${encodeURIComponent(clean)}` : "",
+    { forceApexInProd: true },
+  );
   const res = NextResponse.redirect(target, 307);
   res.headers.set("Cache-Control", "no-store");
   if (clean) {

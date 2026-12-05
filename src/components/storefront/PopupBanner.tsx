@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { bannerSettingsSchema, DEFAULT_BANNER_SETTINGS } from "@/lib/banner-config";
 import { usePathname } from "next/navigation";
-import { useModalA11y } from "@/hooks/useModalA11y";
+import { isAnyModalActive, useModalA11y } from "@/hooks/useModalA11y";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { catalogCopy } from "@/lib/i18n/catalog-copy";
 
@@ -198,7 +198,12 @@ export function PopupBanner() {
     const controller = new AbortController();
     let disposed = false;
     let openTimer: ReturnType<typeof setTimeout> | undefined;
+    let deferTimer: ReturnType<typeof setTimeout> | undefined;
     let imageTimer: ReturnType<typeof setTimeout> | undefined;
+    const hasActiveModal = () =>
+      isAnyModalActive() ||
+      (typeof document !== "undefined" &&
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')));
     // Defer the single request until after the home page's first paint.
     const fetchTimer = setTimeout(() => {
       fetch("/api/banners?active=1", { signal: controller.signal, cache: "no-store" })
@@ -227,6 +232,11 @@ export function PopupBanner() {
           openTimer = setTimeout(() => {
             const reveal = (ready = true) => {
               if (disposed || shownThisVisitRef.current) return;
+              if (hasActiveModal()) {
+                clearTimeout(deferTimer);
+                deferTimer = setTimeout(() => reveal(ready), 1500);
+                return;
+              }
               const current = eligible.filter(item => !isBannerHidden(item.id));
               if (!current.length) return;
               if (!ready) setImageFailed(failed => [...failed, eligible[0].id]);
@@ -241,7 +251,7 @@ export function PopupBanner() {
           }, nextSettings.delay_ms);
         }).catch(() => {});
     }, 0);
-    return () => { disposed = true; controller.abort(); clearTimeout(fetchTimer); clearTimeout(openTimer); clearTimeout(imageTimer); };
+    return () => { disposed = true; controller.abort(); clearTimeout(fetchTimer); clearTimeout(openTimer); clearTimeout(deferTimer); clearTimeout(imageTimer); };
   }, [isAdmin, isHome, cancelTransition, prepareImage]);
 
   useEffect(() => {

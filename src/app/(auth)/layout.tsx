@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function AuthLayout({ children }: { children: ReactNode }) {
   const [initialLocale, initialTheme] = await Promise.all([requestLocale(), requestConsoleTheme()]);
   return (
-    <BuyerClerkProvider>
+    <BuyerClerkProvider locale={initialLocale}>
       <AuthLayoutClient initialLocale={initialLocale} initialTheme={initialTheme}>{children}</AuthLayoutClient>
     </BuyerClerkProvider>
   );

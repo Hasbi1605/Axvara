@@ -564,6 +564,8 @@ details.ax-soldout-disclosure:not([open])::details-content {
 .console-root[data-theme="dark"] :is(.bg-white, .bg-white\/95, .bg-white\/80, .bg-white\/75) { background-color: var(--cx-panel); }
 .console-root[data-theme="dark"] :is(.bg-stone-50, thead) { background-color: #292a2b; }
 .console-root[data-theme="dark"] :is(.bg-stone-100, .bg-stone-200) { background-color: #38393b; }
+.console-root[data-theme="dark"] .bg-stone-900 { background-color: #e9e6df; color: #1a1917; }
+.console-root[data-theme="dark"] .border-stone-900 { border-color: #e9e6df; }
 .console-root[data-theme="dark"] :is(.cx-affiliate-surface, .bg-amber-50) { background: #272420; border-color: #463d31; }
 .console-root[data-theme="dark"] :is(.bg-emerald-50, .bg-teal-50) { background-color: #24382f; }
 .console-root[data-theme="dark"] .bg-rose-50 { background-color: #3a292e; }

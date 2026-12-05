@@ -1,4 +1,5 @@
 import { escapeHtml, escapeItemSummary, formatRupiah, truncate, formatSoldCountLabel, paymentLabels, fulfillmentLabels } from "./format";
+import { PAYMENT_LABELS_EN, FULFILLMENT_LABELS_EN } from "./status";
 import type { Locale } from "@/lib/i18n/locale";
 import { appLogoEmojiId } from "../app-logo-emoji";
 
@@ -227,16 +228,20 @@ export function myOrdersMessage(orders: TelegramOrderRow[], opts?: { locale?: Lo
     en ? "<b>My orders</b>" : "<b>Pesanan saya</b>",
     "",
   ];
+  const payDict = en ? PAYMENT_LABELS_EN : paymentLabels;
+  const fulfillDict = en ? FULFILLMENT_LABELS_EN : fulfillmentLabels;
   const recent = orders.slice(0, 10);
   const details = recent.map(order => [
     `<code>${escapeItemSummary(order.code, 120)}</code>`,
-    ...(order.payableAmount != null ? [`${en ? "Total" : "Total"}: ${formatRupiah(order.payableAmount)}`] : []),
-    `${en ? "Payment" : "Pembayaran"}: ${paymentLabels[order.paymentStatus] ?? (en ? "Unknown" : "Belum diketahui")}`,
-    ...(order.paymentStatus === "paid" ? [`${en ? "Delivery" : "Pengiriman"}: ${fulfillmentLabels[order.fulfillmentStatus] ?? (en ? "Unknown" : "Belum diketahui")}`] : []),
+    ...(order.payableAmount != null ? [`Total: ${formatRupiah(order.payableAmount)}`] : []),
+    `${en ? "Payment" : "Pembayaran"}: ${payDict[order.paymentStatus] ?? (en ? "Unknown" : "Belum diketahui")}`,
+    ...(order.paymentStatus === "paid" ? [`${en ? "Delivery" : "Pengiriman"}: ${fulfillDict[order.fulfillmentStatus] ?? (en ? "Unknown" : "Belum diketahui")}`] : []),
     "",
   ].join("\n"));
-  lines.slice(0, 10);
-  const summaryLimit = Math.floor((4096 - lines.join("\n").length - details.join("\n").length - recent.length * 10) / recent.length);
+  const summaryLimit = Math.max(
+    40,
+    Math.floor((4096 - lines.join("\n").length - details.join("\n").length - recent.length * 10) / recent.length),
+  );
   recent.forEach((order, i) => {
     lines.push(`${i + 1}. ${escapeItemSummary(order.productName, summaryLimit)}`);
     lines.push(details[i]);

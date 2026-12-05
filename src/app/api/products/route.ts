@@ -23,7 +23,18 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const params = new URL(req.url).searchParams;
-  if (params.get("active") !== "1") return readProducts(req);
+  const rawActive = params.get("active");
+  if (rawActive !== "1") {
+    const admin = await requireAdmin(req);
+    if (admin) return readProducts(req, true);
+    if (rawActive !== null || params.get("all") === "1") {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401, headers: { "Cache-Control": "private, no-store, max-age=0" } },
+      );
+    }
+    return readProducts(req, false);
+  }
   const slug = (params.get("slug") ?? "").trim().slice(0, 80);
   const key = new URLSearchParams({
     v: String(isVariantsReadEnabled()),
@@ -32,10 +43,10 @@ export async function GET(req: NextRequest) {
     slug,
   });
   const { cachePublicCatalog } = await import("@/lib/catalog-cache");
-  return cachePublicCatalog(`products:${key}`, slug ? 120 : 300, () => readProducts(req), "market");
+  return cachePublicCatalog(`products:${key}`, slug ? 120 : 300, () => readProducts(req, false), "market");
 }
 
-async function readProducts(req: NextRequest) {
+async function readProducts(req: NextRequest, adminVerified = false) {
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q")?.toLowerCase().trim() ?? "";
   const cat = searchParams.get("cat") ?? "";
@@ -43,10 +54,8 @@ async function readProducts(req: NextRequest) {
   const slug = searchParams.get("slug")?.trim() ?? "";
   // The explicit active=1 path is public and always returns the same safe
   // subset, so it can skip auth work and be cached independently.
-  const isPublicCatalog = active === "1";
-  const isAdminRequest = isPublicCatalog
-    ? false
-    : !!(await import("@/lib/auth").then((m) => m.requireAdmin(req).catch(() => null)));
+  const isPublicCatalog = active === "1" || !adminVerified;
+  const isAdminRequest = isPublicCatalog ? false : adminVerified;
   const variantCatalog = !isAdminRequest && isD1Mode() && isVariantsReadEnabled();
 
   // Stok kartu = varian yang BISA DIBELI (lihat catalog-availability): varian

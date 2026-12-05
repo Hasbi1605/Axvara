@@ -265,7 +265,7 @@ export function pickGamesSpotlight(games: readonly GamesPromoGame[], now = new D
 /** Games B — spotlight 1 game: kalimat pembuka + 3–4 nominal + info mulai dari. */
 export function gamesPromoB(game: GamesPromoGame | null, maxLen = TELEGRAM_MESSAGE_MAX_CHARS): string {
   if (!game || game.nominals.length === 0) return "";
-  const hook = SPOTLIGHT_HOOK[game.slug] ?? `Top up ${game.name} tinggal pilih nominal, masukkan ID, lalu bayar QRIS.`;
+  const hook = escapeHtml(SPOTLIGHT_HOOK[game.slug] ?? `Top up ${game.name} tinggal pilih nominal, masukkan ID, lalu bayar QRIS.`);
   const header = [
     gamesTitle(`GAME PILIHAN HARI INI: ${escapeHtml(game.name.toUpperCase())}`),
     SEPARATOR,

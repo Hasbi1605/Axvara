@@ -160,6 +160,13 @@ function setupMockDb() {
       delivery.set(key, { key, fingerprint: fp, target, payload, status: "sending", message_id: null });
       return { rows: [] };
     }
+    if (sql.includes("UPDATE axvara_wa_delivery SET status='queued'")) {
+      const existing = delivery.get(String(args[0]));
+      if (existing && existing.status === "sending") {
+        existing.status = "queued";
+      }
+      return { rows: [] };
+    }
     if (sql.includes("UPDATE axvara_wa_delivery SET status=")) {
       const [key, status, messageId, payload] = args as [string, string, string | null, string | null];
       const existing = delivery.get(key);
@@ -865,5 +872,132 @@ test("promo-bot 403 and 440 disconnects block immediately and deny pairing witho
       await app.close();
       db.restore();
     }
+  }
+});
+
+test("H-16 promo-bot: post-claim disconnect releases job to queued, /promo-bot/status stays non-blocking during send, and onMainBotNumberChanged recovers after conflict clears", async t => {
+  const db = setupMockDb();
+  const sockets: Array<ReturnType<typeof createFakeSocket>> = [];
+  const slotNow = new Date("2026-11-17T03:00:00Z"); // 10:00 WIB (morning)
+  t.mock.timers.enable({ apis: ["Date"], now: slotNow });
+  let mainBotNumber = OTHER_PHONE;
+  let disconnectDuringImageLoad = false;
+
+  const app = Fastify({ logger: false });
+  const controller = registerPromoBot(app, {
+    validGatewayToken: raw => raw === "secret-token",
+    getMainBotNumber: () => mainBotNumber,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    readVersion: async () => [2, 3000, 123456],
+    createSocket: (() => {
+      const fake = createFakeSocket(PROMO_PHONE);
+      sockets.push(fake);
+      return fake.socket as any;
+    }) as any,
+    authProvider: (async () => ({
+      state: { creds: {} as any, keys: {} as any },
+      saveCreds: async () => {},
+      clearAuth: async () => {},
+    })) as any,
+    loadImage: async () => {
+      if (disconnectDuringImageLoad) {
+        sockets.at(-1)?.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 428 } } } });
+      }
+      return Buffer.from([82, 73, 70, 70]);
+    },
+    sendTimeoutMs: 5_000,
+  });
+
+  try {
+    db.setRuntime({ phone: PROMO_PHONE, revision: "rev-h16" });
+    await controller.start();
+    const firstSock = sockets[0]!;
+    firstSock.setParticipating({
+      [GROUP_A]: { id: GROUP_A, subject: "Group A", announce: false, participants: [{ id: `${PROMO_PHONE}@s.whatsapp.net`, admin: null }] },
+    });
+    firstSock.ev.emit("connection.update", { connection: "open" });
+
+    // 1) Simulate disconnect occurring right during deliveryClaim -> job MUST be released to 'queued' and never sent!
+    const origConnect = pool.connect.bind(pool);
+    let dropOnClaim = true;
+    pool.connect = (async () => {
+      const client = await origConnect();
+      const origClientQuery = client.query.bind(client);
+      return {
+        ...client,
+        query: async (sql: string, args: unknown[] = []) => {
+          const out = await origClientQuery(sql as any, args as any);
+          if (dropOnClaim && sql.includes("INSERT INTO axvara_wa_delivery")) {
+            dropOnClaim = false;
+            firstSock.ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 428 } } } });
+          }
+          return out;
+        },
+      };
+    }) as any;
+
+    const key = `wa:promo2:2026-11-17:morning:${GROUP_A.replace("@g.us", "")}`;
+    const abortedRes = await app.inject({
+      method: "POST",
+      url: "/promo-bot/send-promo",
+      headers: { "x-gateway-token": "secret-token" },
+      payload: { target: GROUP_A, message: "Promo pagi!", idempotencyKey: key, botNumber: PROMO_PHONE, botRevision: "rev-h16" },
+    });
+    assert.equal(abortedRes.statusCode, 503);
+    assert.equal(abortedRes.json().reason, "whatsapp_not_connected");
+    assert.equal(db.delivery.get(key)?.status, "queued");
+    assert.equal(firstSock.calls.sendMessage.length, 0);
+
+    // 2) Reconnect & prove /promo-bot/status responds immediately while sendMessage is in-flight!
+    disconnectDuringImageLoad = false;
+    // Trigger conflict then clear conflict via onMainBotNumberChanged -> auto-restarts socket cleanly
+    mainBotNumber = PROMO_PHONE;
+    controller.onMainBotNumberChanged();
+    assert.equal(controller.health().blocked, true);
+
+    mainBotNumber = OTHER_PHONE;
+    controller.onMainBotNumberChanged();
+    await new Promise(r => setTimeout(r, 20));
+    const activeSock = sockets.at(-1)!;
+    activeSock.setParticipating({
+      [GROUP_A]: { id: GROUP_A, subject: "Group A", announce: false, participants: [{ id: `${PROMO_PHONE}@s.whatsapp.net`, admin: null }] },
+    });
+    activeSock.ev.emit("connection.update", { connection: "open" });
+    assert.equal(controller.health().connected, true);
+    assert.equal(controller.health().blocked, false);
+
+    db.control.get(PROMO_PHONE)!.next_send_at = new Date(0);
+    let resolveSend!: (val: any) => void;
+    activeSock.setSendImpl(() => new Promise(resolve => { resolveSend = resolve; }));
+
+    const sendPromise = app.inject({
+      method: "POST",
+      url: "/promo-bot/send-promo",
+      headers: { "x-gateway-token": "secret-token" },
+      payload: { target: GROUP_A, message: "Promo pagi!", idempotencyKey: key, botNumber: PROMO_PHONE, botRevision: "rev-h16" },
+    });
+    await new Promise(r => setTimeout(r, 15));
+
+    // While send-promo is still awaiting WA ACK, GET /promo-bot/status MUST resolve immediately!
+    const statusDuringSend = await app.inject({
+      method: "GET",
+      url: "/promo-bot/status",
+      headers: { "x-gateway-token": "secret-token" },
+    });
+    assert.equal(statusDuringSend.statusCode, 200);
+    assert.equal(statusDuringSend.json().connected, true);
+
+    resolveSend({
+      key: { id: "WA-PROMO-RECOVERED" },
+      message: proto.Message.fromObject({ imageMessage: { caption: "ok", mediaKey: Buffer.from([1, 2, 3]) } }),
+    });
+    const sendDone = await sendPromise;
+    assert.equal(sendDone.statusCode, 200);
+    assert.equal(db.delivery.get(key)?.status, "sent");
+  } finally {
+    t.mock.timers.reset();
+    await controller.stop();
+    await app.close();
+    db.restore();
   }
 });

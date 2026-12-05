@@ -21,6 +21,7 @@ import {
   reloadPromoBotIdentity,
   pool,
   deliveryClaim,
+  releaseUnsentDelivery,
   settleDelivery,
   pauseOutbound,
   requiresManualReconnect,
@@ -77,6 +78,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   let sock: WASocket | null = null;
   let isConnected = false;
   let blocked = false;
+  let blockedByMainConflict = false;
   let switching = false;
   let configurationFailed = false;
   let shuttingDown = false;
@@ -94,8 +96,26 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   let lastError: string | undefined;
 
   const promoMutex = new Mutex();
+  const promoSendMutex = new Mutex();
   const groupMetadataCache = new Map<string, { data: GroupMetadata; expiresAt: number }>();
   let participatingCache: { data: Record<string, GroupMetadata>; expiresAt: number } | null = null;
+
+  function applyMainConflictBlock(): void {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+    blocked = true;
+    blockedByMainConflict = true;
+    isConnected = false;
+    authNeedsRelink = false;
+    latestQr = false;
+    pairingCode = "";
+    pairingExpiresAt = 0;
+    groupMetadataCache.clear();
+    participatingCache = null;
+    lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+  }
 
   function toIsoOrNull(value: unknown): string | null {
     if (!value) return null;
@@ -138,13 +158,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   function startPromoWhatsApp(): Promise<void> {
     if (!PROMO_BOT_NUMBER || switching || shuttingDown) return Promise.resolve();
     if (PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
-      blocked = true;
-      isConnected = false;
-      lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = undefined;
-      }
+      applyMainConflictBlock();
       return Promise.resolve();
     }
     if (blocked) return Promise.resolve();
@@ -160,9 +174,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
     const phone = PROMO_BOT_NUMBER;
     if (!phone || switching || shuttingDown) return;
     if (phone === deps.getMainBotNumber()) {
-      blocked = true;
-      isConnected = false;
-      lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+      applyMainConflictBlock();
       await stopSocket();
       return;
     }
@@ -345,14 +357,8 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       };
     }
     if (PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = undefined;
-      }
-      blocked = true;
-      isConnected = false;
-      lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
-      if (sock) await stopSocket();
+      applyMainConflictBlock();
+      if (sock) void stopSocket();
     }
     const control = (
       await pool.query("SELECT paused_until,last_sent_at,last_ack_at FROM axvara_wa_control WHERE phone=$1", [PROMO_BOT_NUMBER])
@@ -369,13 +375,15 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
     };
   }
 
-  app.get("/promo-bot/status", async (request, reply) =>
-    promoMutex.runExclusive(async () => {
-      if (!deps.validGatewayToken(request.headers["x-gateway-token"])) return reply.status(401).send({ reason: "unauthorized" });
-      if (configurationFailed) await reloadPromoBotIdentity();
-      return buildPromoStatus();
-    }),
-  );
+  app.get("/promo-bot/status", async (request, reply) => {
+    if (!deps.validGatewayToken(request.headers["x-gateway-token"])) return reply.status(401).send({ reason: "unauthorized" });
+    if (configurationFailed && !switching && !promoMutex.isLocked()) {
+      await promoMutex.runExclusive(async () => {
+        if (configurationFailed && !switching) await reloadPromoBotIdentity();
+      });
+    }
+    return buildPromoStatus();
+  });
 
   app.post("/promo-bot/number", async (request, reply) =>
     promoMutex.runExclusive(async () => {
@@ -415,6 +423,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         authNeedsRelink = false;
         lastDisconnectAt = null;
         blocked = false;
+        blockedByMainConflict = false;
         configurationFailed = false;
         lastError = undefined;
         switching = false;
@@ -427,6 +436,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           return reply.status(409).send({ reason });
         }
         blocked = true;
+        blockedByMainConflict = false;
         configurationFailed = true;
         lastError = reason || "Tidak dapat mengganti nomor promo bot.";
         await stopSocket();
@@ -451,11 +461,11 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         await reloadPromoBotIdentity();
         if (!matchesConfiguredIdentity(body)) return reply.status(409).send({ reason: "bot_configuration_changed" });
         if (PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
-          blocked = true;
-          lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+          applyMainConflictBlock();
           return reply.status(409).send({ reason: "same_as_notification_bot" });
         }
         blocked = false;
+        blockedByMainConflict = false;
         configurationFailed = false;
         latestQr = false;
         consecutive500 = 0;
@@ -465,8 +475,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       }
       const phone = PROMO_BOT_NUMBER!;
       if (phone === deps.getMainBotNumber()) {
-        blocked = true;
-        lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+        applyMainConflictBlock();
         return reply.status(409).send({ reason: "same_as_notification_bot" });
       }
       if (isConnected) return { connected: true, ...promoBotIdentity() };
@@ -542,7 +551,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
   );
 
   app.post("/promo-bot/send-promo", async (request, reply) =>
-    promoMutex.runExclusive(async () => {
+    promoSendMutex.runExclusive(async () => {
       if (!deps.validGatewayToken(request.headers["x-gateway-token"])) {
         return reply.status(401).send({ status: false, reason: "unauthorized" });
       }
@@ -569,7 +578,7 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       if (!currentPromoBotKey(body.idempotencyKey)) {
         return reply.status(410).send({ status: false, reason: "promo_expired" });
       }
-      if (!sock || !isConnected || blocked || PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
+      if (!sock || !isConnected || blocked || switching || shuttingDown || PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
         return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
       }
 
@@ -577,6 +586,19 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       const message = body.message;
       const key = body.idempotencyKey;
       const phone = PROMO_BOT_NUMBER!;
+      const sessionSocket = sock;
+      const sessionActive = () =>
+        Boolean(
+          sock &&
+          sock === sessionSocket &&
+          isConnected &&
+          !blocked &&
+          !switching &&
+          !shuttingDown &&
+          PROMO_BOT_NUMBER === phone &&
+          PROMO_BOT_NUMBER !== deps.getMainBotNumber() &&
+          matchesConfiguredIdentity(body),
+        );
 
       try {
         let meta: GroupMetadata | undefined;
@@ -587,14 +609,17 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           meta = participatingCache.data[target];
         } else {
           try {
-            meta = await sock.groupMetadata(target);
-            if (meta) groupMetadataCache.set(target, { data: meta, expiresAt: Date.now() + GROUP_METADATA_TTL_MS });
+            meta = await sessionSocket.groupMetadata(target);
+            if (meta && sessionActive()) groupMetadataCache.set(target, { data: meta, expiresAt: Date.now() + GROUP_METADATA_TTL_MS });
           } catch {
-            if (!isConnected) return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+            if (!sessionActive()) return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
             meta = undefined;
           }
         }
-        if (!meta || !groupAllowsBotSend(meta, sock.user?.lid, phone)) {
+        if (!sessionActive()) {
+          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+        }
+        if (!meta || !groupAllowsBotSend(meta, sessionSocket.user?.lid, phone)) {
           return reply.status(409).send({ status: false, reason: "promo_group_not_allowed" });
         }
 
@@ -607,6 +632,12 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
         if (!currentPromoBotKey(key)) {
           return reply.status(410).send({ status: false, reason: "promo_expired" });
         }
+        if (!matchesConfiguredIdentity(body)) {
+          return reply.status(409).send({ status: false, reason: "bot_configuration_changed" });
+        }
+        if (!sessionActive()) {
+          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+        }
 
         const content = notificationContent(message, "promo");
         const claim = await deliveryClaim(key, target, JSON.stringify(content), phone);
@@ -617,9 +648,29 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
             .send({ status: false, ...claim });
         }
 
-        const current = sock;
+        // Re-check session, identity, and slot AFTER DB claim before dispatching WA send.
+        if (!currentPromoBotKey(key)) {
+          await releaseUnsentDelivery(key);
+          return reply.status(410).send({ status: false, reason: "promo_expired" });
+        }
+        if (!matchesConfiguredIdentity(body)) {
+          await releaseUnsentDelivery(key);
+          return reply.status(409).send({ status: false, reason: "bot_configuration_changed" });
+        }
+        if (!sessionActive()) {
+          await releaseUnsentDelivery(key);
+          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+        }
+
+        const current = sessionSocket;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const send = current.sendMessage(target, { image, caption: message });
+        let send: Promise<WAMessage | undefined>;
+        try {
+          send = current.sendMessage(target, { image, caption: message });
+        } catch {
+          await releaseUnsentDelivery(key);
+          return reply.status(503).send({ status: false, reason: "whatsapp_not_connected" });
+        }
         const settle = (result: WAMessage | undefined) =>
           settleDelivery(key, result?.key?.id || undefined, phone, result?.message ? JSON.stringify(result.message) : undefined);
         void send.then(settle).catch(() => {});
@@ -640,11 +691,13 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
           await pauseOutbound(isRestriction(error) ? 24 * 60 : 15, phone);
           if (isRestriction(error)) {
             blocked = true;
+            blockedByMainConflict = false;
             lastError = "Sesi promo dibatasi atau terputus saat mengirim.";
             void current.end(undefined);
           }
           if (error instanceof Error && error.message === "send_timeout") {
             blocked = true;
+            blockedByMainConflict = false;
             lastError = "Pengiriman promo timeout; periksa status sebelum mencoba lagi.";
             void current.end(undefined);
           }
@@ -680,15 +733,19 @@ export function registerPromoBot(app: FastifyInstance, deps: PromoBotDeps): Prom
       };
     },
     onMainBotNumberChanged() {
-      if (PROMO_BOT_NUMBER && PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
-        if (reconnectTimer) {
-          clearTimeout(reconnectTimer);
-          reconnectTimer = undefined;
-        }
-        blocked = true;
-        isConnected = false;
-        lastError = "Nomor promo bot tidak boleh sama dengan nomor notifikasi utama.";
+      if (!PROMO_BOT_NUMBER) return;
+      if (PROMO_BOT_NUMBER === deps.getMainBotNumber()) {
+        applyMainConflictBlock();
         void stopSocket();
+        return;
+      }
+      if (blockedByMainConflict && !authNeedsRelink && !configurationFailed && !switching && !shuttingDown) {
+        blockedByMainConflict = false;
+        blocked = false;
+        lastError = undefined;
+        reconnectCount = 0;
+        consecutive500 = 0;
+        void startPromoWhatsApp().catch(() => {});
       }
     },
   };

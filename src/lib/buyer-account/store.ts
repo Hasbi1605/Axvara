@@ -1,5 +1,6 @@
 import { hashPasswordPbkdf2, verifyPassword } from "@/lib/auth";
 import type { DatabaseAccess } from "@/lib/db-access";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import { LOCKOUT_MS, MAX_PIN_FAILURES, sanitizeReferralCode } from "./config";
 
 const REFERRAL_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -36,6 +37,7 @@ export type BuyerSessionPublic = {
 
 interface AccountBackend {
   findUserById(id: string): Promise<BuyerUserRecord | null>;
+  resolveValidReferrerCode(candidateCode: string, newUserId: string): Promise<string | null>;
   insertUser(user: BuyerUserRecord): Promise<void>;
   updateUserIdentityEmail(userId: string, email: string, nowIso: string): Promise<void>;
   recordPinFailureAtomic(
@@ -124,10 +126,31 @@ function mapUserRow(row: Record<string, unknown> | null): BuyerUserRecord | null
 }
 
 function createD1Backend(db: DatabaseAccess): AccountBackend {
-  if (!db.d1) throw new Error("buyer_store_unavailable");
+  const d1 = db.d1;
+  if (!d1) throw new Error("buyer_store_unavailable");
   return {
     async findUserById(id) {
       return mapUserRow(await db.queryFirst("SELECT * FROM buyer_users WHERE id=?", id));
+    },
+    async resolveValidReferrerCode(candidateCode, newUserId) {
+      const referrer = await db.queryFirst(
+        `SELECT bu.id, bu.referral_code, wa.telegram_user_id AS ref_tg_id
+         FROM buyer_users bu
+         LEFT JOIN wallet_accounts wa ON wa.buyer_id = bu.id
+         WHERE bu.referral_code = ? AND bu.deleted_at IS NULL`,
+        candidateCode,
+      );
+      if (!referrer) return null;
+      if (String(referrer.id) === newUserId) return null;
+      if (referrer.ref_tg_id) {
+        const sameTg = await db.queryFirst(
+          "SELECT 1 FROM wallet_accounts WHERE buyer_id = ? AND telegram_user_id = ?",
+          newUserId,
+          String(referrer.ref_tg_id),
+        );
+        if (sameTg) return null;
+      }
+      return String(referrer.referral_code);
     },
     async insertUser(user) {
       await db.execRun(
@@ -182,9 +205,14 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
     },
     async resetPinFailures(userId, nowIso) {
       await db.execRun(
-        `UPDATE buyer_users SET pin_failed_attempts=0, pin_locked_until=NULL, updated_at=? WHERE id=? AND (pin_failed_attempts>0 OR pin_locked_until IS NOT NULL)`,
+        `UPDATE buyer_users
+         SET pin_failed_attempts=0, pin_locked_until=NULL, updated_at=?
+         WHERE id=?
+           AND (pin_failed_attempts>0 OR pin_locked_until IS NOT NULL)
+           AND (pin_locked_until IS NULL OR pin_locked_until<=?)`,
         nowIso,
         userId,
+        nowIso,
       );
     },
     async savePinHash(userId, pinHash, nowIso) {
@@ -208,18 +236,23 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
     async anonymizeOrDeleteUser(userId, nowIso) {
       const hasWallet = await db.queryFirst("SELECT id FROM wallet_accounts WHERE buyer_id=? LIMIT 1", userId);
       if (hasWallet) {
-        await db.execRun(
-          `UPDATE buyer_users
-           SET email=?, name='Akun Dihapus', whatsapp='', pin_hash=NULL,
-               pin_failed_attempts=0, pin_locked_until=NULL, deleted_at=?, updated_at=?
-           WHERE id=?`,
-          `deleted+${userId}@deleted.axvara.invalid`,
-          nowIso,
-          nowIso,
-          userId,
-        );
+        await d1.batch([
+          d1.prepare("UPDATE wallet_accounts SET telegram_user_id=NULL WHERE buyer_id=?").bind(userId),
+          d1.prepare("DELETE FROM wallet_link_challenges WHERE buyer_id=?").bind(userId),
+          d1
+            .prepare(
+              `UPDATE buyer_users
+               SET email=?, name='Akun Dihapus', whatsapp='', pin_hash=NULL,
+                   pin_failed_attempts=0, pin_locked_until=NULL, deleted_at=?, updated_at=?
+               WHERE id=?`,
+            )
+            .bind(`deleted+${userId}@deleted.axvara.invalid`, nowIso, nowIso, userId),
+        ]);
       } else {
-        await db.execRun("DELETE FROM buyer_users WHERE id=?", userId);
+        await d1.batch([
+          d1.prepare("DELETE FROM wallet_link_challenges WHERE buyer_id=?").bind(userId),
+          d1.prepare("DELETE FROM buyer_users WHERE id=?").bind(userId),
+        ]);
       }
     },
   };
@@ -250,6 +283,14 @@ function createDevMemoryBackend(): AccountBackend {
       const u = getDevState().users.get(id);
       return u ? { ...u } : null;
     },
+    async resolveValidReferrerCode(candidateCode, newUserId) {
+      for (const existing of getDevState().users.values()) {
+        if (existing.referral_code === candidateCode && !existing.deleted_at && existing.id !== newUserId) {
+          return existing.referral_code;
+        }
+      }
+      return null;
+    },
     async insertUser(user) {
       const state = getDevState();
       for (const existing of state.users.values()) {
@@ -276,6 +317,7 @@ function createDevMemoryBackend(): AccountBackend {
     async resetPinFailures(userId, nowIso) {
       const u = getDevState().users.get(userId);
       if (!u) return;
+      if (u.pin_locked_until && u.pin_locked_until > nowIso) return;
       u.pin_failed_attempts = 0;
       u.pin_locked_until = null;
       u.updated_at = nowIso;
@@ -321,8 +363,9 @@ export class BuyerProfileStore {
     const email = params.email.trim().toLowerCase();
     const existing = await this.backend.findUserById(params.clerkUserId);
     if (existing) {
-      if (email && existing.email !== email) {
-        await this.backend.updateUserIdentityEmail(existing.id, email, nowIso);
+      const targetEmail = email || `${existing.id}@users.axvara.invalid`;
+      if (!existing.deleted_at && existing.email !== targetEmail) {
+        await this.backend.updateUserIdentityEmail(existing.id, targetEmail, nowIso);
         return (await this.backend.findUserById(existing.id)) ?? existing;
       }
       return existing;
@@ -330,15 +373,20 @@ export class BuyerProfileStore {
 
     const displayName = (params.name?.trim() || defaultNameFromEmail(email)).slice(0, 80);
     const cleanRef = sanitizeReferralCode(params.referredByCode);
+    const validatedRef = cleanRef
+      ? await this.backend.resolveValidReferrerCode(cleanRef, params.clerkUserId)
+      : null;
 
     for (let attempt = 0; attempt < 5; attempt++) {
+      const referralCode = generateReferralCode(displayName);
+      if (validatedRef && referralCode === validatedRef) continue;
       const user: BuyerUserRecord = {
         id: params.clerkUserId,
         email: email || `${params.clerkUserId}@users.axvara.invalid`,
         name: displayName,
         whatsapp: "",
-        referral_code: generateReferralCode(displayName),
-        referred_by_code: cleanRef,
+        referral_code: referralCode,
+        referred_by_code: validatedRef,
         pin_hash: null,
         pin_failed_attempts: 0,
         pin_locked_until: null,
@@ -378,7 +426,14 @@ export class BuyerProfileStore {
       affiliate: params.notifPrefs?.affiliate ?? currentPrefs.affiliate,
     };
     const nextName = params.name !== undefined ? params.name.trim().slice(0, 80) : params.user.name;
-    const nextWa = params.whatsapp !== undefined ? params.whatsapp.trim().slice(0, 24) : params.user.whatsapp;
+    const nextWa =
+      params.whatsapp !== undefined
+        ? params.whatsapp.trim() === ""
+          ? ""
+          : isValidWaNumber(params.whatsapp)
+            ? normalizeWa(params.whatsapp)
+            : params.whatsapp.trim().slice(0, 24)
+        : params.user.whatsapp;
     await this.backend.updateUserProfile(params.user.id, {
       name: nextName,
       whatsapp: nextWa,

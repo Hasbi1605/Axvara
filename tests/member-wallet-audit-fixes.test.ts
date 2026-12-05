@@ -10,6 +10,7 @@ import { createOrderWithStock, transitionPendingPaymentToPaid, WalletInsufficien
 const clerkMock = vi.hoisted(() => ({
   userId: "user_audit_1" as string | null,
   sessionId: "sess_audit_1" as string | null,
+  sessionClaims: null as Record<string, unknown> | null,
   user: {
     id: "user_audit_1",
     firstName: "Nadia",
@@ -48,7 +49,7 @@ vi.mock("@/lib/auth", async () => {
 });
 
 vi.mock("@clerk/nextjs/server", () => ({
-  auth: vi.fn(async () => ({ userId: clerkMock.userId, sessionId: clerkMock.sessionId })),
+  auth: vi.fn(async () => ({ userId: clerkMock.userId, sessionId: clerkMock.sessionId, sessionClaims: clerkMock.sessionClaims })),
   currentUser: vi.fn(async () => clerkMock.user),
   clerkClient: vi.fn(async () => ({
     users: {
@@ -261,6 +262,16 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
     expect(lockedUser.pin_locked_until).not.toBeNull();
 
     const { POST: resetPin } = await import("@/lib/buyer-account/routes/pin-reset");
+    clerkMock.sessionClaims = null;
+    const noStepUpRes = await resetPin(
+      jsonReq("https://axvara.tech/api/account/pin/reset", "POST", {
+        confirmEmail: "nadia@example.com",
+        newPin: "739152",
+      }),
+    );
+    expect(noStepUpRes.status).toBe(403);
+
+    clerkMock.sessionClaims = { fva: [0, -1] };
     const wrongEmailRes = await resetPin(
       jsonReq("https://axvara.tech/api/account/pin/reset", "POST", {
         confirmEmail: "other@example.com",
@@ -276,6 +287,7 @@ describe("Wave 1-3 member & wallet audit fixes", () => {
       }),
     );
     expect(okRes.status).toBe(200);
+    clerkMock.sessionClaims = null;
 
     const unlocked = (await store.findById(user.id))!;
     expect(unlocked.pin_locked_until).toBeNull();

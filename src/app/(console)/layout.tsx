@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
   const [initialLocale, initialTheme] = await Promise.all([requestLocale(), requestConsoleTheme()]);
   return (
-    <BuyerClerkProvider>
+    <BuyerClerkProvider locale={initialLocale}>
       <ConsoleShell initialLocale={initialLocale} initialTheme={initialTheme}>{children}</ConsoleShell>
     </BuyerClerkProvider>
   );

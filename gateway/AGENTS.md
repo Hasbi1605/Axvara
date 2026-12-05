@@ -106,5 +106,6 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
 - Test `npm --prefix gateway test`, build `npm --prefix gateway run build`, lalu
   seluruh Vitest root. Sinkron PRD/ARCHITECTURE §16.12/README/CHANGELOG dan root
   AGENTS bila kontrak/env/rollout berubah.
+- **Hardening `promo-bot.ts` (5 Des 2026):** pengamanan race pasca-claim pada pengiriman promo (penjagaan state pengiriman & sinkron mutex agar tidak terjadi pengiriman ganda/korup) serta dukungan pemeriksaan `/health` dari `cron/lite` melalui validasi redirect HTTPS same-host (`redirect: "manual"` + maks 1 hop `redirect: "error"`).
 
 Detail operasional dan referensi: `../issue/whatsapp-sales-notifications-2026-10-24.md`.

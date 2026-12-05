@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, Copy, Link2, Wallet } from "lucide-react";
 import { CxIcon } from "@/components/console/CxIcon";
@@ -18,6 +18,7 @@ type AffiliateResponse = {
   referralCode: string;
   referralLink: string;
   affiliateBalance: number;
+  totalEarned?: number;
   referredCount: number;
   referrals: Array<{
     id: string;
@@ -27,6 +28,14 @@ type AffiliateResponse = {
   }>;
   history: WalletLedgerEntry[];
 };
+
+function makeTransferKey(): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  return `afftrf_${raw.slice(0, 24)}`;
+}
 
 function initialsOf(name: string): string {
   return (
@@ -57,6 +66,8 @@ export default function ConsoleAffiliatePage() {
   const [transferPin, setTransferPin] = useState("");
   const [transferError, setTransferError] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
+  const transferKeyRef = useRef<string>("");
+  const transferInFlightRef = useRef(false);
 
   const loadAffiliate = useCallback(async () => {
     setLoading(true);
@@ -86,6 +97,9 @@ export default function ConsoleAffiliatePage() {
   const affiliateBalance = wallet ? wallet.affiliate : data?.affiliateBalance ?? null;
 
   const totalEarned = useMemo(() => {
+    if (typeof data?.totalEarned === "number" && Number.isFinite(data.totalEarned)) {
+      return data.totalEarned;
+    }
     const hist = data?.history ?? [];
     return hist.reduce((sum, item) => (item.amount > 0 ? sum + item.amount : sum), 0);
   }, [data]);
@@ -112,9 +126,11 @@ export default function ConsoleAffiliatePage() {
     setTransferAmount("");
     setTransferPin("");
     setTransferError("");
+    transferKeyRef.current = "";
   };
 
   const submitTransfer = async () => {
+    if (transferInFlightRef.current) return;
     const parsedAmt = Math.floor(Number(transferAmount.replace(/\D/g, "")));
     if (!Number.isSafeInteger(parsedAmt) || parsedAmt < 1_000) {
       setTransferError(t("Minimal pemindahan Rp1.000.", "Minimum transfer is Rp1,000."));
@@ -128,6 +144,10 @@ export default function ConsoleAffiliatePage() {
       setTransferError(t("Masukkan PIN Transaksi 6 angka.", "Enter your 6-digit Transaction PIN."));
       return;
     }
+    if (!transferKeyRef.current) {
+      transferKeyRef.current = makeTransferKey();
+    }
+    transferInFlightRef.current = true;
     setTransferBusy(true);
     setTransferError("");
     try {
@@ -137,6 +157,7 @@ export default function ConsoleAffiliatePage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           amount: parsedAmt,
+          idempotencyKey: transferKeyRef.current,
           ...(profile?.hasPin ? { pin: transferPin } : {}),
         }),
       });
@@ -163,6 +184,7 @@ export default function ConsoleAffiliatePage() {
     } catch {
       setTransferError(t("Layanan tidak tersedia. Coba lagi.", "Service unavailable. Try again."));
     } finally {
+      transferInFlightRef.current = false;
       setTransferBusy(false);
     }
   };
@@ -182,6 +204,7 @@ export default function ConsoleAffiliatePage() {
             <button
               type="button"
               onClick={() => {
+                transferKeyRef.current = makeTransferKey();
                 setTransferAmount(String(affiliateBalance));
                 setTransferPin("");
                 setTransferError("");
@@ -228,8 +251,8 @@ export default function ConsoleAffiliatePage() {
 
           <p className="mt-3.5 max-w-[520px] text-[13px] leading-relaxed text-[#dfd5c8]">
             {t(
-              "Bagikan link referral Anda. Saldo Affiliate yang masuk bisa langsung dipindahkan ke Saldo Belanja kapan saja (minimal Rp1.000).",
-              "Share your referral link. Credited Affiliate Balance can be transferred to your Shopping Balance anytime (min. Rp1,000).",
+              "Bagikan link referral Anda. Komisi terverifikasi masuk ke Saldo Affiliate dan dapat dipindahkan ke Saldo Belanja kapan saja (min. Rp1.000, khusus untuk belanja di AXVARA).",
+              "Share your referral link. Verified commissions credit to your Affiliate Balance and can be transferred to Shopping Balance anytime (min. Rp1,000, usable for AXVARA purchases).",
             )}
           </p>
 
@@ -256,7 +279,9 @@ export default function ConsoleAffiliatePage() {
             {affiliateBalance != null ? amount(affiliateBalance) : "—"}
           </strong>
           <span className="mt-1.5 text-xs text-stone-600">
-            {t("Siap dipindah ke Saldo Belanja", "Ready to transfer to Shopping Balance")}
+            {affiliateBalance != null && affiliateBalance >= 1_000
+              ? t("Siap dipindah ke Saldo Belanja", "Ready to transfer to Shopping Balance")
+              : t("Minimal Rp1.000 untuk dipindah ke Saldo Belanja", "Min. Rp1,000 to transfer to Shopping Balance")}
           </span>
         </Link>
 
@@ -276,7 +301,7 @@ export default function ConsoleAffiliatePage() {
             {loading ? "—" : amount(totalEarned)}
           </strong>
           <span className="mt-1.5 text-xs text-stone-600">
-            {t("Berdasarkan mutasi Saldo Affiliate", "Based on Affiliate Balance ledger")}
+            {t("Akumulasi seluruh komisi terverifikasi", "Total verified commissions credited")}
           </span>
         </div>
       </section>
@@ -411,7 +436,11 @@ export default function ConsoleAffiliatePage() {
               id="aff-transfer-amount"
               inputMode="numeric"
               value={transferAmount}
-              onChange={(e) => { setTransferAmount(e.target.value.replace(/\D/g, "")); setTransferError(""); }}
+              onChange={(e) => {
+                setTransferAmount(e.target.value.replace(/\D/g, ""));
+                transferKeyRef.current = makeTransferKey();
+                setTransferError("");
+              }}
               placeholder="10000"
               className={`${inputCls} cx-num`}
             />

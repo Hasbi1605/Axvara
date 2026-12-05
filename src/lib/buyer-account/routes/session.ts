@@ -7,6 +7,7 @@ import {
   publicUserView,
   requireClerkBuyer,
 } from "@/lib/buyer-account/http";
+import { appendBuyerBridgeCookies } from "@/lib/buyer-account/session-bridge";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -18,14 +19,25 @@ export async function GET(req: NextRequest) {
   const auth = await requireClerkBuyer(req);
   if (!auth.ok) return auth.response;
 
+  const publicUser = publicUserView(auth.user, auth.clerkFlags);
   const res = jsonNoStore({
     ok: true,
     authenticated: true,
-    user: publicUserView(auth.user, auth.clerkFlags),
+    user: publicUser,
     currentSessionId: auth.sessionId,
   });
+  const isSecure = isSecureForRequest(req);
   if (auth.clearRefCookie) {
-    res.headers.set("Set-Cookie", expireCookie(BUYER_REFERRAL_COOKIE, isSecureForRequest(req)));
+    res.headers.append("Set-Cookie", expireCookie(BUYER_REFERRAL_COOKIE, isSecure));
+  }
+  if (auth.authSource === "clerk") {
+    await appendBuyerBridgeCookies(res, {
+      uid: auth.user.id,
+      email: publicUser.email,
+      imageUrl: auth.clerkFlags.imageUrl,
+      host: req.headers.get("host") || req.nextUrl.hostname,
+      isSecure,
+    });
   }
   return res;
 }

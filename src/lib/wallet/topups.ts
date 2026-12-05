@@ -8,6 +8,7 @@ import { isNowpaymentsConfigured } from "@/lib/payments/rails";
 import { buildCryptoOffer } from "@/lib/payments/crypto-preflight";
 import { getCryptoMarketSnapshot } from "@/lib/payments/market-snapshot";
 import { createNowpaymentsInvoice,NOWPAYMENTS_ORDER_TTL_MS } from "@/lib/payments/nowpayments";
+import { cancelGuardForNowpaymentsRow } from "@/lib/payments/payment-view";
 import { ensureBuyerWalletAccount, type TelegramPrincipal } from "./link";
 
 export const TOPUP_AMOUNTS = [10_000,25_000,50_000,100_000,250_000,500_000];
@@ -27,7 +28,7 @@ function requireBuyerDb(db: DatabaseAccess, buyerId: string) {
 }
 
 /** Retire genuinely expired or failed non-review top-up orders so users are never locked out. */
-async function retireStaleTopups(d1: NonNullable<DatabaseAccess["d1"]>, ownerCol: "telegram_user_id" | "buyer_user_id", ownerId: string) {
+export async function retireStaleTopups(d1: NonNullable<DatabaseAccess["d1"]>, ownerCol: "telegram_user_id" | "buyer_user_id", ownerId: string) {
   // 1) Unclaimed expired orders (no payment_transactions row).
   await d1.prepare(`UPDATE orders SET status='kadaluarsa',payment_status='expired',updated_at=datetime('now')
     WHERE ${ownerCol}=? AND order_kind='wallet_topup' AND status='pending'
@@ -51,8 +52,12 @@ async function currentBill(db: DatabaseAccess,tg: TelegramPrincipal,intent?: str
     p.pay_address,p.pay_currency,p.qris_url,p.qris_payload,p.status tx_status,p.last_error,p.provider,
     CASE WHEN julianday(p.expires_at)<julianday(o.expires_at) THEN p.expires_at ELSE o.expires_at END expires_at,
     (julianday(o.expires_at)<=julianday('now') OR julianday(COALESCE(p.expires_at,o.expires_at))<=julianday('now')) expired
-    FROM wallet_accounts a JOIN wallet_topups w ON w.wallet_account_id=a.id JOIN orders o ON o.code=w.order_code
-    LEFT JOIN payment_transactions p ON p.order_code=o.code WHERE a.buyer_id IS NOT NULL AND a.telegram_user_id=?
+    FROM wallet_accounts a
+    JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+    JOIN wallet_topups w ON w.wallet_account_id=a.id
+    JOIN orders o ON o.code=w.order_code
+    LEFT JOIN payment_transactions p ON p.order_code=o.code
+    WHERE a.telegram_user_id=?
     AND ${code ? 'o.code=?' : `(w.intent=? OR o.status='pending') ORDER BY (w.intent IS ?) DESC,o.id DESC`} LIMIT 1`)
     .bind(tg.id,...(code ? [code] : [intent??null,intent??null])).first() as TopupBill|null;
 }
@@ -63,8 +68,12 @@ async function currentWebBill(db: DatabaseAccess, buyerId: string, intent?: stri
     p.pay_address,p.pay_currency,p.qris_url,p.qris_payload,p.status tx_status,p.last_error,p.provider,
     CASE WHEN julianday(p.expires_at)<julianday(o.expires_at) THEN p.expires_at ELSE o.expires_at END expires_at,
     (julianday(o.expires_at)<=julianday('now') OR julianday(COALESCE(p.expires_at,o.expires_at))<=julianday('now')) expired
-    FROM wallet_accounts a JOIN wallet_topups w ON w.wallet_account_id=a.id JOIN orders o ON o.code=w.order_code
-    LEFT JOIN payment_transactions p ON p.order_code=o.code WHERE a.buyer_id=?
+    FROM wallet_accounts a
+    JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+    JOIN wallet_topups w ON w.wallet_account_id=a.id
+    JOIN orders o ON o.code=w.order_code
+    LEFT JOIN payment_transactions p ON p.order_code=o.code
+    WHERE a.buyer_id=?
     AND ${code ? 'o.code=?' : `(w.intent=? OR o.status='pending') ORDER BY (w.intent IS ?) DESC,o.id DESC`} LIMIT 1`)
     .bind(buyerId, ...(code ? [code] : [intent ?? null, intent ?? null])).first() as TopupBill | null;
 }
@@ -125,17 +134,83 @@ export async function refreshWebWalletTopup(db: DatabaseAccess, buyerId: string,
 export async function cancelWebWalletTopup(db: DatabaseAccess, buyerId: string, code: string): Promise<boolean> {
   const d1 = requireBuyerDb(db, buyerId);
   if (!/^AXV-\d{8}-[A-F0-9]{8}$/.test(code)) return false;
-  const bill = await currentWebBill(db, buyerId, undefined, code);
-  if (!bill || bill.status !== "pending" || bill.payment_status === "paid") return false;
-  if (bill.last_error?.includes("manual_review")) return false;
-  await d1.batch([
-    d1.prepare(`UPDATE payment_transactions SET status='cancelled',updated_at=datetime('now')
-      WHERE order_code=? AND status IN ('pending','initializing')`).bind(code),
-    d1.prepare(`UPDATE orders SET status='dibatalkan',payment_status='cancelled',updated_at=datetime('now')
-      WHERE code=? AND buyer_user_id=? AND order_kind='wallet_topup' AND status='pending' AND payment_status!='paid'`)
-      .bind(code, buyerId),
-  ]);
-  return true;
+  const row = await d1
+    .prepare(
+      `SELECT o.code, o.status, o.payment_status, p.provider, p.status AS tx_status,
+              p.last_error, p.paid_at, p.provider_status_text, p.actually_paid_text, p.pay_amount_text
+         FROM wallet_accounts a
+         JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+         JOIN wallet_topups w ON w.wallet_account_id=a.id
+         JOIN orders o ON o.code=w.order_code
+         LEFT JOIN payment_transactions p ON p.order_code=o.code
+        WHERE a.buyer_id=? AND o.code=?`,
+    )
+    .bind(buyerId, code)
+    .first() as Record<string, unknown> | null;
+  if (
+    !row ||
+    String(row.status) !== "pending" ||
+    String(row.payment_status) === "paid" ||
+    String(row.tx_status ?? "") === "paid" ||
+    row.paid_at
+  ) {
+    return false;
+  }
+  if (String(row.last_error ?? "").includes("manual_review")) return false;
+  if (String(row.provider ?? "") === "nowpayments") {
+    const guard = cancelGuardForNowpaymentsRow({
+      provider: row.provider,
+      provider_status_text: row.provider_status_text,
+      actually_paid_text: row.actually_paid_text,
+      pay_amount_text: row.pay_amount_text,
+      last_error: row.last_error,
+    });
+    if (guard.cancelBlocked) return false;
+  }
+  if (
+    String(row.provider ?? "") === "sekalipay_gateway" &&
+    (row.last_error ||
+      row.paid_at ||
+      ["paid", "completed"].includes(String(row.provider_status_text ?? "").toLowerCase()))
+  ) {
+    return false;
+  }
+
+  const guardId = `${code}:topup-cancel:${crypto.randomUUID()}`;
+  try {
+    const result = await d1.batch([
+      d1
+        .prepare(
+          `INSERT INTO operation_guards(operation_id, valid)
+           SELECT ?, CASE WHEN EXISTS (
+             SELECT 1 FROM orders
+             WHERE code=? AND buyer_user_id=? AND order_kind='wallet_topup'
+               AND status='pending' AND payment_status IN ('unpaid','pending')
+           ) AND NOT EXISTS (
+             SELECT 1 FROM payment_transactions
+             WHERE order_code=? AND (status='paid' OR paid_at IS NOT NULL)
+           ) THEN 1 ELSE 0 END`,
+        )
+        .bind(guardId, code, buyerId, code),
+      d1
+        .prepare(
+          `UPDATE payment_transactions SET status='cancelled', updated_at=datetime('now')
+           WHERE order_code=? AND status IN ('pending','initializing')`,
+        )
+        .bind(code),
+      d1
+        .prepare(
+          `UPDATE orders SET status='dibatalkan', payment_status='failed', updated_at=datetime('now')
+           WHERE code=? AND buyer_user_id=? AND order_kind='wallet_topup'
+             AND status='pending' AND payment_status IN ('unpaid','pending')`,
+        )
+        .bind(code, buyerId),
+      d1.prepare("DELETE FROM operation_guards WHERE operation_id=?").bind(guardId),
+    ]);
+    return Number(result[2]?.meta?.changes ?? 0) === 1;
+  } catch {
+    return false;
+  }
 }
 
 export async function getOrCreateWalletTopup(
@@ -149,7 +224,7 @@ export async function getOrCreateWalletTopup(
   const d1=requirePrivate(db,tg);
   assertPaymentsAvailable();
   if (!TOPUP_AMOUNTS.includes(amount) || !["qris","crypto"].includes(method) || !/^[a-f0-9]{16}$/.test(intent)) throw Error("wallet_invalid_topup");
-  const owner=await d1.prepare("SELECT id FROM wallet_accounts WHERE telegram_user_id=? AND buyer_id IS NOT NULL").bind(tg.id).first() as {id:string}|null;
+  const owner=await d1.prepare("SELECT a.id FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL WHERE a.telegram_user_id=?").bind(tg.id).first() as {id:string}|null;
   if (!owner) throw Error("wallet_not_linked");
   await retireStaleTopups(d1, "telegram_user_id", tg.id);
   const existing=await currentBill(db,tg,intent);

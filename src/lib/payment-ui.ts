@@ -480,8 +480,12 @@ export function resumeDeadline(view: PaymentView | null, orderExpiresAt: number 
 }
 
 /** Label metode untuk ringkasan: label server (bukan id mentah huruf besar). */
-export function paymentMethodLabel(view: PaymentView | null, rawMethod: string): string {
-  return view?.label || rawMethod.toUpperCase();
+export function paymentMethodLabel(view: PaymentView | null, rawMethod: string, locale: PayLocale = "id"): string {
+  if (view?.label) return view.label;
+  if (rawMethod.trim().toLowerCase() === "wallet") {
+    return locale === "en" ? "AXVARA Balance" : "Saldo AXVARA";
+  }
+  return rawMethod.toUpperCase();
 }
 
 export type PaymentHeading = { h1: string; badge: string; tone: "pending" | "review" | "neutral" | "info"; lead: string };

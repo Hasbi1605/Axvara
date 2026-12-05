@@ -21,7 +21,12 @@ export async function GET(
   { params }: { params: Promise<{ key: string[] }> },
 ) {
   const { key: parts } = await params;
-  const key = parts.map(decodeURIComponent).join("/");
+  let key = "";
+  try {
+    key = parts.map(decodeURIComponent).join("/");
+  } catch {
+    return NextResponse.json({ error: "Invalid key" }, { status: 400 });
+  }
 
   if (!key || key.includes("..") || key.includes("//") || key.startsWith("/")) {
     return NextResponse.json({ error: "Invalid key" }, { status: 400 });

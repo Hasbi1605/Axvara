@@ -130,10 +130,19 @@ export function WalletPaymentCard({
           <span className="block truncate text-[14px] font-semibold leading-5 text-white/85">{title}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] leading-4 tabular-nums text-white/60">
             <span>{en ? `Available ${formatRupiah(wallet.balance)}` : `Tersedia ${formatRupiah(wallet.balance)}`}</span>
-            <span aria-hidden>·</span>
-            <span className="text-[#FFD66B]">
-              {en ? `Short ${formatRupiah(wallet.shortfall)}` : `Kurang ${formatRupiah(wallet.shortfall)}`}
-            </span>
+            {wallet.shortfall > 0 ? (
+              <>
+                <span aria-hidden>·</span>
+                <span className="text-[#FFD66B]">
+                  {en ? `Short ${formatRupiah(wallet.shortfall)}` : `Kurang ${formatRupiah(wallet.shortfall)}`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden>·</span>
+                <span>{en ? "Select an option to check total" : "Pilih nominal untuk cek total"}</span>
+              </>
+            )}
           </span>
         </span>
         <a href={wallet.topupHref} target="_blank" rel="noreferrer" className={actionClass}>

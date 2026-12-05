@@ -3,7 +3,7 @@ import { z } from "zod";
 import { queryAll, queryFirst, execRun } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
-import { ARTICLE_STATUSES, articleInputSchema, excerptFromMarkdown, isSafeMarkdown, normalizeArticle, publicArticle, slugify } from "@/lib/articles";
+import { ARTICLE_STATUSES, articleInputSchema, excerptFromMarkdown, httpsSourceUrlSchema, isSafeMarkdown, normalizeArticle, publicArticle, slugify } from "@/lib/articles";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
   const r=await execRun("INSERT INTO articles (slug,title,excerpt,cover_url,content,is_published,published_at,status,author_type,author_name,source_urls,scheduled_at,reviewed_at,reviewed_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",await uniqueSlug(d.title),d.title,excerptFromMarkdown(d.content),d.cover_url??null,d.content,status==="published"?1:0,status==="published"?now:null,status,"admin",admin.email,JSON.stringify(d.source_urls),status==="scheduled"?d.scheduled_at??null:null,status==="published"?now:null,status==="published"?admin.email:null,now,now);return NextResponse.json({id:r.lastInsertRowid,status},{status:201});
 }
 
-const adminPatchSchema=z.object({title:z.string().trim().min(6).max(140).optional(),content:z.string().trim().min(50).max(50_000).optional(),cover_url:z.string().trim().max(600).nullable().optional(),source_urls:z.array(z.string().url().max(600)).max(20).optional(),status:z.enum(ARTICLE_STATUSES).optional(),scheduled_at:z.string().datetime().nullable().optional()}).strict();
+const adminPatchSchema=z.object({title:z.string().trim().min(6).max(140).optional(),content:z.string().trim().min(50).max(50_000).optional(),cover_url:z.string().trim().max(600).nullable().optional(),source_urls:z.array(httpsSourceUrlSchema).max(20).optional(),status:z.enum(ARTICLE_STATUSES).optional(),scheduled_at:z.string().datetime().nullable().optional()}).strict();
 export async function PUT(req:NextRequest){const admin=await requireAdmin(req);if(!admin)return NextResponse.json({error:"Unauthorized"},{status:401});const id=new URL(req.url).searchParams.get("id");if(!id)return NextResponse.json({error:"id diperlukan"},{status:400});
   const bounded = await readJsonBody(req, 512_000);
   if (!bounded.ok && bounded.response.status === 413) return bounded.response;

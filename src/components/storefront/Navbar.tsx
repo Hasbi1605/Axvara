@@ -25,18 +25,26 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
   const setQ = useSearch((s) => s.setQ);
   const [mobileSearch, setMobileSearch] = useState(false);
   const [shake, setShake] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const storeSettings = useStoreSettings();
   const displayLocale = useDisplayLocale();
   const t = catalogCopy(displayLocale);
-  const prevCount = useRef(count);
+  const visibleCount = mounted ? count : 0;
+  const prevCount = useRef(0);
   useEffect(() => {
+    setMounted(true);
+    prevCount.current = useCart.getState().items.length;
+  }, []);
+  useEffect(() => {
+    if (!mounted) return;
     if (count > prevCount.current) {
       setShake(true);
-      const t = setTimeout(() => setShake(false), 600);
-      return () => clearTimeout(t);
+      const timer = setTimeout(() => setShake(false), 600);
+      prevCount.current = count;
+      return () => clearTimeout(timer);
     }
     prevCount.current = count;
-  }, [count]);
+  }, [count, mounted]);
 
   const scrollToCatalog = () => document.getElementById("katalog")?.scrollIntoView({
     behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
@@ -114,8 +122,8 @@ export function Navbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: 
           >
             <IosIcon name="shopping-bag" size={14} tint="black" />
             <span className="hidden sm:inline">{t.cart}</span>
-            {count > 0 && (
-              <span className={`absolute -top-1 -right-1 sm:static sm:ml-0.5 min-w-[20px] h-5 px-1 rounded-full bg-[#FFB800] text-[#080C1E] text-xs font-bold flex items-center justify-center ${shake ? "motion-safe:animate-[cartPop_0.45s_ease-out]" : ""}`}>{count}</span>
+            {visibleCount > 0 && (
+              <span className={`absolute -top-1 -right-1 sm:static sm:ml-0.5 min-w-[20px] h-5 px-1 rounded-full bg-[#FFB800] text-[#080C1E] text-xs font-bold flex items-center justify-center ${shake ? "motion-safe:animate-[cartPop_0.45s_ease-out]" : ""}`}>{visibleCount}</span>
             )}
           </button>
         </div>

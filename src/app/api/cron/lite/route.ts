@@ -177,6 +177,40 @@ export async function POST(request: NextRequest) {
 
 type Db = LiteContext["db"];
 
+async function fetchGatewayHealth(baseUrl: string): Promise<Response> {
+  const expected = new URL(`${baseUrl}/health`);
+  if ((expected.protocol !== "https:" && expected.protocol !== "http:") || expected.username || expected.password) {
+    throw new Error("invalid_gateway_url");
+  }
+  const first = await fetch(expected.toString(), {
+    signal: AbortSignal.timeout(5_000),
+    redirect: "manual",
+    cache: "no-store",
+  });
+  if (first.status >= 300 && first.status < 400) {
+    const location = first.headers.get("location");
+    if (!location) throw new Error("missing_redirect_location");
+    const nextUrl = new URL(location, expected);
+    const expectedPort = expected.protocol === "https:" ? (expected.port || "443") : "443";
+    const nextPort = nextUrl.port || "443";
+    if (
+      nextUrl.protocol !== "https:"
+      || nextUrl.hostname.toLowerCase() !== expected.hostname.toLowerCase()
+      || nextPort !== expectedPort
+      || nextUrl.pathname !== expected.pathname
+      || Boolean(nextUrl.username || nextUrl.password)
+    ) {
+      throw new Error("untrusted_redirect_target");
+    }
+    return fetch(nextUrl.toString(), {
+      signal: AbortSignal.timeout(5_000),
+      redirect: "error",
+      cache: "no-store",
+    });
+  }
+  return first;
+}
+
 async function sampleWhatsAppGateway(db: Db, deadline: number) {
   const url = process.env.WHATSAPP_GATEWAY_URL?.trim().replace(/\/+$/, "");
   if (process.env.WHATSAPP_ENABLED !== "true" || !url || !db.canSpend(2) || Date.now() + 6_000 > deadline) return;
@@ -187,9 +221,7 @@ async function sampleWhatsAppGateway(db: Db, deadline: number) {
     // /health reads session state without taking the notification-group lock.
     // The main session handles welcomes; a configured second session handles promo.
     let diag: Record<string, unknown> | null = null;
-    const sample = await fetch(`${url}/health`, {
-      signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store",
-    }).then(async (res) => {
+    const sample = await fetchGatewayHealth(url).then(async (res) => {
       if (!res.ok) {
         diag = { status: res.status };
         return "false";

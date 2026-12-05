@@ -1,6 +1,7 @@
 // HttpOnly d1 device cookie helpers. Path is scoped to one order's API routes,
 // so every order has its own cookie and it is never sent elsewhere.
 import type { NextResponse } from "next/server";
+import { isSecureForRequest } from "@/lib/auth";
 import { DEVICE_COOKIE_MAX_AGE, DEVICE_COOKIE_NAME, deviceCookiePath } from "@/lib/order-access";
 
 // Parsed from the raw header so it also works with plain Request objects.
@@ -13,7 +14,7 @@ export function readDeviceCookie(request: Request): string {
 }
 
 function cookieOptions(code: string, request: Request, maxAge: number) {
-  return { path: deviceCookiePath(code), httpOnly: true, sameSite: "lax" as const, secure: new URL(request.url).protocol === "https:", maxAge };
+  return { path: deviceCookiePath(code), httpOnly: true, sameSite: "lax" as const, secure: isSecureForRequest(request), maxAge };
 }
 
 export function setDeviceCookie(response: NextResponse, code: string, value: string, request: Request): void {

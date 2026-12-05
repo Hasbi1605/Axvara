@@ -400,6 +400,7 @@ function CheckoutInner() {
   // Kode pesanan yang sudah dibuat: layar "membuka pembayaran" tampil sampai
   // /pesanan/[code] dirender, bukan kembali ke form (atau "Keranjang kosong").
   const [redirectCode, setRedirectCode] = useState<string | null>(null);
+  const [redirectPaidViaWallet, setRedirectPaidViaWallet] = useState(false);
   const quoteStage = useLoadingStage(quoteLoading, [SLOW_MS]);
   const submitStage = useLoadingStage(loading, [4_000, 12_000]);
   const redirectStage = useLoadingStage(Boolean(redirectCode), [SLOW_MS]);
@@ -661,11 +662,20 @@ function CheckoutInner() {
     if (!buyerAccountEnabled && !memberWallet) return null;
     const crossHost = isCrossSubdomainHost();
     if (!memberWallet) {
+      const crossReturn =
+        crossHost && typeof window !== "undefined"
+          ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+          : null;
       return {
         status: "guest",
-        loginHref: crossHost ? buildBuyerPortalHref("/masuk") : checkoutReturnHref,
+        loginHref: crossHost
+          ? buildBuyerPortalHref(crossReturn ? `/masuk?redirect_url=${encodeURIComponent(crossReturn)}` : checkoutReturnHref)
+          : checkoutReturnHref,
         crossHost,
       };
+    }
+    if (displaySubtotal <= 0) {
+      return null;
     }
     if (!walletCanPay) {
       return {
@@ -729,13 +739,33 @@ function CheckoutInner() {
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#00E5FF]/10">
           <InlineSpinner className="h-8 w-8" />
         </div>
-        <h1 className="mt-5 font-display text-xl font-bold text-white">{text("Pesanan dibuat", "Order created")}</h1>
+        <h1 className="mt-5 font-display text-xl font-bold text-white">
+          {redirectPaidViaWallet
+            ? text("Lunas via Saldo AXVARA", "Paid via AXVARA Balance")
+            : text("Pesanan dibuat", "Order created")}
+        </h1>
         <p className="mt-1 font-mono text-sm font-bold tracking-[0.08em] text-[#00E5FF]">{redirectCode}</p>
-        <p className="mt-3 text-sm leading-6 text-white/60">{selectedOption?.kind === "qris" || !selectedOption ? text("Membuka halaman pembayaran QRIS… Jangan tutup halaman atau buat pesanan ulang.", "Opening the QRIS payment page… Do not close this page or create another order.") : copyForLocale.redirect}</p>
+        <p className="mt-3 text-sm leading-6 text-white/60">
+          {redirectPaidViaWallet
+            ? text(
+                "Pembayaran dengan Saldo AXVARA berhasil. Membuka halaman detail pesanan…",
+                "Payment via AXVARA Balance succeeded. Opening your order details…",
+              )
+            : selectedOption?.kind === "qris" || !selectedOption
+              ? text(
+                  "Membuka halaman pembayaran QRIS… Jangan tutup halaman atau buat pesanan ulang.",
+                  "Opening the QRIS payment page… Do not close this page or create another order.",
+                )
+              : copyForLocale.redirect}
+        </p>
         {redirectStage >= 1 && (
           <p className="mt-4 text-xs leading-5 text-[#FFD66B]/90">
             {text("Koneksi lambat. Pesananmu aman —", "Slow connection. Your order is safe —")}{" "}
-            <a href={`/pesanan/${encodeURIComponent(redirectCode)}`} className="font-semibold text-[#00E5FF] underline underline-offset-2">{text("buka halaman pembayaran", "open the payment page")}</a>
+            <a href={`/pesanan/${encodeURIComponent(redirectCode)}`} className="font-semibold text-[#00E5FF] underline underline-offset-2">
+              {redirectPaidViaWallet
+                ? text("buka halaman pesanan", "open the order page")
+                : text("buka halaman pembayaran", "open the payment page")}
+            </a>
           </p>
         )}
       </div>
@@ -912,6 +942,7 @@ function CheckoutInner() {
         void fetch("/api/account/orders/claim", {
           method: "POST",
           credentials: "same-origin",
+          keepalive: true,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ code }),
         }).catch(() => undefined);
@@ -929,6 +960,7 @@ function CheckoutInner() {
       // Buka otomatis detail akun di halaman pesanan TAB INI, termasuk setelah
       // dimuat ulang: sessionStorage hilang sendiri saat tab ditutup.
       try { sessionStorage.setItem(checkoutContactKey(code), wa.trim()); } catch {}
+      setRedirectPaidViaWallet(isWalletMethod);
       setRedirectCode(code);
       redirected = true;
       if (!isDirect) clear();

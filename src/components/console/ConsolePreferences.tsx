@@ -60,10 +60,19 @@ export function ConsolePreferences({
     updateTheme(value);
     document.cookie = consoleThemeCookie(value, location.protocol === "https:");
     try { localStorage.setItem(themeKey, value); } catch { /* Still applied for this visit. */ }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("axvara-preferences-changed"));
+    }
   }, []);
   const setLocale = useCallback((value: Locale) => {
     updateLocale(value);
     document.cookie = preferenceCookie(LOCALE_COOKIE, value, location.protocol === "https:");
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = value;
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("axvara-preferences-changed"));
+    }
   }, []);
   const t = useCallback((id: string, en: string) => locale === "en" ? en : id, [locale]);
   const prefs = useMemo(() => ({ locale, theme, setLocale, setTheme, t }), [locale, theme, setLocale, setTheme, t]);

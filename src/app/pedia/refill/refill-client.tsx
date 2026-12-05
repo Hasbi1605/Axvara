@@ -10,8 +10,9 @@ import { readPediaContact, rememberPediaContact } from "@/lib/pedia/buyer-sessio
 import { refillReasonText, refillStatusLabel, type PediaRefillState } from "@/lib/pedia/refill-policy";
 import { pediaRefillRules, pediaRefillSteps, pediaTerms, refillLabel } from "@/lib/pedia/terms";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
-import { fill, pediaCopy, pediaNumber } from "@/lib/pedia/copy";
-import { formatWibDateTime } from "@/lib/utils";
+import { fill, pediaCopy, pediaNumber, pediaServiceName } from "@/lib/pedia/copy";
+import { checkoutMessage } from "@/lib/i18n/checkout-copy";
+import { formatWibDateTime } from "@/lib/console/orders";
 
 type RefillOrder = { code: string; product_name: string; quantity: number; target: string; status: string; refill: PediaRefillState };
 
@@ -19,12 +20,12 @@ const CODE_RE = /^AXP-\d{8}-[A-Z0-9]{8}$/;
 const STATUS_TEXT_ID: Record<string, string> = { awaiting_payment: "Menunggu bayar", queued: "Diproses", submitting: "Diproses", submitted: "Diproses", in_progress: "Sedang dikirim", completed: "Selesai", partial: "Selesai sebagian", canceled: "Dibatalkan", needs_check: "Diperiksa admin", expired: "Kedaluwarsa" };
 const STATUS_TEXT_EN: Record<string, string> = { awaiting_payment: "Waiting to pay", queued: "Processing", submitting: "Processing", submitted: "Processing", in_progress: "Being delivered", completed: "Completed", partial: "Partially completed", canceled: "Canceled", needs_check: "Checked by admin", expired: "Expired" };
 const input = "mt-1.5 h-12 w-full rounded-xl border border-white/10 bg-white/[0.06] px-4 text-sm text-white outline-none placeholder:text-white/55 focus:border-[#00E5FF]/50 disabled:opacity-60";
-const iso = (value: string | null) => formatWibDateTime(value);
 
 export function PediaRefillClient() {
   const locale = useDisplayLocale();
   const t = pediaCopy(locale);
   const n = (value: number) => pediaNumber(value, locale);
+  const iso = (value: string | null) => (value ? formatWibDateTime(value, locale) : null);
   const statusText = locale === "en" ? STATUS_TEXT_EN : STATUS_TEXT_ID;
   const [code, setCode] = useState("");
   const [contact, setContact] = useState("");
@@ -40,7 +41,7 @@ export function PediaRefillClient() {
     try {
       const res = await fetch(`/api/pedia/orders/${encodeURIComponent(c)}`, { headers: { "x-order-contact": k }, cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(res.status === 404 ? t.refillNotFound : data.error ?? t.refillLoadFailed);
+      if (!res.ok) throw new Error(res.status === 404 ? t.refillNotFound : typeof data.error === "string" ? checkoutMessage(data.error, locale) : t.refillLoadFailed);
       setOrder(data.order); rememberPediaContact(c, k);
     } catch (cause) {
       setOrder(null); setError(cause instanceof Error ? cause.message : t.refillConnection);
@@ -63,8 +64,8 @@ export function PediaRefillClient() {
     try {
       const res = await fetch(`/api/pedia/orders/${encodeURIComponent(order.code)}/refill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contact }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? t.refillSubmitFailed);
-      setNotice(data.message ?? t.refillSubmitted);
+      if (!res.ok) throw new Error(typeof data.error === "string" ? checkoutMessage(data.error, locale) : t.refillSubmitFailed);
+      setNotice(typeof data.message === "string" ? (locale === "en" ? checkoutMessage(data.message, locale) : data.message) : t.refillSubmitted);
     } catch (cause) { submitError = cause instanceof Error ? cause.message : t.refillSubmitFailed; }
     finally { busy.current = false; setLoading(false); }
     await load(order.code, contact);
@@ -92,7 +93,7 @@ export function PediaRefillClient() {
       <section aria-live="polite" aria-label={t.refillStatusTitle} className="ax-glass-card rounded-[22px] p-5 sm:p-6">
         {!order || !r ? <><h2 className="text-sm font-semibold text-white">{t.refillStatusTitle}</h2><p className="mt-2 text-sm leading-6 text-white/55">{t.refillStatusEmpty}</p></> : <>
           <p className="font-mono text-xs font-semibold text-[#00E5FF]">{order.code}</p>
-          <h2 className="mt-1 text-base font-semibold text-white">{order.product_name} · {n(order.quantity)}</h2>
+          <h2 className="mt-1 text-base font-semibold text-white">{pediaServiceName(order.product_name, locale)} · {n(order.quantity)}</h2>
           <p className="mt-0.5 break-all text-xs text-white/45">{order.target}</p>
           <dl className="mt-4 space-y-2 text-[13px]">
             <div className="flex justify-between gap-3"><dt className="text-white/55">{t.refillOrderRow}</dt><dd className="text-right text-white">{statusText[order.status] ?? order.status}</dd></div>

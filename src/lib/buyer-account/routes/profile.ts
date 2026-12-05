@@ -2,9 +2,12 @@ import { NextRequest } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http-body";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
 import {
+  buyerRequestLocale,
   guardBuyerAccountApi,
   jsonNoStore,
+  pickBuyerCopy,
   publicUserView,
   requireClerkBuyer,
 } from "@/lib/buyer-account/http";
@@ -18,12 +21,9 @@ const schema = z.object({
     .string()
     .trim()
     .max(24)
-    .refine(
-      (v) =>
-        v === "" ||
-        (/^[+\d\s()-]+$/.test(v) && v.replace(/\D/g, "").length >= 8 && v.replace(/\D/g, "").length <= 15),
-      { message: "Nomor WhatsApp tidak valid." },
-    )
+    .refine((v) => v === "" || isValidWaNumber(v), {
+      message: "invalid_whatsapp",
+    })
     .optional(),
   notifPrefs: z
     .object({
@@ -35,6 +35,7 @@ const schema = z.object({
 });
 
 export async function PATCH(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:profile_write");
   if (blocked) return blocked;
 
@@ -46,13 +47,36 @@ export async function PATCH(req: NextRequest) {
 
   const parsed = schema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ error: "Data profil tidak valid." }, 400);
+    const waIssue = parsed.error.issues.some((i) => i.path[0] === "whatsapp");
+    return jsonNoStore(
+      {
+        error: waIssue
+          ? pickBuyerCopy(
+              locale,
+              "Nomor WhatsApp tidak valid. Gunakan format 08… atau +62…",
+              "Invalid WhatsApp number. Use 08… or international format (+62…).",
+            )
+          : pickBuyerCopy(
+              locale,
+              "Data profil tidak valid.",
+              "Invalid profile data.",
+            ),
+      },
+      400,
+    );
   }
+
+  const normalizedWhatsapp =
+    parsed.data.whatsapp === undefined
+      ? undefined
+      : parsed.data.whatsapp === ""
+        ? ""
+        : normalizeWa(parsed.data.whatsapp);
 
   const updated = await auth.store.updateProfile({
     user: auth.user,
     name: parsed.data.name,
-    whatsapp: parsed.data.whatsapp,
+    whatsapp: normalizedWhatsapp,
     notifPrefs: parsed.data.notifPrefs,
   });
 

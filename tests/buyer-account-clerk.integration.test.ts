@@ -25,7 +25,7 @@ const clerkMock = vi.hoisted(() => ({
     firstName: "Ayu",
     lastName: "Pratama",
     primaryEmailAddressId: "em_1",
-    emailAddresses: [{ id: "em_1", emailAddress: "ayu@example.com" }],
+    emailAddresses: [{ id: "em_1", emailAddress: "ayu@example.com", verification: { status: "verified" } }],
     externalAccounts: [{ provider: "google" }],
     passwordEnabled: true,
     twoFactorEnabled: false,
@@ -261,6 +261,13 @@ describe("buyer Clerk API routes & D1 profile + transaction PIN store", () => {
     clerkMock.userId = null;
     const unauth = await GET(new NextRequest("https://axvara.tech/api/account/session"));
     expect(unauth.status).toBe(401);
+
+    await getBuyerProfileStore(createDatabaseAccess(f.db)).ensureUserFromClerk({
+      clerkUserId: "user_referrer_terry",
+      email: "terry@example.com",
+      name: "Terry",
+    });
+    f.sql.prepare("UPDATE buyer_users SET referral_code='TERRY26' WHERE id=?").run("user_referrer_terry");
 
     clerkMock.userId = "user_clerk_test_01";
     const req = new NextRequest("https://axvara.tech/api/account/session", {

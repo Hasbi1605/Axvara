@@ -88,10 +88,11 @@ export async function getWalletSnapshot(db: WalletDb, identity: WalletIdentity) 
   const { column, table, pk } = owner(identity);
   // One SQLite snapshot for both pockets. A known principal with no ledger
   // starts at zero; a missing principal or a failed read never does.
+  const activeGuard = identity.kind === "buyer" ? " AND p.deleted_at IS NULL" : "";
   const result = await d1.prepare(`SELECT
       COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=a.id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1), 0) AS shopping,
       COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=a.id AND wallet_kind='affiliate' ORDER BY id DESC LIMIT 1), 0) AS affiliate
-    FROM ${table} p LEFT JOIN wallet_accounts a ON a.${column}=p.${pk} WHERE p.${pk}=?`)
+    FROM ${table} p LEFT JOIN wallet_accounts a ON a.${column}=p.${pk} WHERE p.${pk}=?${activeGuard}`)
     .bind(identity.id).first() as { shopping: number; affiliate: number } | null;
   if (!result) throw new Error("wallet_unknown_owner");
   if (![result.shopping, result.affiliate].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("wallet_invalid_balance");

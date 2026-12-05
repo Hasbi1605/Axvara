@@ -8,6 +8,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   requireClerkBuyerId,
+  resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 import { assertOrderAccessConfigured, createBuyerAccessSession } from "@/lib/order-access";
 import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
@@ -182,7 +183,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (auth.user.pin_hash) {
-    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES);
+    const limited = await admitBuyerAuthAttempt(auth.db, "pin-verify", auth.userId, MAX_PIN_FAILURES, locale);
     if (limited) return limited;
     const pinCheck = await auth.store.verifyPin({ user: auth.user, pin });
     if (!pinCheck.ok) {
@@ -199,6 +200,7 @@ export async function POST(req: NextRequest) {
         status,
       );
     }
+    await resetBuyerAuthAttempt(auth.db, "pin-verify", auth.userId);
   }
 
   try {

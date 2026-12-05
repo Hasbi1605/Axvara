@@ -1,4 +1,5 @@
 import { notifyPaymentMaintenance } from "@/lib/telegram/payment-maintenance";
+import { isD1Mode, queryFirst } from "@/lib/db";
 // src/lib/telegram/handlers/command.ts — Router perintah teks (/start, dll).
 //
 // MENGAPA dipisah: handleCommand memetakan perintah slash + label reply-keyboard
@@ -17,12 +18,12 @@ import {
   MENU_LABEL_WARRANTY, MENU_LABEL_HELP, MENU_LABEL_HELP_LEGACY,
   MENU_LABEL_SETTINGS, MENU_LABEL_SETTINGS_GLOBE_LEGACY, MENU_LABEL_SETTINGS_LEGACY, MENU_LABEL_EN,
 } from "@/lib/telegram/keyboards";
-import { welcomeMessage, helpMessage, warrantyFullMessage } from "@/lib/telegram/messages";
+import { welcomeMessage, helpMessage, warrantyFullMessage, groupCheckoutRedirectMessage } from "@/lib/telegram/messages";
 import {
   languageChooserMessage, welcomeMessageLocalized, settingsMessage,
   resumePayloadMessage,
 } from "@/lib/telegram/messages/preferences";
-import { readTgPreferences, isValidTgLocale } from "@/lib/telegram/preferences";
+import { readTgPreferences, isValidTgLocale, telegramSenderLocale } from "@/lib/telegram/preferences";
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
 import {
   checkUserChannelMembership,
@@ -284,8 +285,16 @@ export async function handleCommand(
   }
 
   if (cmd === "/orders" || cmd === "/riwayat") {
+    if (chatType !== "private" || !from || !Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) {
+      await sendMessage({
+        chat_id: chatId,
+        text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+        parse_mode: "HTML",
+      });
+      return;
+    }
     await clearPendingUnlessCreating(from);
-    await handleMyOrders(chatId, from);
+    await handleMyOrders(chatId, from, 0, { chatType });
     return;
   }
 
@@ -302,11 +311,19 @@ export async function handleCommand(
   }
 
   if (cmd === "/pesanan") {
+    if (chatType !== "private" || !from || !Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) {
+      await sendMessage({
+        chat_id: chatId,
+        text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+        parse_mode: "HTML",
+      });
+      return;
+    }
     const parts = trimmed.split(/\s+/);
     if (parts.length >= 2) {
-      await handleOrderStatus(chatId, parts[1], from?.id);
+      await handleOrderStatus(chatId, parts[1], from.id);
     } else {
-      await handleMyOrders(chatId, from);
+      await handleMyOrders(chatId, from, 0, { chatType });
     }
     return;
   }
@@ -355,8 +372,16 @@ export async function handleCommand(
     trimmed === "📦 Pesanan Saya" ||
     trimmed === "📦 My Orders"
   ) {
+    if (chatType !== "private" || !from || !Number.isSafeInteger(chatId) || chatId <= 0 || chatId !== from.id) {
+      await sendMessage({
+        chat_id: chatId,
+        text: groupCheckoutRedirectMessage(SITE.adminTelegram, { locale: await telegramSenderLocale(from) }),
+        parse_mode: "HTML",
+      });
+      return;
+    }
     await clearPendingUnlessCreating(from);
-    await handleMyOrders(chatId, from);
+    await handleMyOrders(chatId, from, 0, { chatType });
     return;
   }
 
@@ -442,19 +467,33 @@ export async function handleCommand(
   }
 
   // Existing pending-input handlers (only when non-empty non-slash text).
+  // Fetch pending_action once so normal messages don't fire 7 duplicate D1 reads.
   if (from && trimmed && !cmd.startsWith("/")) {
-    if (await handlePendingWaInput(trimmed, chatId, from)) return;
-    if (/^\d{1,3}$/.test(cmd)) {
-      if (await handlePendingQtyInput(trimmed, chatId, from)) return;
+    let pendingAction: string | null = null;
+    if (isD1Mode()) {
+      try {
+        const row = await queryFirst(`SELECT pending_action FROM telegram_users WHERE user_id=?`, String(from.id));
+        pendingAction = row?.pending_action == null ? "" : String(row.pending_action);
+      } catch {
+        pendingAction = null;
+      }
     }
-    const { handlePayq1PhoneInput } = await import("./payment-contact");
-    if (await handlePayq1PhoneInput(trimmed, chatId, from).catch(() => false)) return;
-    if (await handlePendingEmailInput(trimmed, chatId, from)) return;
-    if (await handlePendingSearchInput(trimmed, chatId, from)) return;
-    const { handleGamesPendingInput } = await import("./games");
-    if (await handleGamesPendingInput(trimmed, chatId, from)) return;
-    const { handlePediaPendingInput } = await import("./pedia");
-    if (await handlePediaPendingInput(text, chatId, from)) return;
+    if ((pendingAction === null || pendingAction.startsWith("wa_after_paid:")) && (await handlePendingWaInput(trimmed, chatId, from))) return;
+    if ((pendingAction === null || pendingAction.startsWith("qty_for:")) && (await handlePendingQtyInput(trimmed, chatId, from))) return;
+    if (pendingAction === null || pendingAction.startsWith("payq1:")) {
+      const { handlePayq1PhoneInput } = await import("./payment-contact");
+      if (await handlePayq1PhoneInput(trimmed, chatId, from).catch(() => false)) return;
+    }
+    if ((pendingAction === null || pendingAction.startsWith("email_for:")) && (await handlePendingEmailInput(trimmed, chatId, from))) return;
+    if ((pendingAction === null || pendingAction === "search:") && (await handlePendingSearchInput(trimmed, chatId, from))) return;
+    if (pendingAction === null || pendingAction.startsWith("gm_")) {
+      const { handleGamesPendingInput } = await import("./games");
+      if (await handleGamesPendingInput(trimmed, chatId, from)) return;
+    }
+    if (pendingAction === null || (pendingAction.startsWith("pd_") && !pendingAction.startsWith("pd_linkctx:"))) {
+      const { handlePediaPendingInput } = await import("./pedia");
+      if (await handlePediaPendingInput(text, chatId, from)) return;
+    }
   }
 
   // Extras text / photo handler (e.g. claim proof upload).

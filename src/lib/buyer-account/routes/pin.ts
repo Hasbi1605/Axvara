@@ -4,9 +4,12 @@ import { readJsonBody } from "@/lib/http-body";
 import { MAX_PIN_FAILURES } from "@/lib/buyer-account/config";
 import {
   admitBuyerAuthAttempt,
+  buyerRequestLocale,
   guardBuyerAccountApi,
   jsonNoStore,
+  pickBuyerCopy,
   requireClerkBuyerId,
+  resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 
 export const runtime = "edge";
@@ -18,6 +21,7 @@ const schema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const locale = buyerRequestLocale(req);
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
@@ -29,10 +33,27 @@ export async function POST(req: NextRequest) {
 
   const parsed = schema.safeParse(body.data);
   if (!parsed.success) {
-    return jsonNoStore({ ok: false, reason: "invalid_format" }, 400);
+    return jsonNoStore(
+      {
+        ok: false,
+        reason: "invalid_format",
+        error: pickBuyerCopy(
+          locale,
+          "Format PIN harus 6 angka.",
+          "PIN must be 6 digits.",
+        ),
+      },
+      400,
+    );
   }
 
-  const limited = await admitBuyerAuthAttempt(auth.db, "pin-write", auth.userId, MAX_PIN_FAILURES);
+  const limited = await admitBuyerAuthAttempt(
+    auth.db,
+    "pin-verify",
+    auth.userId,
+    MAX_PIN_FAILURES,
+    locale,
+  );
   if (limited) return limited;
 
   const res = await auth.store.updatePin({
@@ -46,5 +67,6 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ ok: false, reason: res.reason }, status);
   }
 
+  await resetBuyerAuthAttempt(auth.db, "pin-verify", auth.userId);
   return jsonNoStore({ ok: true });
 }

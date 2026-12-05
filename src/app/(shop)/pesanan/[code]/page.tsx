@@ -22,11 +22,12 @@ import { checkoutContactKey } from "@/components/storefront/WrCredentialsPanel";
 import { GatewayPaymentPanel } from "@/components/storefront/GatewayPaymentPanel";
 import { usePaymentConsent } from "@/hooks/usePaymentConsent";
 import { parseExpiry } from "@/lib/expiry";
-import { asPayLocale, cancelCopy, normalizePaymentView, orderPanelCopy, paymentCancelHidden, paymentHeading, type PayLocale, type PaymentView } from "@/lib/payment-ui";
+import { asPayLocale, cancelCopy, normalizePaymentView, orderPanelCopy, paymentCancelHidden, paymentHeading, paymentMethodLabel, type PayLocale, type PaymentView } from "@/lib/payment-ui";
 import { orderCopy } from "@/lib/i18n/order-copy";
 import { translateProductName } from "@/lib/i18n/product-name";
 import { checkoutMessage } from "@/lib/i18n/checkout-copy";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { ensureBuyerAccessSession, forgetBuyerAccessSession, isValidOrderContact, orderAccessHeaders, readOrderContact, rememberOrderContact } from "@/lib/order-access-client";
 
 type QrisInvoice = {
@@ -211,6 +212,19 @@ export default function OrderSuccessPage() {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelContact, setCancelContact] = useState("");
+  const cancelDialogRef = useRef<HTMLDivElement>(null);
+  const cancelInputRef = useRef<HTMLInputElement>(null);
+  const closeCancelDialog = useCallback(() => {
+    if (cancelling) return;
+    setConfirmingCancel(false);
+    setCancelError(null);
+  }, [cancelling]);
+  useModalA11y({
+    active: confirmingCancel,
+    containerRef: cancelDialogRef,
+    onClose: closeCancelDialog,
+    initialFocusRef: cancelInputRef,
+  });
   const polling = useRef(false);
   const buyerContact = useRef("");
   const [verifiedContact, setVerifiedContact] = useState("");
@@ -637,7 +651,7 @@ export default function OrderSuccessPage() {
 
   const summaryContent = <>
     <div className="space-y-2">{order.items.map((item, index) => <div key={index} className="flex justify-between gap-3 text-[13px] leading-5"><span className="min-w-0 break-words text-white/70">{translateProductName(item.name, order.locale)}{" "}<span className="whitespace-nowrap">× {item.qty}</span></span><span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-white">{formatRupiah(item.price * item.qty)}</span></div>)}</div>
-    <div className="mt-3 flex justify-between gap-3 border-t border-white/10 pt-3"><span className="text-sm text-white/60">{pay?.kind === "crypto" ? oc.orderTotal : oc.total} • {pay?.label || order.method.toUpperCase()}</span><span className="shrink-0 font-bold tabular-nums text-white">{formatRupiah(payableAmount)}</span></div>
+    <div className="mt-3 flex justify-between gap-3 border-t border-white/10 pt-3"><span className="text-sm text-white/60">{pay?.kind === "crypto" ? oc.orderTotal : oc.total} • {paymentMethodLabel(pay, order.method, order.locale)}</span><span className="shrink-0 font-bold tabular-nums text-white">{formatRupiah(payableAmount)}</span></div>
   </>;
 
   const deliveryFallbackBlock = !order.credentialsReady && !isDeliveryFailed && !order.automaticProgress?.length ? (
@@ -960,11 +974,12 @@ export default function OrderSuccessPage() {
               </button>
               </div>
             ) : (
-              <div className="rounded-2xl border border-red-400/20 bg-red-500/[0.06] p-4 text-left" role="dialog" aria-label={cc.dialogLabel}>
+              <div ref={cancelDialogRef} tabIndex={-1} className="rounded-2xl border border-red-400/20 bg-red-500/[0.06] p-4 text-left" role="dialog" aria-modal="true" aria-label={cc.dialogLabel}>
                 <p className="text-sm font-semibold text-red-200">{cc.title(order.code)}</p>
                 <p className="mt-1 text-xs leading-5 text-white/55">{cc.body}</p>
                 <label htmlFor="cancel-contact" className="mt-3 block text-xs font-medium text-white/60">{cc.contactLabel}</label>
                 <input
+                  ref={cancelInputRef}
                   id="cancel-contact"
                   value={cancelContact}
                   onChange={(event) => setCancelContact(event.target.value)}

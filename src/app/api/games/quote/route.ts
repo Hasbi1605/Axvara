@@ -18,6 +18,7 @@ import {
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { serializePediaQuoteMethods } from "@/lib/pedia/payment-methods";
 import { buildMethodCatalog } from "@/lib/payments/method-options";
+import { isActiveQrisConfigured } from "@/lib/payments/qris";
 import type { Locale } from "@/lib/i18n/locale";
 import { isGamesNicknameProduct, sanitizeGamesNickname } from "@/lib/games/sellable";
 import { gamesVariantName } from "@/lib/games/display-name";
@@ -95,12 +96,19 @@ export async function POST(req: NextRequest) {
   }
   const customerNickname = nickname ? sanitizeGamesNickname(nickname) || null : null;
   let catalog: Awaited<ReturnType<typeof buildMethodCatalog>> = [];
-  try { catalog = await buildMethodCatalog(unitPrice); } catch { /* Native QRIS remains available. */ }
-  if (!catalog.some((method) => method.id === "qris")) {
+  try { catalog = await buildMethodCatalog(unitPrice); } catch { /* Native QRIS remains available if configured. */ }
+  if (isActiveQrisConfigured() && !catalog.some((method) => method.id === "qris")) {
     catalog.unshift({ id: "qris", kind: "qris", label: "QRIS", sublabel: null,
       account_number: "qris", account_name: "QRIS", qris_url: null, currency: "IDR", available: true });
   }
   const paymentMethods = serializePediaQuoteMethods(catalog.filter((method): method is Exclude<typeof method, { available: false }> => method.available));
+  if (paymentMethods.length === 0) {
+    trackFunnelEvent({ stage: "quote", orderKind: "games", productId: Number(product.id), productSlug: slug,
+      variantId, subtotal: unitPrice, quantity: 1, locale: quoteLocale, outcome: "method_unavailable" }, req);
+    return NextResponse.json({
+      error: pick(locale, "Metode pembayaran sedang tidak tersedia.", "Payment methods are currently unavailable."),
+    }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+  }
   const registry = gamesRegistryGame(slug);
   const game = { slug, name: registry?.name ?? String(product.sk_product_name ?? product.product_name ?? ""), publisher: registry?.publisher ?? "" };
   const { token, quoteId } = await createGamesQuoteToken({

@@ -229,10 +229,20 @@ async function reserveChannelOrder(
 
   if (input.idempotencyKey) {
     const existing = await queryFirst(
-      `SELECT id, code, subtotal FROM orders WHERE quote_id=?`,
+      `SELECT id, code, subtotal, order_kind, quote_id, status, payment_status, buyer_user_id FROM orders WHERE quote_id=?`,
       input.idempotencyKey,
     );
     if (existing) {
+      if (
+        String(existing.order_kind ?? "apps") === "wallet_topup" ||
+        String(existing.quote_id ?? "") !== input.idempotencyKey ||
+        (input.payWithWalletBuyerId &&
+          (String(existing.status ?? "") !== "lunas" ||
+            String(existing.payment_status ?? "") !== "paid" ||
+            String(existing.buyer_user_id ?? "") !== input.payWithWalletBuyerId))
+      ) {
+        throw new StockReservationError("quote_conflict");
+      }
       return {
         code: String(existing.code),
         orderId: Number(existing.id),
@@ -309,6 +319,7 @@ async function reserveChannelOrder(
     guardIds.push(guardId);
     statements.push(d1.prepare(`INSERT INTO operation_guards(operation_id,valid)
       SELECT ?, CASE WHEN NOT EXISTS(SELECT 1 FROM orders WHERE sales_channel='telegram'
+        AND COALESCE(order_kind,'apps')!='wallet_topup'
         AND telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))) THEN 1 ELSE 0 END`)
       .bind(guardId, input.telegramChatId));
   }
@@ -639,17 +650,28 @@ async function reserveChannelOrder(
       throw new WalletInsufficientFundsError();
     }
     const message = error instanceof Error ? error.message : String(error);
-    if (input.salesChannel === "telegram" && input.telegramChatId && /operation_guards|CHECK constraint/i.test(message)) {
+    if (!isWalletPaid && input.salesChannel === "telegram" && input.telegramChatId && /operation_guards|CHECK constraint/i.test(message)) {
       const winner = await queryFirst(`SELECT id,code,subtotal FROM orders WHERE sales_channel='telegram'
+        AND COALESCE(order_kind,'apps')!='wallet_topup'
         AND telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')) ORDER BY id DESC LIMIT 1`, input.telegramChatId);
       if (winner) return { code: String(winner.code), orderId: Number(winner.id), subtotal: Number(winner.subtotal), isExisting: true };
     }
     if (input.idempotencyKey && /UNIQUE|operation_guards|CHECK constraint/i.test(message)) {
       const raceWinner = await queryFirst(
-        `SELECT id, code, subtotal FROM orders WHERE quote_id=?`,
+        `SELECT id, code, subtotal, order_kind, quote_id, status, payment_status, buyer_user_id FROM orders WHERE quote_id=?`,
         input.idempotencyKey,
       );
       if (raceWinner) {
+        if (
+          String(raceWinner.order_kind ?? "apps") === "wallet_topup" ||
+          String(raceWinner.quote_id ?? "") !== input.idempotencyKey ||
+          (input.payWithWalletBuyerId &&
+            (String(raceWinner.status ?? "") !== "lunas" ||
+              String(raceWinner.payment_status ?? "") !== "paid" ||
+              String(raceWinner.buyer_user_id ?? "") !== input.payWithWalletBuyerId))
+        ) {
+          throw new StockReservationError("quote_conflict");
+        }
         return {
           code: String(raceWinner.code),
           orderId: Number(raceWinner.id),
@@ -657,6 +679,16 @@ async function reserveChannelOrder(
           isExisting: true,
         };
       }
+    }
+    if (isWalletPaid && input.salesChannel === "telegram" && input.telegramChatId && /operation_guards|CHECK constraint/i.test(message)) {
+      const pendingNow = await queryFirst(
+        `SELECT 1 AS ok FROM orders WHERE sales_channel='telegram'
+           AND COALESCE(order_kind,'apps')!='wallet_topup'
+           AND telegram_chat_id=? AND status='pending' AND payment_status IN ('unpaid','pending')
+           AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')) LIMIT 1`,
+        input.telegramChatId,
+      );
+      if (pendingNow) throw new StockReservationError("pending_order_exists");
     }
     if (/operation_guards|CHECK constraint/i.test(message)) {
       // Best-effort diagnostics after rollback; never use this read to admit an order.
@@ -743,10 +775,13 @@ export async function createPendingChannelOrder(input: ChannelOrderInput): Promi
   // 1. Idempotency check: look for existing pending or active order with this key
   if (isD1Mode()) {
     const existing = await queryFirst(
-      `SELECT id, code, subtotal, status FROM orders WHERE quote_id=?`,
+      `SELECT id, code, subtotal, status, order_kind, quote_id FROM orders WHERE quote_id=?`,
       input.idempotencyKey,
     );
     if (existing) {
+      if (String(existing.order_kind ?? "apps") === "wallet_topup" || String(existing.quote_id ?? "") !== input.idempotencyKey) {
+        throw new StockReservationError("quote_conflict");
+      }
       return {
         code: String(existing.code),
         orderId: Number(existing.id),
@@ -902,10 +937,13 @@ export async function createPendingChannelOrder(input: ChannelOrderInput): Promi
       // guard. Check for its committed winner before classifying the error.
       if (/UNIQUE|operation_guards|CHECK constraint/i.test(message)) {
         const raceWinner = await queryFirst(
-          `SELECT id, code, subtotal FROM orders WHERE quote_id=?`,
+          `SELECT id, code, subtotal, order_kind, quote_id FROM orders WHERE quote_id=?`,
           input.idempotencyKey,
         );
         if (raceWinner) {
+          if (String(raceWinner.order_kind ?? "apps") === "wallet_topup" || String(raceWinner.quote_id ?? "") !== input.idempotencyKey) {
+            throw new StockReservationError("quote_conflict");
+          }
           return {
             code: String(raceWinner.code),
             orderId: Number(raceWinner.id),

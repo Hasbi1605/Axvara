@@ -3,38 +3,119 @@ import { clerkMiddleware } from "@clerk/nextjs/server";
 import { isSecureForRequest } from "@/lib/auth";
 import { LOCALE_COOKIE, preferenceCookie } from "@/lib/i18n/locale";
 import {
+  APEX_HOST,
+  buildCanonicalBuyerUrl,
   buildReferralCookie,
+  extractRequestHostname,
   getClerkFrontendApiOrigin,
   getClerkPublishableKey,
+  getGamesHost,
+  getPediaHost,
+  isAllowedSubdomainAccountPath,
   isBuyerAccountEnabled,
   isClerkConfigured,
+  isTrustedBuyerOriginHost,
   safeBuyerRedirectPath,
   sanitizeReferralCode,
 } from "@/lib/buyer-account/config";
-
-const PEDIA_HOST = (process.env.PEDIA_HOST || "pedia.axvara.tech").toLowerCase();
-const GAMES_HOST = (process.env.GAMES_HOST || "games.axvara.tech").toLowerCase();
+import {
+  appendBuyerBridgeCookies,
+  BUYER_BRIDGE_COOKIE,
+} from "@/lib/buyer-account/session-bridge";
 
 let cachedClerkMiddleware: NextMiddleware | null = null;
 
 function buildPublicUrl(req: NextRequest, pathname: string, search = ""): URL {
-  const rawHost =
-    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
-    req.headers.get("host")?.trim() ||
-    req.nextUrl.host;
-  const hostOnly = rawHost.toLowerCase().split(":")[0];
-  const isLoopback = hostOnly === "localhost" || hostOnly === "127.0.0.1" || hostOnly === "[::1]";
-  const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
-  const proto =
-    fwdProto === "https" || fwdProto === "http"
-      ? `${fwdProto}:`
-      : !isLoopback && process.env.NODE_ENV === "production"
-        ? "https:"
-        : req.nextUrl.protocol || "http:";
-  const url = new URL(`${proto}//${rawHost}`);
-  url.pathname = pathname;
-  url.search = search;
-  return url;
+  return buildCanonicalBuyerUrl(req, pathname, search);
+}
+
+async function maybeRedirectApexToSubdomainWithBridge(
+  req: NextRequest,
+  event: NextFetchEvent | undefined,
+  targetUrl: URL,
+): Promise<NextResponse> {
+  const host = extractRequestHostname(req.headers.get("host") || req.nextUrl.hostname);
+  const cookieHeader = req.headers.get("cookie") || "";
+  if (
+    host === APEX_HOST &&
+    isBuyerAccountEnabled() &&
+    isClerkConfigured() &&
+    cookieHeader.includes("__session") &&
+    !cookieHeader.includes(`${BUYER_BRIDGE_COOKIE}=`)
+  ) {
+    let bridgedUserId: string | null = null;
+    let bridgedEmail = "";
+    const syntheticEvent =
+      event ?? ({ waitUntil: () => {} } as unknown as NextFetchEvent);
+    const probeMw = clerkMiddleware(
+      async (authObj) => {
+        const a = await authObj();
+        bridgedUserId = a.userId;
+        const claims = (a as { sessionClaims?: Record<string, unknown> | null }).sessionClaims;
+        if (typeof claims?.email === "string") bridgedEmail = claims.email;
+        return NextResponse.next();
+      },
+      () => ({
+        publishableKey: getClerkPublishableKey(),
+        signInUrl: "/masuk",
+        signUpUrl: "/daftar",
+      }),
+    );
+    try {
+      await probeMw(req, syntheticEvent);
+    } catch {
+      // Ignore Clerk middleware probe failures when bridge fallback is not yet ready.
+    }
+    if (bridgedUserId) {
+      const res = NextResponse.redirect(targetUrl, 307);
+      res.headers.set("Cache-Control", "private, no-store");
+      await appendBuyerBridgeCookies(res, {
+        uid: bridgedUserId,
+        email: bridgedEmail,
+        host: APEX_HOST,
+        isSecure: true,
+      });
+      return res;
+    }
+  }
+  return NextResponse.redirect(targetUrl, 308);
+}
+
+function guardMutatingOrigin(request: NextRequest, allowTrustedSubdomainOrigin = false): NextResponse | null {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return null;
+  const origin = request.headers.get("origin");
+  const h = request.headers.get("host");
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (process.env.NODE_ENV === "production" && !origin && !fetchSite) {
+    return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
+  }
+  let trustedCrossSubdomain = false;
+  if (origin && h) {
+    try {
+      const parsedOrigin = new URL(origin);
+      const sameHost = parsedOrigin.host.toLowerCase() === h.toLowerCase();
+      const trustedPair =
+        allowTrustedSubdomainOrigin &&
+        !sameHost &&
+        parsedOrigin.port === "" &&
+        isTrustedBuyerOriginHost(extractRequestHostname(parsedOrigin.host)) &&
+        isTrustedBuyerOriginHost(extractRequestHostname(h));
+      if (!sameHost && !trustedPair) {
+        return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
+      }
+      if (process.env.NODE_ENV === "production" && parsedOrigin.protocol !== "https:") {
+        return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
+      }
+      trustedCrossSubdomain = trustedPair;
+    } catch {
+      return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+    }
+  }
+  const allowedSites = trustedCrossSubdomain ? ["same-origin", "same-site", "none"] : ["same-origin", "none"];
+  if (fetchSite && !allowedSites.includes(fetchSite)) {
+    return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
+  }
+  return null;
 }
 
 function getBuyerClerkMiddleware(): NextMiddleware {
@@ -42,29 +123,9 @@ function getBuyerClerkMiddleware(): NextMiddleware {
     cachedClerkMiddleware = clerkMiddleware(
       async (auth, request) => {
         const p = request.nextUrl.pathname;
-        if (
-          p.startsWith("/api/") &&
-          ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)
-        ) {
-          const origin = request.headers.get("origin");
-          const h = request.headers.get("host");
-          const fetchSite = request.headers.get("sec-fetch-site");
-          if (process.env.NODE_ENV === "production" && !origin && !fetchSite) {
-            return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
-          }
-          if (origin && h) {
-            try {
-              const parsedOrigin = new URL(origin);
-              if (parsedOrigin.host !== h || (process.env.NODE_ENV === "production" && parsedOrigin.protocol !== "https:")) {
-                return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
-              }
-            } catch {
-              return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
-            }
-          }
-          if (fetchSite && !["same-origin", "none"].includes(fetchSite)) {
-            return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
-          }
+        if (p.startsWith("/api/")) {
+          const blocked = guardMutatingOrigin(request, true);
+          if (blocked) return blocked;
         }
 
         if (p === "/akun" || p.startsWith("/akun/")) {
@@ -105,13 +166,38 @@ export async function middleware(req: NextRequest, event?: NextFetchEvent) {
 }
 
 async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
-  const host = (req.headers.get("host") || req.nextUrl.hostname || "").toLowerCase().split(":")[0] || "";
+  const gamesHost = getGamesHost();
+  const pediaHost = getPediaHost();
+  const host = extractRequestHostname(req.headers.get("host") || req.nextUrl.hostname);
   const path = req.nextUrl.pathname;
-  if (process.env.NODE_ENV === "production" && (path === "/admin" || path.startsWith("/admin/")) && host !== "axvara.tech") {
-    const url = new URL("https://axvara.tech/admin");
+
+  if (process.env.NODE_ENV === "production" && (path === "/admin" || path.startsWith("/admin/")) && host !== APEX_HOST) {
+    const url = new URL(`https://${APEX_HOST}${path}`);
     url.search = req.nextUrl.search;
     return NextResponse.redirect(url, 307);
   }
+
+  // Fail-closed 404 for privileged/control endpoints on non-apex AXVARA subdomains (www, games, pedia).
+  const isNonApexAxvaraSubdomain =
+    Boolean(host) &&
+    host !== APEX_HOST &&
+    (host === gamesHost || host === pediaHost || host === "www.axvara.tech" || host.endsWith(`.${APEX_HOST}`));
+  const isApexOnlyControlPath =
+    path === "/api/admin" ||
+    path.startsWith("/api/admin/") ||
+    path === "/api/auth" ||
+    path.startsWith("/api/auth/") ||
+    path === "/api/agent" ||
+    path.startsWith("/api/agent/") ||
+    path === "/mcp" ||
+    path.startsWith("/mcp/");
+  if (isNonApexAxvaraSubdomain && isApexOnlyControlPath) {
+    return NextResponse.json(
+      { error: "not_found" },
+      { status: 404, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const isAsset = path.startsWith("/api/") || path.startsWith("/_next/")
     || path.startsWith("/brand/") || path.startsWith("/icons/")
     || path.startsWith("/og/") || path === "/favicon.svg" || path === "/favicon.ico"
@@ -137,19 +223,27 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
         : new NextResponse("Not Found", { status: 404 });
     }
     const isNonApexAxvaraHost =
-      host !== "axvara.tech" &&
-      (host === GAMES_HOST || host === PEDIA_HOST || host.endsWith(".axvara.tech") || host.endsWith(".pages.dev"));
-    if (process.env.NODE_ENV === "production" && isNonApexAxvaraHost) {
+      Boolean(host) &&
+      host !== APEX_HOST &&
+      (host === gamesHost || host === pediaHost || host.endsWith(`.${APEX_HOST}`) || host.endsWith(".pages.dev"));
+    if (isNonApexAxvaraHost) {
       if (isAccountApi) {
-        return NextResponse.json({ error: "not_found" }, { status: 404 });
+        if (isAllowedSubdomainAccountPath(path, host)) {
+          const blocked = guardMutatingOrigin(req, true);
+          if (blocked) return blocked;
+          return NextResponse.next();
+        }
+        return NextResponse.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
       }
-      const apexUrl = new URL(`https://axvara.tech${path}`);
-      apexUrl.search = req.nextUrl.search;
-      apexUrl.searchParams.delete("sign_in_force_redirect_url");
-      apexUrl.searchParams.delete("sign_up_force_redirect_url");
-      const res = NextResponse.redirect(apexUrl, 307);
-      res.headers.set("Cache-Control", "no-store");
-      return res;
+      if (process.env.NODE_ENV === "production" || host.endsWith(`.${APEX_HOST}`)) {
+        const apexUrl = new URL(`https://${APEX_HOST}${path}`);
+        apexUrl.search = req.nextUrl.search;
+        apexUrl.searchParams.delete("sign_in_force_redirect_url");
+        apexUrl.searchParams.delete("sign_up_force_redirect_url");
+        const res = NextResponse.redirect(apexUrl, 307);
+        res.headers.set("Cache-Control", "no-store");
+        return res;
+      }
     }
     if (isReferralRedirect) {
       return NextResponse.next();
@@ -225,17 +319,17 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
   }
 
   const gamesPath = path === "/games" || path.startsWith("/games/");
-  if (host !== GAMES_HOST && gamesPath && host !== "localhost" && !host.startsWith("127.")) {
+  if (host !== gamesHost && gamesPath && host !== "localhost" && !host.startsWith("127.") && host !== "[::1]") {
     const url = req.nextUrl.clone();
     url.protocol = "https:";
-    url.host = GAMES_HOST;
+    url.host = gamesHost;
     url.pathname = path.replace(/^\/games(?=\/|$)/, "").replace(/\/$/, "") || "/";
-    return NextResponse.redirect(url, 308);
+    return maybeRedirectApexToSubdomainWithBridge(req, event, url);
   }
   const gamesShared = ["/api", "/_next", "/brand", "/icons", "/og", "/r2", "/mcp", "/admin"]
     .some(prefix => path === prefix || path.startsWith(`${prefix}/`));
   const gamesAsset = /\.[a-z0-9]+$/i.test(path) && path !== "/sitemap.xml" && path !== "/robots.txt";
-  if (host === GAMES_HOST && !isAsset && !gamesShared && !gamesAsset && !gamesPath) {
+  if (host === gamesHost && !isAsset && !gamesShared && !gamesAsset && !gamesPath) {
     const url = req.nextUrl.clone();
     url.pathname = path === "/" ? "/games" : `/games${path}`;
     return NextResponse.rewrite(url);
@@ -243,31 +337,33 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
 
   // PEDIA (2026-10-07, PEDIA-PRD §9.2): pedia.axvara.tech → rewrite /pedia/*.
   // axvara.tech/pedia/* → 308 ke subdomain (satu URL kanonis).
-  if (host === PEDIA_HOST && process.env.PEDIA_ENABLED === "true" && !isAsset && !path.startsWith("/pedia")) {
+  if (host === pediaHost && process.env.PEDIA_ENABLED === "true" && !isAsset && !path.startsWith("/pedia")) {
     const url = req.nextUrl.clone();
     url.pathname = path === "/" ? "/pedia" : `/pedia${path}`;
     return NextResponse.rewrite(url);
   }
-  if (host !== PEDIA_HOST && (path === "/pedia" || path.startsWith("/pedia/"))) {
+  if (host !== pediaHost && (path === "/pedia" || path.startsWith("/pedia/"))) {
     // Dev lokal (127.0.0.1/localhost): buka langsung tanpa redirect.
-    if (host.startsWith("127.") || host === "localhost") {
+    if (host.startsWith("127.") || host === "localhost" || host === "[::1]") {
       return NextResponse.next();
     }
     const url = req.nextUrl.clone();
     url.protocol = "https:";
-    url.host = PEDIA_HOST;
+    url.host = pediaHost;
     // `/pedia/p/x` → `/p/x` (dulu menghasilkan `//p/x`).
     url.pathname = path.replace(/^\/pedia(?=\/|$)/, "").replace(/\/$/, "") || "/";
-    return NextResponse.redirect(url, 308);
+    return maybeRedirectApexToSubdomainWithBridge(req, event, url);
   }
 
   // API requests are excluded from the page rewrite above.
   if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && path.startsWith("/api/")) {
     const origin = req.headers.get("origin");
-    const host = req.headers.get("host");
-    if (origin && host) {
+    const hostHeader = req.headers.get("host");
+    if (origin && hostHeader) {
       try {
-        if (new URL(origin).host !== host) return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
+        if (new URL(origin).host.toLowerCase() !== hostHeader.toLowerCase()) {
+          return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
+        }
       } catch {
         return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
       }
@@ -284,9 +380,6 @@ function securityHeaders(res: Response, req: NextRequest) {
   // F-11 fix: removed blob: from admin img-src
   // 2026-10-03: frame-src youtube-nocookie untuk embed tutorial di /artikel
   // (player dirender server-only via <iframe>, bukan HTML mentah Markdown).
-  // 2026-11-12: katalog Games SK memakai gambar produk supplier yang lolos
-  // allowlist server. Izinkan HANYA path produk tersebut di CSP publik;
-  // host/path lain tetap diblokir dan CSP admin tidak diubah.
   const YOUTUBE_FRAME = "frame-src https://www.youtube-nocookie.com;";
   const pathname = req.nextUrl.pathname;
   const isAdmin = pathname.startsWith("/admin") || pathname.startsWith("/api/admin");

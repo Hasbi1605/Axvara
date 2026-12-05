@@ -11,6 +11,7 @@ afterEach(() => { for (const f of fixtures.splice(0)) f.close(); vi.restoreAllMo
 function seed() {
   clearRateLimitBucketsForTest();
   vi.stubEnv("PEDIA_ENABLED", "true"); vi.stubEnv("PEDIA_ORDERS_ENABLED", "true"); vi.stubEnv("ADMIN_JWT_SECRET", "atomic-checkout-test-secret");
+  vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris"); vi.stubEnv("KLIKQRIS_ENABLED", "true"); vi.stubEnv("KLIKQRIS_API_KEY", "fixture-qris-key"); vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123456");
   const f=createD1Fixture();fixtures.push(f);
   f.sql.exec(`INSERT INTO pedia_products(id,slug,platform,metric,target_kind,name,packages_json,step,is_active) VALUES(1,'followers-instagram','instagram','followers','profile','Followers','[100]',1,1);
     INSERT INTO pedia_tiers(id,product_id,tier,supplier,supplier_service_id,price_group,markup_pct,min_profit_rp,is_active) VALUES(1,1,'standar','indosmm',1,'G3',0,1000,1);

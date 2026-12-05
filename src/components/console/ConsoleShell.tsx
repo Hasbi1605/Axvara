@@ -329,6 +329,7 @@ function ShellBody({ children }: { children: ReactNode }) {
       await buyerAuth.signOut("/masuk");
       return;
     }
+    await buyerAuth.signOut("/masuk");
     router.replace("/masuk");
   };
 
