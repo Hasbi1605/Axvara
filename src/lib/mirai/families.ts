@@ -53,6 +53,22 @@ export const MIRAI_GROUP_SPECS: Record<string, MiraiGroupSpec> = {
     imageUrl: "/r2/products/293b85da8d371b02c13c4ad854df2220.webp",
     category: 1,
   },
+  claudesub: {
+    key: "claudesub",
+    name: "Claude Subscription 20x",
+    slug: "claude-subscription-20x-mr",
+    images: ["claude-api-tunvn", "claude-pro"],
+    imageUrl: "/r2/products/6b3418cf186ff85db47cc042c2f59ad9.webp",
+    category: 1,
+  },
+  gptsub: {
+    key: "gptsub",
+    name: "Codex Subscription 20x",
+    slug: "codex-subscription-20x-mr",
+    images: ["chatgpt-plus-1-bulan", "chatgpt-plus-av", "chatgpt-tunvn"],
+    imageUrl: "/r2/products/f87f491ee2f9034845db18eb08c9236d.webp",
+    category: 1,
+  },
 };
 
 /** FNV-1a 32-bit: stable, dependency-free short hash for buyer-visible fallback slugs. */
@@ -108,6 +124,7 @@ export function miraiCategoryForName(groupKey: string, name: string): number {
   const lowered = name.trim().toLowerCase();
   if (
     lowered.includes("gpt") ||
+    lowered.includes("codex") ||
     lowered.includes("claude") ||
     lowered.includes("token") ||
     lowered.includes("deepseek") ||

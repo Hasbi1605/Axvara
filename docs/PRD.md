@@ -506,6 +506,20 @@ Mirai diuji dengan fixture saja. Lihat [arsitektur supplier](ARCHITECTURE.md#165
 - CapCut Pro menambah varian Individual 12 bulan (`SB-148`, tanpa kredit AI), dan Replit Core menambah akun 1 bulan dengan kredit $20 (`SB-150`). Replit tahunan tetap nonaktif.
 - Skillshare, YouTube Premium Lite, NordVPN on-request, dan kedua kandidat AIVault (Gemini Plus India 12 bulan dan Codex 2.500 kredit) tidak diaktifkan.
 
+### Ekspansi Katalog Lintas Supplier & Pembersihan Varian Mati — 5 Desember 2026 (lokal, rilis via CI)
+
+- **Tutup stok kosong & tambah varian di grup existing (Prioritas 1):**
+  - **HMA VPN (Grup `#10`):** mengaktifkan SK `#82` (`SK-66` 1 Bulan Sharing) dan Jaspay `#19` (`jaspay:hma:` 30 Hari; varian WR manual `#40` tetap nonaktif) serta menyegarkan pemenang Slot `#8` (`Key 30 Hari`) saat TUNVN kosong.
+  - **Surfshark VPN (Grup `#20`):** menautkan `TUNVN-123` (`2 Bulan Private (Full Garansi)`) ke grup dengan copy ID/EN dan panduan OTP `axvara.tech/go/otp-generator`.
+  - **Windows 10 / 11 Pro:** mengaktifkan `SB-151` (`Key 1 PC (Lifetime)`) di kategori `Developer & Tools` dan menggabungkannya dalam grup `merge_variants` baru bersama `#23` (`prefer_product_id = 23`).
+  - **CapCut Pro (Grup `#5`):** mengoreksi label `TUNVN-121` menjadi `Pro 7 Hari (Full Garansi)` dengan copy ID/EN dan mengaktifkannya.
+  - **Tetap ditahan OFF atas keputusan owner:** `SB-145` (ChatGPT Business StoreBat) dan WR `#22` (MS Office WR).
+- **Produk baru mandiri, MiraiAPI, dan tools AI/Developer (Prioritas 2):**
+  - **PDF2Go Premium (`SB-162`):** produk baru 12 bulan dengan ikon lokal `/brand/catalog/products/pdf2go.jpg` dan copy ID/EN.
+  - **MiraiAPI:** mengaktifkan 4 produk token existing (`API Claude`, `API GPT + Claude`, `API GPT`, `API Model China`; 15 varian) serta mengonsolidasikan 6 paket `Subscription 20x` baru menjadi 2 produk rapi: **Claude Subscription 20x** (`$100/$500/$1.000`, 30 hari) dan **Codex Subscription 20x** (`$100/$500/$1.000`, 30 hari).
+  - **12 Tools AI & Developer StoreBat:** mengaktifkan 11 produk mandiri (Airtable, Autodesk Admin, Framer Pro, Lovable Pro, Manus Pro, Mobbin, n8n Starter, OpenRouter Credit, Railway Hobby, Runway Pro, Warp Build dengan batas redeem 48 jam) dan varian `SB-2` (`Creator 12 Bulan`) di `#400` ElevenLabs (Grup `#40`).
+- **Pembersihan & pemetaan backup:** menonaktifkan 5 varian StoreBat yang sudah hilang dari upstream (`SB-137`, `SB-117`, `SB-30`, `SB-50`, `SB-143`, tetap mempertahankan kartu tetap `#407` Grup `#34`) dan 18 varian Sekalipay berstatus `off` + stok 0; serta memetakan 2 layanan VPN baru AIVault (`Proton VPN 12 Bulan` → Grup `#44`, `NordVPN 1 Bulan` → Grup `#35`) agar otomatis siap jual saat restok.
+
 ## Grup produk lintas supplier — keputusan owner16 November2026
 
 Menggantikan pasangan WR/SK/Opsi B di snapshot lama. Admin dapat mengelompokkan

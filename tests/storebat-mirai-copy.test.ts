@@ -40,7 +40,9 @@ describe("StoreBat & Mirai curated copy modules + 0141 supplier_links", () => {
         expect(famCopy.category_id).toBe(spec.category);
       }
       expect(spec.images.length > 0 || Boolean(spec.imageUrl), `missing image/imageUrl for ${spec.key}`).toBe(true);
-      if (spec.imageUrl) expect(spec.imageUrl).toMatch(/^\/r2\/products\/[a-f0-9]+\.webp$/);
+      if (spec.imageUrl) {
+        expect(spec.imageUrl).toMatch(/^(?:\/r2\/products\/[a-f0-9]+\.webp|\/brand\/catalog\/products\/[a-z0-9][a-z0-9._-]*\.(?:webp|png|jpe?g|avif|svg))$/i);
+      }
 
       for (const idStr of Object.keys(spec.members)) {
         const id = Number(idStr);
@@ -78,6 +80,8 @@ describe("StoreBat & Mirai curated copy modules + 0141 supplier_links", () => {
       "MR-CLAUDE_10M", "MR-CLAUDE_50M", "MR-CLAUDE_100M", "MR-CLAUDE_500M",
       "MR-FULL_10M", "MR-FULL_50M", "MR-FULL_100M", "MR-FULL_500M",
       "MR-TAU_50M", "MR-TAU_100M", "MR-TAU_500M",
+      "MR-CLAUDESUB_100", "MR-CLAUDESUB_500", "MR-CLAUDESUB_1000",
+      "MR-GPTSUB_100", "MR-GPTSUB_500", "MR-GPTSUB_1000",
     ];
     const actualMiraiSkus = Object.values(MIRAI_COPY).flatMap((f) => Object.keys(f.variants));
     expect(actualMiraiSkus.sort()).toEqual(expectedMiraiSkus.sort());

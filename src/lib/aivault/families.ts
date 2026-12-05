@@ -12,6 +12,8 @@ const specs: (Omit<AivaultFamily, "label"> & { services: Record<string, string> 
   { key: "duolingo", name: "Duolingo Super", slug: "duolingo-super-av", images: ["duolingo-sk","duolingo-sb"], services: { service_duolingo_12m: "Super 12 Bulan" } },
   { key: "ilovepdf", name: "iLovePDF Premium", slug: "ilovepdf-premium-1-year-1d779655-av", images: [], services: { service_ilovepdf_1y: "Premium 1 Tahun", service_ilovepdf_nw: "Premium (Tanpa Garansi)" } },
   { key: "uned-mail", name: "Email Student UNED", slug: "email-student-uned-av", images: [], imageUrl: "/r2/products/c204df6e033ebd2e9f018f51e76f1a5e.webp", services: { service_uned_mail: "Email Student UNED (Spanyol)" } },
+  { key: "proton-vpn-1y", name: "Proton VPN", slug: "proton-vpn-1y-av", images: ["proton-vpn-plus-14-28-days-607a572e-av", "proton-vpn-sb"], services: { service_proton_vpn_1y: "Plus 12 Bulan" } },
+  { key: "nord-vpn", name: "NordVPN", slug: "nord-vpn-av", images: ["nord-vpn-sk", "nord-vpn-tunvn", "nord-vpn-sb"], services: { service_nord_vpn_1m: "1 Bulan Private" } },
 ];
 /** FNV-1a 32-bit: stable, dependency-free short hash for buyer-visible fallback slugs. */
 export function aivaultSlugHash(value: string): string {

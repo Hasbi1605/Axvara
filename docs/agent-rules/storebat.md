@@ -1,5 +1,14 @@
 # Aturan agent — StoreBat / VenteBot (18–19 November 2026)
 
+## Ekspansi katalog (`SB-151`, `SB-162`, 12 tools AI/Dev) & pembersihan varian hilang (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
+
+- Atas instruksi owner, pemetaan & kurasi `src/lib/storebat/{families,copy}.ts` ditambah migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`) menerapkan:
+  - **Windows 11 Pro (`SB-151`, `#51979`):** rekey `product:151` → `windows` / `windows-11-pro-sb`, pindah ke kategori 6 (`Developer & Tools`), foto R2 Windows + copy ID/EN (`Key 1 PC (Lifetime)`), aktifkan, lalu gabungkan ke grup `merge_variants` baru **`Windows 10 / 11 Pro`** (`prefer_product_id = 23`, bersama `#23`).
+  - **PDF2Go Premium (`SB-162`, `#52003`):** rekey `product:162` → `pdf2go` / `pdf2go-sb`, pasang ikon lokal `/brand/catalog/products/pdf2go.jpg`, copy ID/EN (`Premium 12 Bulan`), dan aktifkan.
+  - **12 Tools AI & Developer:** aktifkan 11 produk mandiri (`#385` Airtable `SB-76`, `#389` Autodesk Admin `SB-53`, `#405` Framer Pro `SB-7`, `#418` Lovable Pro `SB-4`, `#420` Manus Pro `SB-86`, `#424` Mobbin `SB-11`, `#426` n8n Starter `SB-27`, `#429` OpenRouter Credit `SB-138`, `#436` Railway Hobby `SB-87`, `#440` Runway Pro `SB-77`, `#450` Warp Build `SB-16` dengan koreksi batas redeem `7 hari → 48 jam`) + varian `SB-2` (`Creator 12 Bulan`) di `#400` ElevenLabs (Grup `#40`; `SB-73` tetap OFF), disertai `images` JSON dan durasi/garansi terstruktur.
+  - **Pembersihan varian hilang (`disappeared = 1`):** nonaktifkan `SB-137`, `SB-117`, `SB-30`, `SB-50`, `SB-143` (tanpa menonaktifkan kartu tetap `#407` Grup `#34`).
+  - **Tetap ditahan OFF atas keputusan owner:** `SB-145` (ChatGPT Business StoreBat), `SB-160`/`SB-161` (Cursor/Crunchyroll), `SB-163` (YouTube 1M), `SB-73` (ElevenLabs Scale), serta daftar hold sebelumnya. Catatan operasional (snapshot 5 Des 2026): saldo StoreBat `$3.81` perlu diisi ulang agar produk `$3.99`–`$59.99` dapat auto-fulfill penuh.
+
 ## Hardening Wave P1 (guard SQL orphan discovery, H-14) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - `src/lib/storebat/orders.ts`: query discovery orphan `processStorebatOrders` kini memvalidasi `json_valid(o.items) AND json_type(o.items)='array'`, `j.type='object'`, non-truthy `unique_units`, serta predikat kelayakan lengkap (SKU/family/kind/product_id/bounds/muse_invite_code) sebelum `ORDER BY o.id LIMIT 8` — mencegah crash `malformed JSON` pada elemen skalar dan starvation `LIMIT 8` oleh order tidak memenuhi syarat.

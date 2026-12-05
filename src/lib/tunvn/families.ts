@@ -77,7 +77,7 @@ export const TUNVN_FAMILIES: readonly TunvnFamily[] = [
       { supplier_product_id: 37, label: "Team 1 Bulan", sort: 3 },
       { supplier_product_id: 67, label: "6 Bulan", sort: 4 },
       { supplier_product_id: 119, label: "Pro 7 Hari (200–500 Kredit)", sort: 5 },
-      { supplier_product_id: 121, label: "Pro 6 Hari (Full Garansi)", sort: 6 },
+      { supplier_product_id: 121, label: "Pro 7 Hari (Full Garansi)", sort: 6 },
     ],
   },
   {
@@ -150,6 +150,13 @@ export const TUNVN_FAMILIES: readonly TunvnFamily[] = [
     slug: "nord-vpn-tunvn",
     imageFromSlugs: ["nord-vpn-sk"],
     members: [{ supplier_product_id: 105, label: "Kupon 3 Bulan", sort: 1 }],
+  },
+  {
+    key: "surfshark",
+    name: "Surfshark VPN",
+    slug: "surfshark-vpn-tunvn",
+    imageFromSlugs: ["surfshark-vpn", "surfshark-vpn-sk"],
+    members: [{ supplier_product_id: 123, label: "2 Bulan Private (Full Garansi)", sort: 1 }],
   },
   {
     key: "gemini",

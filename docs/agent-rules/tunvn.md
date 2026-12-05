@@ -1,5 +1,11 @@
 # Aturan agent — Supplier TUNVN PREHUB (reseller Telegram)
 
+## Aktivasi Surfshark 2M (`TUNVN-123`) & koreksi CapCut 7D (`TUNVN-121`) (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
+
+- `src/lib/tunvn/families.ts` dan migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`):
+  - **`TUNVN-123`** (`#51981` `p123` → `surfshark` / `surfshark-vpn-tunvn`): foto R2 Surfshark, deskripsi + S&K/aktivasi ID+EN (panduan OTP `axvara.tech/go/otp-generator`), label `2 Bulan Private (Full Garansi)` (`duration = 2 month`, `warranty = full 60 day`), `is_active = 1`, `tunvn_products.visible = 1`, dan digabungkan ke **Grup `#20` (`Surfshark VPN`)**.
+  - **`TUNVN-121`** (`#123` `capcut-pro-tunvn`, Grup `#5`): label dikoreksi dari `"Pro 6 Hari (Full Garansi)"` → **`"Pro 7 Hari (Full Garansi)"`** (`duration = 7 day`, `warranty = full 7 day`) mengikuti upstream `Capcut Pro 7 Days (FW)`, dilengkapi S&K/aktivasi ID+EN, `is_active = 1`, dan `tunvn_products.visible = 1`.
+
 ## Hardening Wave P1 (resi non-JSON tersegel, H-13) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - `src/lib/tunvn/orders.ts`: pemanggilan `parseTunvnResponse` pada jalur replay resi tersegel maupun respons baru kini menangkap error parse JSON dan menetapkannya sebagai terminal `status='needs_admin', last_error='invalid_receipt'` (bukan `dispatch_unconfirmed`). `AUTO_RECOVERY_SQL` tidak lagi memungut ulang resi HTML/non-JSON yang sama setiap 3 menit tanpa henti.

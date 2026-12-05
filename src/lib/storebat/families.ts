@@ -73,6 +73,8 @@ export const STOREBAT_FAMILY_SPECS: (Omit<StorebatFamily, "label"> & { members: 
   { key: "apple-music", name: "Apple Music", slug: "apple-music-sb", category: 2, images: ["apple-music", "apple-music-sk", "apple-music-av"], members: { 110: "5 Bulan" } },
   { key: "crunchyroll", name: "Crunchyroll", slug: "crunchyroll-sb", category: 2, images: ["crunchyroll", "crunchyroll-sk"], members: { 109: "1 Bulan (Link)" } },
   { key: "waking-up", name: "Waking Up", slug: "waking-up-sb", category: 2, images: [], imageUrl: "/r2/products/bcf819ea0e2da9d56605e68b396b2145.webp", members: { 89: "12 Bulan" } },
+  { key: "windows", name: "Windows 11 Pro", slug: "windows-11-pro-sb", category: 6, images: ["windows-10-11-pro"], members: { 151: "Key 1 PC (Lifetime)" } },
+  { key: "pdf2go", name: "PDF2Go Premium", slug: "pdf2go-sb", category: 3, images: [], imageUrl: "/brand/catalog/products/pdf2go.jpg", members: { 162: "Premium 12 Bulan" } },
 ];
 const families = new Map<number, StorebatFamily>(STOREBAT_FAMILY_SPECS.flatMap(({ members, ...family }) =>
   Object.entries(members).map(([id, label]) => [Number(id), { ...family, label }] as const)));

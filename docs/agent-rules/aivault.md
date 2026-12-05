@@ -1,5 +1,12 @@
 # AIVault Hub — keputusan owner 15 November 2026
 
+## Pemetaan & penggabungan backup 2 layanan VPN baru (`service_proton_vpn_1y`, `service_nord_vpn_1m`) (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
+
+- `src/lib/aivault/families.ts` dan migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`) memetakan, melengkapi foto R2 existing + copy ID/EN, mengaktifkan, dan menggabungkan ke grup `merge_variants` dua layanan VPN baru AIVault agar otomatis muncul begitu AIVault restok:
+  - **`#51992`** (`service:service_proton_vpn_1y` → `proton-vpn-1y` / `proton-vpn-1y-av`, label `Plus 12 Bulan`, `duration = 12 month`) → **Grup `#44` (`Proton VPN Plus`)**.
+  - **`#51993`** (`service:service_nord_vpn_1m` → `nord-vpn` / `nord-vpn-av`, label `1 Bulan Private`, `duration = 1 month`) → **Grup `#35` (`NordVPN`)**.
+- Layanan uji/non-kurasi seperti `service_1789191878` tetap nonaktif.
+
 ## Checkout saat tautan varian hilang — 30 November 2026 (rilis via CI)
 
 - Jika SKU `AV-*` pada induk AIVault kehilangan `aivault_service_id`, factory web dan Telegram menolak order baru sebelum reservasi. SKU tidak dipakai untuk menebak service atau membuat order manual. Snapshot historis tetap tidak diubah.

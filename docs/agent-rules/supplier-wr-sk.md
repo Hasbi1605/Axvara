@@ -1,5 +1,12 @@
 # Aturan agent — Supplier WR/SK, proxy VPS, dispatch
 
+## Aktivasi backup HMA VPN (`#82` SK, `#19` Jaspay) & pembersihan 18 varian SK `off` (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
+
+- Atas instruksi owner melalui migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`):
+  - **HMA VPN (Grup `#10`):** mengaktifkan induk SK `#82` (`hidemyass-vpn-sk`, `SK-66`/`SK-15721` dilengkapi `duration = 30 day`) dan induk WR/Jaspay `#19` (`hma-vpn`, varian `jaspay:hma:` `#5642` aktif, **menjaga varian WR manual `#40` tetap OFF** dan shadow `#51980` tidak disentuh), serta menyegarkan pemenang Slot `#8` (`Key 30 Hari`) ke `#5642` saat `TUNVN-103` kosong.
+  - **MS Office WR (`#22`):** tetap nonaktif atas instruksi eksplisit owner.
+  - **Pembersihan SK mati:** menonaktifkan 18 varian Sekalipay berstatus upstream `sk_status = 'off' AND sk_stock = 0` (`SK-21`, `SK-57`, `SK-17`, `SK-1025`, `SK-3333`, `SK-3334`, `SK-5436`, `SK-11013`, `SK-5398`, `SK-5434`, `SK-1390`, `SK-5`, `SK-59`, `SK-9248`, `SK-15`, `SK-39`, `SK-40`, `SK-41`).
+
 ## Normalisasi label Jaspay, durasi WR & migrasi kurasi 0181 — 5 Desember 2026 (lokal → rilis via CI)
 
 - **Normalisasi label awal Jaspay (`src/lib/warung-rebahan/jaspay.ts`, `src/lib/warung-rebahan/sync/jaspay-catalog.ts`):** `formatJaspayInitialLabel(packageName)` merapikan nama paket mentah Jaspay sebelum ditulis ke `product_variants.label` saat `INSERT` dan saat `UPDATE` varian yang belum pernah di-rename admin (mis. `"VIP · Email · None · 7 hari"` → `"VIP - 7 Hari"`, `"Akun baru · 14 hari · Backfree"` → `"Akun Baru - 14 Hari (Garansi Backfree)"`, `"7 hari"` → `"7 Hari"`). Nama mentah upstream tetap disimpan di `wr_variants.wr_variant_name`; guard `UPDATE` mencocokkan nama mentah maupun hasil normalisasi sebelumnya sehingga rename kustom admin tetap terlindungi dan sweep identik tetap 0-write. `sync/jaspay-catalog.ts` tetap mematuhi invarian bahwa sync WR tidak pernah menyentuh kolom `admin_terms`/`admin_activation`/`admin_copy_fingerprint`.

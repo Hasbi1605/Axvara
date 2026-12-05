@@ -1,5 +1,11 @@
 # Aturan agent — MiraiAPI (18–19 November 2026)
 
+## Aktivasi katalog Mirai & konsolidasi 6 paket Subscription 20x (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
+
+- Menggantikan status awal rollout `"seluruh paket tetap OFF"` di snapshot 18 Nov 2026 atas keputusan owner:
+  - `src/lib/mirai/{families,copy}.ts`: tambah family **`claudesub`** (`Claude Subscription 20x` → `claude-subscription-20x-mr`, kategori 1) dan **`gptsub`** (`Codex Subscription 20x` → `codex-subscription-20x-mr`, kategori 1 via `miraiCategoryForName` yang kini mengenali `"codex"`), lengkap dengan copy ID+EN untuk ke-6 paket (`CLAUDESUB_100/500/1000`, `GPTSUB_100/500/1000`).
+  - Migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`) mengaktifkan 4 produk token existing (`#454` API Claude, `#455` API GPT + Claude, `#456` API GPT, `#457` API Model China — total 15 varian + backfill `products.images`), mengonsolidasikan `#51995` (`claudesub` + `MR-CLAUDESUB_500/1000` dipindah dari `#51996`/`#51997` yang diarsipkan) dan `#51998` (`gptsub` + `MR-GPTSUB_500/1000` dipindah dari `#51999`/`#52000` yang diarsipkan) beserta `mirai_packages.axvara_product_id` sehingga `projectMiraiCatalog` tetap cocok 1-ke-1 dengan `stock = -1`. Catatan operasional (snapshot 5 Des 2026): saldo Mirai `$3.56` mencukupi paket kecil (`$0.26`–`$2.92`), namun perlu top-up sebelum order paket `$500`/`$1.000` (`$6.94`–`$25.58`).
+
 ## Hardening Wave P1 (guard SQL orphan discovery, H-14) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - `src/lib/mirai/orders.ts`: query discovery orphan `processMiraiOrders` kini memvalidasi `json_valid(o.items) AND json_type(o.items)='array'`, `j.type='object'`, non-truthy `unique_units`, serta predikat kelayakan penuh (`package_code`, `mirai_family`, `sku`, `source_variant_id`, `quantity`, `cost_usdt`) sebelum `ORDER BY o.id LIMIT 8` — mencegah crash `malformed JSON` pada elemen non-objek dan starvation `LIMIT 8`.

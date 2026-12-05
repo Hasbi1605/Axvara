@@ -1,6 +1,6 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0182_sync_changed_supplier_copy.sql",
+  "schema_through": "0183_catalog_expansion_and_cleanup_20261205.sql",
   "schema_sha256": "c0aace9539ad32d76d5039e685666280baf3962a74b1d522b890e8f9965f3d50",
   "migrations": [
     "0002_editorial_agent.sql",
@@ -183,6 +183,7 @@
     "0179_wallet_ledger.sql",
     "0180_wallet_topups.sql",
     "0181_cleanup_jaspay_wr_labels_and_copy.sql",
-    "0182_sync_changed_supplier_copy.sql"
+    "0182_sync_changed_supplier_copy.sql",
+    "0183_catalog_expansion_and_cleanup_20261205.sql"
   ]
 }
