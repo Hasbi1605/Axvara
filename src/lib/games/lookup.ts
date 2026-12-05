@@ -60,10 +60,11 @@ export function gamesQrisBlock(tx: GamesPaymentRow | null) {
 
 /** Call only after the route's buyer proof, or immediately after its own claim. */
 export async function gamesPaymentBlock(code: string, tx: GamesPaymentRow | null, db: DatabaseAccess) {
-  if (tx?.provider !== "sekalipay_gateway" && tx?.provider !== "nowpayments") return null;
-  const { buildSekalipayGatewayPaymentView, buildNowpaymentsPaymentView } = await import("@/lib/payments/payment-view");
+  if (tx?.provider !== "sekalipay_gateway" && tx?.provider !== "nowpayments" && tx?.provider !== "binance_pay") return null;
+  const { buildSekalipayGatewayPaymentView, buildNowpaymentsPaymentView, buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
   if (tx?.provider === "sekalipay_gateway") return buildSekalipayGatewayPaymentView(code, db);
   if (tx?.provider === "nowpayments") return buildNowpaymentsPaymentView(code, db);
+  if (tx?.provider === "binance_pay") return buildBinancePayPaymentView(code, db);
   return null;
 }
 

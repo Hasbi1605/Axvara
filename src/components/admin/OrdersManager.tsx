@@ -50,6 +50,7 @@ type ActionState = { kind: "paid" | "paid_qris" | "approve" | "reject" | "cancel
 const PER_PAGE = 25;
 const statusLabels: Record<string, string> = { pending: "Pending", lunas: "Lunas", dibatalkan: "Dibatalkan", kadaluarsa: "Kedaluwarsa" };
 function methodLabel(method: string) {
+  if (/^binance_pay$/i.test(method)) return "Binance Pay (USDT)";
   if (/^nowpayments:/i.test(method)) return `Crypto · ${method.split(":")[1].toUpperCase().replace("USDTBSC", "USDT BSC")}`;
   if (/^sekalipay_gateway:/i.test(method)) return `Gateway · ${method.split(":")[1].toUpperCase()}`;
   return ({ wallet: "Saldo AXVARA", qris: "QRIS", manual: "Transfer manual", seabank: "SeaBank", ewallet: "E-wallet" } as Record<string, string>)[method.toLowerCase()] || method.toUpperCase();
@@ -383,7 +384,7 @@ function OrderRow({ order, onDetail, onAction, onChanged }: { order: Order; onDe
   // dan hanya bisa dipulihkan lewat operasi DB.
   const isPedia = order.kind === "pedia";
   const isMarket = order.kind === "apps";
-  const providerPayment = /^(nowpayments|sekalipay_gateway):/i.test(order.method);
+  const providerPayment = /^(?:(?:nowpayments|sekalipay_gateway):|binance_pay$)/i.test(order.method);
   const fullyWalletRefunded = order.subtotal > 0 && Number(order.walletRefunded ?? 0) >= order.subtotal;
   const needsHandover = isMarket && order.status === "lunas" && !fullyWalletRefunded
     && hasHandoverItems(order) && ["manual_required", "retry", "failed"].includes(String(order.fulfillmentStatus ?? ""));
@@ -424,7 +425,7 @@ function OrderDetail({ order, onClose, onAction, onChanged }: { order: Order; on
   useEffect(() => { let active=true; setBuyerInputs([]); setRevealedSecrets({}); setInputError(false); if (order.kind === "apps") void fetch(`/api/admin/orders/${encodeURIComponent(order.code)}`,{ cache:"no-store" }).then(async r => { if (!r.ok) throw new Error(); return r.json(); }).then(data => { if (active) setBuyerInputs(data.buyerInputs ?? []); }).catch(() => { if (active) setInputError(true); }); return () => { active=false; }; },[order.code,order.kind]);
   const isPedia = order.kind === "pedia";
   const isMarket = order.kind === "apps";
-  const providerPayment = /^(nowpayments|sekalipay_gateway):/i.test(order.method);
+  const providerPayment = /^(?:(?:nowpayments|sekalipay_gateway):|binance_pay$)/i.test(order.method);
   const fullyWalletRefunded = order.subtotal > 0 && Number(order.walletRefunded ?? 0) >= order.subtotal;
   const needsHandover = isMarket && order.status === "lunas" && !fullyWalletRefunded
     && hasHandoverItems(order) && ["manual_required", "retry", "failed"].includes(String(order.fulfillmentStatus ?? ""));

@@ -2,9 +2,12 @@ import type { CheckoutQuotePayload, CheckoutQuotePaymentMethod } from "@/lib/aut
 import type { FxSnapshot } from "@/lib/payments/fx";
 import type { CryptoMarketCoin } from "@/lib/payments/market-snapshot";
 import type { NowpaymentsUsdExpected } from "@/lib/payments/nowpayments";
+import type { BinancePayUsdExpected } from "@/lib/payments/binance-pay";
+import { binancePayPricing } from "@/lib/payments/binance-pay-pricing";
 
 type MethodFlags = {
   isCryptoMethod: boolean;
+  isBinancePayMethod?: boolean;
   cryptoTicker: string | null;
   isGatewayMethod: boolean;
 };
@@ -15,6 +18,7 @@ type ResolvedMethod =
       kind: "ok";
       selected: CheckoutQuotePaymentMethod;
       cryptoUsd: NowpaymentsUsdExpected | null;
+      binancePayUsd: BinancePayUsdExpected | null;
     };
 
 type MethodDeps = {
@@ -28,6 +32,7 @@ type MethodDeps = {
   centsToUsdText: (total: bigint) => string;
   cryptoSurchargeBps: number;
   isNowpaymentsConfigured: () => boolean;
+  isBinancePayConfigured?: () => boolean;
   cryptoRailEnabled: () => boolean;
   getCryptoMarketSnapshot: () => Promise<{ fx: FxSnapshot | null; coins: CryptoMarketCoin[] }>;
   isCryptoTotalStillPayable: (
@@ -58,7 +63,7 @@ export async function resolveCheckoutMethod(
   deps: MethodDeps,
 ): Promise<ResolvedMethod> {
   const { paymentMethod: payment_method, customer_email, customer_name } = inputs;
-  const { isCryptoMethod, cryptoTicker, isGatewayMethod } = methodFlags;
+  const { isCryptoMethod, isBinancePayMethod = false, cryptoTicker, isGatewayMethod } = methodFlags;
   // Metode terpilih HARUS ada di token bertanda (anti-tamper client).
   const selected = quote.payment_methods.find((method) => method.id === payment_method);
   if (!selected) {
@@ -73,6 +78,7 @@ export async function resolveCheckoutMethod(
   // fresh FX). Saved retry (same quote_id) resolves BEFORE these checks —
   // same order, same binding, no re-gate, no provider switch.
   let cryptoUsd: NowpaymentsUsdExpected | null = null;
+  let binancePayUsd: BinancePayUsdExpected | null = null;
   if (isCryptoMethod && cryptoTicker) {
     const asset = deps.getCryptoAsset(cryptoTicker)!;
     const stale = (error = "Metode pembayaran berubah atau sudah tidak aktif. Muat ulang checkout.") =>
@@ -135,6 +141,55 @@ export async function resolveCheckoutMethod(
       rateNum: snapRateNum, rateDen: snapRateDen, effectiveAt: snapEffective,
       idrSubtotal: Number(quote.subtotal), payCurrency: cryptoTicker, network: asset.network,
     };
+  } else if (isBinancePayMethod) {
+    const stale = (error = "Metode pembayaran berubah atau sudah tidak aktif. Muat ulang checkout.") =>
+      ({ kind: "rejected", body: { error, code: "quote_stale" }, status: 409 }) as const;
+    const row = selected as unknown as Record<string, unknown>;
+    const snap = row.usd as Record<string, unknown> | undefined;
+    if (row.kind !== "binance_pay" || row.currency !== "USD" || !snap || typeof snap !== "object" || Array.isArray(snap)) return stale();
+    if (String(row.pay_currency).toLowerCase() !== "usdt" || String(row.network).toLowerCase() !== "binance_pay"
+      || String(snap.pay_currency) !== "usdt" || String(snap.network) !== "binance_pay") return stale();
+    if (typeof row.amount_text !== "string" || !/^[0-9]+\.[0-9]{2}$/.test(row.amount_text)) return stale();
+    const snapCents = typeof snap.cents === "string" && /^[0-9]{1,20}$/.test(snap.cents) ? snap.cents : null;
+    const snapRateNum = typeof snap.rate_num === "string" && /^[0-9]{1,32}$/.test(snap.rate_num) ? snap.rate_num : null;
+    const snapRateDen = typeof snap.rate_den === "string" && /^[0-9]{1,32}$/.test(snap.rate_den) ? snap.rate_den : null;
+    const snapRateText = typeof snap.rate_text === "string" && /^[0-9]+(\.[0-9]+)?$/.test(snap.rate_text.trim())
+      && snap.rate_text.length <= 32 ? snap.rate_text.trim() : null;
+    const snapEffective = typeof snap.effective_at === "string" && Number.isFinite(Date.parse(snap.effective_at)) ? snap.effective_at : null;
+    const snapSource = snap.source === "operator-fixed" || snap.source === "nowpayments-estimate" ? snap.source : null;
+    if (!snapCents || !snapRateNum || !snapRateDen || !snapRateText || !snapEffective || !snapSource) return stale();
+    const pricing = binancePayPricing(Number(quote.subtotal), {
+      rateNum: snapRateNum, rateDen: snapRateDen, rateText: snapRateText, effectiveAt: snapEffective, source: snapSource,
+    });
+    if (!pricing || snapCents !== pricing.baseCents.toString() || row.base_cents !== Number(pricing.baseCents)
+      || row.surcharge_cents !== Number(pricing.surchargeCents) || row.total_cents !== Number(pricing.totalCents)
+      || String(row.amount_text) !== pricing.amountText) return stale();
+    const sameConfigQuote = await deps.readSameConfigQuote(quote.quote_id);
+    if (!sameConfigQuote) {
+      const market = await deps.getCryptoMarketSnapshot();
+      const liveOk = (deps.isBinancePayConfigured?.() ?? false) && market.fx !== null;
+      if (!liveOk) {
+        return { kind: "rejected", body: { error: "Pembayaran Binance Pay sedang tidak tersedia. Muat ulang checkout." }, status: 503 };
+      }
+      if (Number(snap.idr_subtotal) !== Number(quote.subtotal)) {
+        return { kind: "rejected", body: { error: "Harga berubah sejak checkout. Muat ulang checkout." }, status: 409 };
+      }
+      if (!deps.isFxSnapshotAcceptable(market.fx, { rate_num: snapRateNum, rate_den: snapRateDen, effective_at: snapEffective })) {
+        return stale("Kurs berubah sejak checkout. Muat ulang checkout.");
+      }
+    }
+    binancePayUsd = {
+      cents: snapCents,
+      priceText: pricing.amountText,
+      surchargeCents: pricing.surchargeCents.toString(),
+      totalCents: pricing.totalCents.toString(),
+      rateText: snapRateText,
+      rateNum: snapRateNum,
+      rateDen: snapRateDen,
+      effectiveAt: snapEffective,
+      idrSubtotal: Number(quote.subtotal),
+      source: snapSource,
+    };
   } else if (isGatewayMethod) {
     const gateway = selected.gateway;
     if (selected.kind !== "gateway" || !gateway || selected.currency !== "IDR") {
@@ -155,5 +210,5 @@ export async function resolveCheckoutMethod(
   } else if (!quoteHasQris) {
     return { kind: "rejected", body: { error: "E-Wallet & Transfer Bank sedang maintenance. Muat ulang checkout dan bayar via QRIS." }, status: 503 };
   }
-  return { kind: "ok", selected, cryptoUsd };
+  return { kind: "ok", selected, cryptoUsd, binancePayUsd };
 }

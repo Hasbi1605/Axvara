@@ -9,6 +9,7 @@ import { buyerOrderAccessMatches, createBuyerAccessSession, requiresOrderAccessC
 import { deriveNameFromEmail } from "@/lib/utils";
 import { readPediaServiceCopy } from "@/lib/pedia/service-copy";
 import { whiteLabel } from "@/lib/pedia/terms";
+import { buildBinancePayPaymentView, buildNowpaymentsPaymentView, buildSekalipayGatewayPaymentView } from "@/lib/payments/payment-view";
 
 export async function lookupPediaOrder(code: string, contactRaw: string, adminView = false, request?: Request) {
   const notFound = orderAccessDenied;
@@ -53,6 +54,14 @@ export async function lookupPediaOrder(code: string, contactRaw: string, adminVi
   const startCount = Number.isSafeInteger(rawStartLookup) && rawStartLookup >= 0 ? rawStartLookup : null;
   const pediaStatus = item ? String(item.status) : "unknown";
   const done = item ? (pediaStatus === "completed" ? qty : remains != null ? qty - remains : null) : null;
+  const provider = String(row.payment_provider ?? "");
+  const payment = provider === "nowpayments"
+    ? await buildNowpaymentsPaymentView(code)
+    : provider === "binance_pay"
+      ? await buildBinancePayPaymentView(code)
+      : provider === "sekalipay_gateway"
+        ? await buildSekalipayGatewayPaymentView(code)
+        : null;
   return NextResponse.json({
     buyer_access_session: adminView ? undefined : await createBuyerAccessSession(row),
     order: {
@@ -86,6 +95,7 @@ export async function lookupPediaOrder(code: string, contactRaw: string, adminVi
         image_url: row.dynamic_qris_url, expires_at: row.payment_expires_at,
         status: row.transaction_status,
       } : null,
+      payment,
     },
   });
 }

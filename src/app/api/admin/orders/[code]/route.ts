@@ -132,7 +132,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ co
     return NextResponse.json({ ok: true, code, status: cur, unchanged: true });
   }
   const method = String(row.payment_method || "").toLowerCase();
-  if (/^(nowpayments|sekalipay_gateway):/.test(method)) {
+  if (/^(?:(?:nowpayments|sekalipay_gateway):|binance_pay$)/.test(method)) {
     return NextResponse.json({ error: "Pembayaran ini mengikuti rekonsiliasi provider; status tidak dapat diubah melalui aksi manual legacy." }, { status: 409 });
   }
   if (nxt === "lunas" && method === "qris") {

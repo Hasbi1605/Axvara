@@ -61,7 +61,7 @@ export async function transitionPendingOrder(
       const statements: D1Statement[] = [
         d1.prepare(
           `INSERT INTO operation_guards (operation_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM orders WHERE code=? AND status='pending' AND payment_status IN ('unpaid','pending','expired','failed')
-            ${adminNote === "buyer_cancel" ? `AND NOT EXISTS (SELECT 1 FROM payment_transactions pt WHERE pt.order_code=orders.code AND ((pt.provider='nowpayments' AND (COALESCE(pt.provider_status_text,'') NOT IN ('','waiting','expired') OR COALESCE(pt.last_error,'')!='' OR trim(COALESCE(pt.actually_paid_text,''),'0. ')!='')) OR (pt.provider='sekalipay_gateway' AND (COALESCE(pt.last_error,'')!='' OR COALESCE(pt.provider_status_text,'') IN ('paid','completed') OR pt.paid_at IS NOT NULL))))` : ""}) THEN 1 ELSE 0 END`,
+            ${adminNote === "buyer_cancel" ? `AND NOT EXISTS (SELECT 1 FROM payment_transactions pt WHERE pt.order_code=orders.code AND ((pt.provider='nowpayments' AND (COALESCE(pt.provider_status_text,'') NOT IN ('','waiting','expired') OR COALESCE(pt.last_error,'')!='' OR trim(COALESCE(pt.actually_paid_text,''),'0. ')!='')) OR (pt.provider='binance_pay' AND (pt.provider_payment_id IS NOT NULL OR COALESCE(pt.last_error,'')!='' OR pt.paid_at IS NOT NULL)) OR (pt.provider='sekalipay_gateway' AND (COALESCE(pt.last_error,'')!='' OR COALESCE(pt.provider_status_text,'') IN ('paid','completed') OR pt.paid_at IS NOT NULL))))` : ""}) THEN 1 ELSE 0 END`,
         ).bind(guardId, code),
       ];
       // Pedia and Games orders NEVER reserve Market stock (their claim INSERT
@@ -287,7 +287,7 @@ export async function transitionPendingPaymentOrder(input: {
 }
 
 /** Paid atomik satu batch: guard + tx paid + order lunas + event matched + outbox + snapshot modal. */
-export type PaidPaymentMethod = "qris" | "crypto" | "sekalipay_gateway";
+export type PaidPaymentMethod = "qris" | "crypto" | "sekalipay_gateway" | "binance_pay";
 export async function transitionPendingPaymentToPaid(
   orderCode: string,
   providerPaidAt?: string | null,
@@ -297,7 +297,7 @@ export async function transitionPendingPaymentToPaid(
     salesChannel: string;
   } | null,
   event?: { id: number; reviewedBy?: string; reviewNote?: string },
-  options?: { paymentMethod?: PaidPaymentMethod; eventMode?: "payable" | "received_text" | "gateway" } & CatalogRevisionTransitionOptions,
+  options?: { paymentMethod?: PaidPaymentMethod; eventMode?: "payable" | "received_text" | "gateway" | "binance_pay" } & CatalogRevisionTransitionOptions,
   database?: D1 | null,
 ): Promise<boolean> {
   if ((options?.paymentMethod === "sekalipay_gateway" || options?.eventMode === "gateway")
@@ -325,8 +325,14 @@ export async function transitionPendingPaymentToPaid(
              AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
              AND (order_kind!='wallet_topup' OR EXISTS (SELECT 1 FROM dana_webhook_events e
                JOIN payment_transactions p ON p.order_code=orders.code AND p.provider=e.provider
-                WHERE e.id=? AND ${options?.eventMode === "received_text" ? "p.provider='nowpayments' AND e.order_code=orders.code" : `((p.provider='gopay' AND (e.order_code IS NULL OR e.order_code=orders.code)) OR
-                  (p.provider='klikqris' AND e.order_code=orders.code AND e.event_key='klikqris:'||p.provider_order_id||':paid'))`})))
+                WHERE e.id=? AND ${
+                  options?.eventMode === "received_text"
+                    ? "p.provider='nowpayments' AND e.order_code=orders.code"
+                    : options?.eventMode === "binance_pay"
+                      ? "p.provider='binance_pay' AND e.order_code=orders.code AND e.event_key='binance_pay:'||p.provider_payment_id"
+                      : `((p.provider='gopay' AND (e.order_code IS NULL OR e.order_code=orders.code)) OR
+                  (p.provider='klikqris' AND e.order_code=orders.code AND e.event_key='klikqris:'||p.provider_order_id||':paid'))`
+                })))
             AND EXISTS(SELECT 1 FROM payment_transactions WHERE order_code=? AND status IN ('initializing','pending'))
             AND ${options?.paymentMethod === "sekalipay_gateway" ? "EXISTS" : "NOT EXISTS"}(SELECT 1 FROM payment_transactions WHERE order_code=? AND provider='sekalipay_gateway')
          THEN 1 ELSE 0 END`,
@@ -365,6 +371,19 @@ export async function transitionPendingPaymentToPaid(
                AND julianday(pt.expires_at)>julianday('now') AND julianday(o.expires_at)>julianday('now')
                AND julianday(?)<=julianday(pt.expires_at) AND julianday(?)<=julianday(o.expires_at)
            ) THEN 1 ELSE 0 END`
+        : options?.eventMode === "binance_pay"
+        ? `INSERT INTO operation_guards(operation_id,valid)
+           SELECT ?,CASE WHEN EXISTS(
+             SELECT 1 FROM dana_webhook_events e
+             JOIN payment_transactions pt ON pt.order_code=e.order_code AND pt.order_code=?
+             WHERE e.id=? AND e.order_code=? AND e.provider='binance_pay' AND pt.provider='binance_pay'
+               AND e.event_key='binance_pay:' || pt.provider_payment_id
+               AND e.status IN ('received','ignored','failed') AND e.reviewed_by IS NULL
+               AND pt.provider_payment_id IS NOT NULL
+               AND pt.requested_amount=e.amount
+               AND pt.last_error IS NULL
+               AND julianday(pt.expires_at)>julianday('now')
+           ) THEN 1 ELSE 0 END`
         : options?.eventMode === "received_text"
         ? `INSERT INTO operation_guards(operation_id,valid)
            SELECT ?,CASE WHEN EXISTS(
@@ -392,7 +411,7 @@ export async function transitionPendingPaymentToPaid(
          ) THEN 1 ELSE 0 END`;
       const binds = options?.eventMode === "gateway"
         ? [`${guardId}:event`, orderCode, event.id, orderCode, providerPaidAt, providerPaidAt]
-        : options?.eventMode === "received_text"
+        : options?.eventMode === "received_text" || options?.eventMode === "binance_pay"
         ? [`${guardId}:event`, orderCode, event.id, orderCode]
         : [`${guardId}:event`, orderCode, event.id, event.reviewedBy && event.reviewNote ? 1 : 0];
       statements.unshift(d1.prepare(eventGuard).bind(...binds));

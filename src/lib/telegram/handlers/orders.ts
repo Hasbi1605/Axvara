@@ -163,7 +163,7 @@ export async function handleOrderStatus(chatId: number, orderCode: string, fromU
     await showProviderInvoiceStatus(chatId, 0, String(order.code), from, { locale: orderLocaleOf(order) });
     return;
   }
-  if (String(order.payment_provider ?? "") === "nowpayments" || rail.startsWith("nowpayments:")) {
+  if (String(order.payment_provider ?? "") === "nowpayments" || rail.startsWith("nowpayments:") || String(order.payment_provider ?? "") === "binance_pay" || rail === "binance_pay") {
     const from = { id: fromUserId, first_name: "" };
     const { showProviderInvoiceStatus } = await import("./payment-status");
     await showProviderInvoiceStatus(chatId, 0, String(order.code), from, { locale: orderLocaleOf(order) });
@@ -328,7 +328,7 @@ export async function handleOrderRefresh(chatId: number, messageId: number, rawO
     await showProviderInvoiceStatus(chatId, messageId, orderCode, from, { locale: orderLocaleOf(order) });
     return;
   }
-  if (String(order.payment_provider ?? "") === "nowpayments" || refreshRail.startsWith("nowpayments:")) {
+  if (String(order.payment_provider ?? "") === "nowpayments" || refreshRail.startsWith("nowpayments:") || String(order.payment_provider ?? "") === "binance_pay" || refreshRail === "binance_pay") {
     const from = { id: fromUserId, first_name: "" };
     const { showProviderInvoiceStatus } = await import("./payment-status");
     await showProviderInvoiceStatus(chatId, messageId, orderCode, from, { locale: orderLocaleOf(order) });
@@ -531,7 +531,7 @@ export async function handleQrisRenew(chatId: number, rawOrderCode: string) {
   // DIRECT forged qrenew on a crypto/gateway order MUST NOT issue QRIS or a
   // new TX: reject honestly (no renewal for non-QRIS rails).
   const rail = String(order.payment_method ?? "");
-  if (rail.startsWith("sekalipay_gateway:") || rail.startsWith("nowpayments:")) {
+  if (rail.startsWith("sekalipay_gateway:") || rail.startsWith("nowpayments:") || rail === "binance_pay") {
     const railLocale = orderLocaleOf(order);
     await sendMessage({
       chat_id: chatId, text: railLocale === "en"
@@ -658,7 +658,10 @@ export async function handleOrderCancel(chatId: number, messageId: number, order
           AND COALESCE(order_kind,'apps')!='wallet_topup'
           AND status='pending' AND payment_status IN ('unpaid','pending'))
           AND NOT EXISTS(SELECT 1 FROM payment_transactions WHERE order_code=?
-            AND status NOT IN ('initializing','pending','unpaid','expired','failed','cancelled')) THEN 1 ELSE 0 END`)
+            AND (
+              status NOT IN ('initializing','pending','unpaid','expired','failed','cancelled')
+              OR (provider='binance_pay' AND (COALESCE(last_error,'')!='' OR COALESCE(provider_payment_id,'')!=''))
+            )) THEN 1 ELSE 0 END`)
           .bind(guardId, orderCode, String(from.id), orderCode),
         ...statements,
         ...itemExpireStatements,

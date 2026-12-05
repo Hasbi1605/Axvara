@@ -90,6 +90,12 @@ async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknow
       const view = tx ? await buildNowpaymentsPaymentView(String(order.code)).catch(() => null) : null;
       if (!view) return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code: order.code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
       payment = view as unknown as Record<string, unknown>;
+    } else if (method === "binance_pay") {
+      const tx = await db.queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='binance_pay'", order.code).catch(() => null);
+      const { buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
+      const view = tx ? await buildBinancePayPaymentView(String(order.code)).catch(() => null) : null;
+      if (!view) return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code: order.code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+      payment = view as unknown as Record<string, unknown>;
     } else {
       return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code: order.code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
     }
@@ -310,6 +316,21 @@ export async function POST(req: NextRequest) {
       await transitionPendingOrder(code, "dibatalkan", `nowpayments_setup_failed:${message.slice(0, 60)}`, []).catch(() => {});
       const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
       await expirePediaCheckouts(db, code).catch(() => {});
+      return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+    }
+  } else if (selection.kind === "binance_pay" && selection.binancePayUsd) {
+    try {
+      const { createBinancePayInvoice } = await import("@/lib/payments/binance-pay");
+      await createBinancePayInvoice(code, payable, selection.binancePayUsd);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "unknown";
+      console.error("[pedia-orders] Binance Pay setup failed:", message.slice(0, 120));
+      const claimedTx = await db.queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='binance_pay' AND status='pending'", code);
+      if (!claimedTx) {
+        await transitionPendingOrder(code, "dibatalkan", `binance_pay_setup_failed:${message.slice(0, 60)}`, []).catch(() => {});
+        const { expirePediaCheckouts } = await import("@/lib/pedia/expire");
+        await expirePediaCheckouts(db, code).catch(() => {});
+      }
       return NextResponse.json({ error: pediaPaymentMethodProblem(locale), error_code: "payment_method_unavailable", code }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
     }
   } else if (selection.kind === "gateway" && selection.gateway) {

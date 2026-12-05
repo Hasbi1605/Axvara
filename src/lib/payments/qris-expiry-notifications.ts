@@ -35,8 +35,8 @@ const NEW_RAIL_TERMINAL_NOTICE_WHERE = `(o.sales_channel='telegram' AND COALESCE
   AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND o.status IN ('kadaluarsa','dibatalkan') AND COALESCE(o.payment_status,'')!='paid'
   AND julianday(o.expires_at)>julianday('now','-1 day')
-  AND (pt.provider IN ('nowpayments','sekalipay_gateway')
-    OR (pt.order_code IS NULL AND (o.payment_method LIKE 'nowpayments:%' OR o.payment_method LIKE 'sekalipay_gateway:%')))
+  AND (pt.provider IN ('nowpayments','sekalipay_gateway','binance_pay')
+    OR (pt.order_code IS NULL AND (o.payment_method LIKE 'nowpayments:%' OR o.payment_method LIKE 'sekalipay_gateway:%' OR o.payment_method='binance_pay')))
   AND COALESCE(pt.status,'')!='paid'
   AND COALESCE(pt.last_error,'') NOT LIKE '%manual_review%'
   AND (NOT EXISTS (SELECT 1 FROM buyer_notice_log b WHERE b.idempotency_key='${TERMINAL_NOTICE_KEY}' || o.code)
@@ -222,8 +222,8 @@ export async function sendQrisExpiryNotifications(
         const result = await sendWebQrisExpiryEmail(to, code, terminal, String(row.locale ?? "") === "en" ? "en" : "id");
         if (!result.ok) continue;
         emailSent++;
-      } else if (["nowpayments", "sekalipay_gateway"].includes(String(row.provider ?? ""))
-        || (!row.provider && /^(nowpayments|sekalipay_gateway):/.test(String(row.payment_method ?? "")))) {
+      } else if (["nowpayments", "sekalipay_gateway", "binance_pay"].includes(String(row.provider ?? ""))
+        || (!row.provider && /^(?:(?:nowpayments|sekalipay_gateway):|binance_pay$)/.test(String(row.payment_method ?? "")))) {
         // R3: gateway/crypto terminal order — generic localized notice, no QRIS
         // copy, no renew button/photo/details. The log row is the sent marker.
         // RV-1: this notice is its own Telegram send (claim + send + settle); in

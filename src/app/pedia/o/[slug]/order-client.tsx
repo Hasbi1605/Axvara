@@ -461,7 +461,14 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
     errorRef.current.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
   }, [error]);
   const inlineError = (id: string) => errors[id] ? <p id={`pedia-${id}-error`} role="alert" className="mt-2 text-sm text-red-300">{errors[id]}</p> : null;
-  const priceText = currentQuote ? money(currentQuote.payable) : packageTotal > 0 ? money(packageTotal) : !tier ? t.orderChooseService : !qty ? t.orderFillQty : !quantityValid ? t.orderCheckQty : embedded || comparison ? t.priceUnavailable : t.priceChecking;
+  const selectedMethodOption = methodOptions.find((option) => option.id === method && option.available) ?? null;
+  const priceText = (selectedMethodOption?.kind === "crypto" || selectedMethodOption?.kind === "binance_pay")
+    ? `US$${selectedMethodOption.usdText}`
+    : selectedMethodOption?.kind === "gateway" && selectedMethodOption.totalIdr !== null
+      ? money(selectedMethodOption.totalIdr)
+      : currentQuote
+        ? money(currentQuote.payable)
+        : packageTotal > 0 ? money(packageTotal) : !tier ? t.orderChooseService : !qty ? t.orderFillQty : !quantityValid ? t.orderCheckQty : embedded || comparison ? t.priceUnavailable : t.priceChecking;
   const brandColor = pediaPlatform(product.platform)?.color ?? "#00E5FF";
   const stageLabels = t.orderSteps.split("|");
   const [agreeBefore, agreeAfter] = t.orderAgree.split("{link}");
@@ -482,7 +489,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
           {targetOk && <div><dt>{t.orderTargetRow}</dt><dd className="mt-1 break-all leading-5 text-white/80">{target.trim()}</dd></div>}
         </dl>
         <div className="mt-4 border-t border-white/10 pt-3"><div className="flex items-baseline justify-between gap-3"><p className="text-[13px] text-white/65">{currentQuote ? t.orderTotalConfirmed : t.orderTotal}</p><p className={`text-[17px] font-bold leading-6 tracking-[-0.02em] ${packageTotal > 0 || currentQuote ? "text-white" : "text-white/80"}`}>{!currentQuote && !qty ? <><span aria-hidden="true">—</span><span className="sr-only">{t.orderNoTotal}</span></> : priceText}</p></div>
-        {(currentQuote || !qty) && <p className="mt-1 text-[11px] leading-4 text-white/65">{currentQuote ? t.orderQrisNote : t.orderFillNote}</p>}</div>
+        {(currentQuote || !qty || selectedMethodOption?.kind === "binance_pay") && <p className="mt-1 text-[11px] leading-4 text-white/65">{selectedMethodOption?.kind === "binance_pay" ? (locale === "en" ? "USDT · 0% network fee · unique decimal code added on invoice." : "USDT · 0% fee jaringan · kode unik desimal ditambahkan saat tagihan dibuat.") : currentQuote ? t.orderQrisNote : t.orderFillNote}</p>}</div>
       </> : <div>
         <ol className="space-y-2.5 text-[13px] leading-5 text-white/70">
           {[t.orderEmptyStep1, t.orderEmptyStep2, t.orderEmptyStep3].map((label, i) => <li key={label} className="flex items-center gap-3"><span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#00E5FF]/40 text-xs font-semibold text-[#00E5FF]">{i + 1}</span>{label}</li>)}

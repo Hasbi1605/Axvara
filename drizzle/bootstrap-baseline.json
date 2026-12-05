@@ -1,7 +1,7 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0185_audit_remediation_20261205.sql",
-  "schema_sha256": "50dda093e6be1069c7cd1d032433e085ed102d4108ef3592e5d0ed307c78bdea",
+  "schema_through": "0186_binance_pay_rail.sql",
+  "schema_sha256": "f9c0d99fa665b5f295702b95e285b2e8612f3303f83fe5b6a796539530ad47de",
   "migrations": [
     "0002_editorial_agent.sql",
     "0003_checkout_integrity.sql",
@@ -186,6 +186,7 @@
     "0182_sync_changed_supplier_copy.sql",
     "0183_catalog_expansion_and_cleanup_20261205.sql",
     "0184_mirai_unified_catalog_20261205.sql",
-    "0185_audit_remediation_20261205.sql"
+    "0185_audit_remediation_20261205.sql",
+    "0186_binance_pay_rail.sql"
   ]
 }

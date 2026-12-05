@@ -37,6 +37,7 @@ export type RouteDeps = {
     amount: number,
   ) => Promise<{ payableAmount: number; uniqueCode: number; qrisUrl: string; expiresAt: string }>;
   reconcileNowpayments: (code: string) => Promise<{ claimed: boolean; payment: unknown }>;
+  reconcileBinancePay?: (code: string) => Promise<{ claimed: boolean; payment: unknown }>;
   createSekalipayGatewayPreclaimView: (live: Record<string, unknown>) => Promise<{
     kind: "deferred" | "reused" | "generic";
     payment?: unknown;
@@ -113,7 +114,7 @@ export async function existingCheckoutResponse(
   const checkout_credential_grant = await deps.createCheckoutCredentialGrant(live);
   if (live.status === "pending") {
     const tx = await deps.readTransaction(live.code);
-    if (!tx && String(live.payment_method ?? "").startsWith("sekalipay_gateway:")) {
+    if (!tx && (String(live.payment_method ?? "").startsWith("sekalipay_gateway:") || String(live.payment_method ?? "") === "binance_pay")) {
       // ponytail: a preclaim orphan expires unless its original request finishes; add durable dispatch if recovery is required.
       return NextResponse.json({ error: paymentMethodProblem(locale), error_code: "payment_method_unavailable", code: live.code, buyer_access_session, checkout_credential_grant }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
     }
@@ -136,6 +137,17 @@ export async function existingCheckoutResponse(
       try {
         const { claimed, payment } = await deps.reconcileNowpayments(String(live.code));
         void claimed;
+        if (payment) {
+          const current = await deps.readOrderStatus(live.code);
+          const status = current?.status ?? live.status;
+          return closedCheckoutResponse(status, locale) ?? NextResponse.json({ code: live.code, subtotal: live.subtotal, status, buyer_access_session, checkout_credential_grant, reused: true, locale, payment }, { status: 200, headers: { "Cache-Control": "private, no-store" } });
+        }
+      } catch { /* fall through to generic reuse below */ }
+      return NextResponse.json({ error: paymentMethodProblem(locale), error_code: "payment_method_unavailable", code: live.code }, { status: 503 });
+    }
+    if (tx?.provider === "binance_pay" && deps.reconcileBinancePay) {
+      try {
+        const { payment } = await deps.reconcileBinancePay(String(live.code));
         if (payment) {
           const current = await deps.readOrderStatus(live.code);
           const status = current?.status ?? live.status;
@@ -176,6 +188,7 @@ export type CreatedCheckoutInput = {
     expiresAt: string;
   } | null;
   cryptoView: unknown | null;
+  binancePayView?: unknown | null;
   gatewayView: unknown | null;
   proofs: BuyerProofs;
 };
@@ -185,7 +198,7 @@ export type CreatedCheckoutInput = {
  * in the same order, same conditional `payment` spread, same 201 + no-store.
  */
 export function createdCheckoutResponse(input: CreatedCheckoutInput) {
-  const { code, subtotal, locale, qrisInvoice, cryptoView, gatewayView, proofs } = input;
+  const { code, subtotal, locale, qrisInvoice, cryptoView, binancePayView = null, gatewayView, proofs } = input;
   return NextResponse.json({
     code,
     buyer_access_session: proofs.buyer_access_session,
@@ -199,6 +212,6 @@ export function createdCheckoutResponse(input: CreatedCheckoutInput) {
       image_url: qrisInvoice.qrisUrl,
       expires_at: qrisInvoice.expiresAt,
     } : null,
-    ...((cryptoView || gatewayView) ? { payment: cryptoView ?? gatewayView } : {}),
+    ...((cryptoView || binancePayView || gatewayView) ? { payment: cryptoView ?? binancePayView ?? gatewayView } : {}),
   }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
 }

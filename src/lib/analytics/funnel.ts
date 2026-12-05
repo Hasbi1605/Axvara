@@ -44,6 +44,7 @@ const id = (value: unknown) => typeof value === "number" && Number.isSafeInteger
 /** Fixed vocabulary only: never sanitize arbitrary buyer strings into analytics. */
 function payment(method = "none"): [string, string] {
   if (method === "wallet") return ["wallet", "wallet"];
+  if (method === "binance_pay") return ["binance_pay", "binance_pay"];
   if (method === "qris" || /^qris:(dana|gopay|klikqris)$/.test(method)) return ["qris", method];
   const coin = method.startsWith("nowpayments:") ? getCryptoAsset(method.slice(12)) : null;
   if (coin) return ["crypto", `nowpayments:${coin.ticker}`];
@@ -106,6 +107,7 @@ export function trackPaidOrder(orderCode: string, database: D1 | null, memoryOrd
         ? Number(order.games_quantity ?? 0)
         : items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
       const method = order.provider === "nowpayments" ? `nowpayments:${order.pay_currency}`
+        : order.provider === "binance_pay" ? "binance_pay"
         : order.provider === "sekalipay_gateway" ? `sekalipay_gateway:${order.gateway_channel}`
         : ["dana", "gopay", "klikqris"].includes(String(order.provider)) ? `qris:${order.provider}` : String(order.payment_method ?? "manual");
       trackFunnelEvent({ stage: "paid", orderKind: order.order_kind as Kind, channel: order.sales_channel as Channel,

@@ -149,7 +149,7 @@ export function PaymentReconciliation({ onChanged }: { onChanged?: () => void })
 <div className="min-w-0">
 <div className="flex flex-wrap items-center gap-2">
 <EventBadge status={event.status} />
-<span className="text-xs font-medium text-admin-muted">{event.provider === "klikqris" ? "KlikQRIS" : event.provider === "gopay" ? "GoPay" : !event.provider || event.provider === "dana" ? "DANA" : event.provider === "nowpayments" ? "Crypto" : "Gateway"}</span>
+<span className="text-xs font-medium text-admin-muted">{event.provider === "klikqris" ? "KlikQRIS" : event.provider === "gopay" ? "GoPay" : !event.provider || event.provider === "dana" ? "DANA" : event.provider === "nowpayments" ? "Crypto" : event.provider === "binance_pay" ? "Binance Pay" : "Gateway"}</span>
 <span className="font-semibold text-admin-fg">{formatRupiah(event.amount)}</span>
 <span className="text-xs text-admin-muted">{event.sender_name || "Pengirim tidak terbaca"}</span>
 </div>
@@ -197,6 +197,8 @@ function retryErrorMessage(code?: string) {
   switch (code) {
     case "sekalipay_gateway_manual_review": return "Butuh verifikasi manual (gateway)";
     case "nowpayments_manual_review": return "Butuh verifikasi manual (crypto)";
+    case "binance_pay_manual_review": return "Butuh verifikasi manual (Binance Pay)";
+    case "binance_pay_late_manual_review": return "Transfer Binance Pay diterima setelah kedaluwarsa — butuh pemeriksaan manual";
     case "note_required": return "Isi catatan pemeriksaan sepanjang 5–500 karakter.";
     case "event_not_found": return "Event tidak ditemukan. Muat ulang daftar.";
     case "event_not_actionable": return "Event sudah cocok dan tidak dapat ditandai ulang.";

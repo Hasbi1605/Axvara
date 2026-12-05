@@ -142,8 +142,10 @@ async function lookup(req: NextRequest) {
   // Non-QRIS view (W3): same proof guard as status route above; buyer-safe only.
   const payment = row.payment_provider === "nowpayments"
     ? await import("@/lib/payments/payment-view").then((m) => m.buildNowpaymentsPaymentView(code)).catch(() => null)
-    : row.payment_provider === "sekalipay_gateway" ? await import("@/lib/payments/payment-view").then((m) => m.buildSekalipayGatewayPaymentView(code)).catch(() => null)
-    : null;
+    : row.payment_provider === "binance_pay"
+      ? await import("@/lib/payments/payment-view").then((m) => m.buildBinancePayPaymentView(code)).catch(() => null)
+      : row.payment_provider === "sekalipay_gateway" ? await import("@/lib/payments/payment-view").then((m) => m.buildSekalipayGatewayPaymentView(code)).catch(() => null)
+      : null;
   return NextResponse.json({
     buyer_access_session: adminView ? undefined : await createBuyerAccessSession(row),
     order: {

@@ -16,6 +16,8 @@ import { isSufficientDecimal, parseDecimalParts } from "./decimal";
 import { gatewayDisplayName } from "./sekalipay-gateway";
 import { getCryptoAsset } from "./crypto-assets";
 import { centsToUsdText } from "./crypto-pricing";
+import { BINANCE_PAY_LOGO, BINANCE_PAY_QR_IMAGE } from "./binance-pay-pricing";
+import { binancePayRecipientId, binancePayRecipientName } from "./rails";
 
 export async function buildSekalipayGatewayPaymentView(orderCode: string, database?: DatabaseAccess) {
   const row = await (database?.queryFirst ?? queryFirst)(`SELECT pt.status,pt.gateway_label,pt.gateway_channel,pt.requested_amount,pt.gateway_estimated_fee,pt.gateway_fee,
@@ -204,6 +206,100 @@ function baseView(tx: Record<string, unknown>, state: NonQrisPaymentView["state"
  * SAME durable row as the view: provider_status_text decides, ledger
  * 'pending' never trusted. Paid order = not blocked here (409 via order
  * status check); confirming/manual_review = blocked with buyer message. */
+export type BinancePayPaymentView = {
+  provider: "binance_pay";
+  kind: "binance_pay";
+  label: "Binance Pay";
+  sublabel: "USDT";
+  state: "pending" | "paid" | "expired" | "failed" | "manual_review";
+  currency: "USD";
+  /** Total 2dp sebelum kode unik desimal (base + biaya layanan) — minimal fallback Order ID. */
+  amount_text: string;
+  /** Nominal unik 4 desimal (mis. "1.3147") untuk auto-detect tanpa memo. */
+  pay_amount_text: string;
+  pay_currency: "usdt";
+  recipient_id: string;
+  recipient_name: string;
+  qr_image_url: string;
+  logo: string;
+  expires_at: string;
+  base_amount_text: string | null;
+  surcharge_amount_text: string | null;
+  unique_code: number | null;
+};
+
+export async function buildBinancePayPaymentView(orderCode: string, database?: DatabaseAccess): Promise<BinancePayPaymentView | null> {
+  const tx = await (database?.queryFirst ?? queryFirst)(
+    `SELECT pt.order_code,pt.provider,pt.status,pt.merchant_id,pt.pay_address,pt.pay_amount_text,
+      pt.price_amount_text,pt.unique_code,pt.crypto_base_usd_cents,pt.crypto_surcharge_usd_cents,
+      pt.expires_at,pt.last_error,o.status AS order_status,o.payment_status AS order_payment_status,
+      o.expires_at AS order_expires_at
+     FROM payment_transactions pt JOIN orders o ON o.code=pt.order_code
+     WHERE pt.order_code=? AND pt.provider='binance_pay'`,
+    orderCode,
+  );
+  if (!tx) return null;
+  let state: BinancePayPaymentView["state"];
+  if (String(tx.order_payment_status) === "paid" || String(tx.order_status) === "lunas" || String(tx.status) === "paid") {
+    state = "paid";
+  } else {
+    const deadline = String(tx.order_expires_at ?? tx.expires_at ?? "");
+    const deadlineUtc = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(deadline) ? `${deadline.replace(" ", "T")}Z` : deadline;
+    const txExp = String(tx.expires_at ?? "");
+    const txExpUtc = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(txExp) ? `${txExp.replace(" ", "T")}Z` : txExp;
+    const minDeadline = Math.min(
+      deadlineUtc ? Date.parse(deadlineUtc) : Infinity,
+      txExpUtc ? Date.parse(txExpUtc) : Infinity,
+    );
+    const lastError = String(tx.last_error ?? "");
+    if (/manual_review|late|underpaid|race/i.test(lastError)) {
+      state = "manual_review";
+    } else if (String(tx.order_status) !== "pending" || (Number.isFinite(minDeadline) && minDeadline <= Date.now())) {
+      state = "expired";
+    } else if (String(tx.status) === "failed") {
+      state = "failed";
+    } else if (String(tx.status) === "pending") {
+      state = "pending";
+    } else {
+      state = "expired";
+    }
+  }
+  const show = state === "pending";
+  const recipientId = String(tx.pay_address ?? tx.merchant_id ?? binancePayRecipientId() ?? "");
+  return {
+    provider: "binance_pay",
+    kind: "binance_pay",
+    label: "Binance Pay",
+    sublabel: "USDT",
+    state,
+    currency: "USD",
+    amount_text: String(tx.price_amount_text ?? ""),
+    pay_amount_text: String(tx.pay_amount_text ?? ""),
+    pay_currency: "usdt",
+    recipient_id: show ? recipientId : "",
+    recipient_name: binancePayRecipientName(),
+    qr_image_url: show ? BINANCE_PAY_QR_IMAGE : "",
+    logo: BINANCE_PAY_LOGO,
+    expires_at: String(tx.expires_at ?? ""),
+    base_amount_text: centsColumnText(tx.crypto_base_usd_cents),
+    surcharge_amount_text: centsColumnText(tx.crypto_surcharge_usd_cents),
+    unique_code: tx.unique_code == null ? null : Number(tx.unique_code),
+  };
+}
+
+export function cancelGuardForBinancePayRow(row: {
+  provider?: unknown; provider_payment_id?: unknown; last_error?: unknown; paid_at?: unknown;
+}): { cancelBlocked: boolean; reason: string | null } {
+  if (row.provider !== "binance_pay") return { cancelBlocked: false, reason: null };
+  if (row.paid_at || row.provider_payment_id || /manual_review|late|underpaid|race/i.test(String(row.last_error ?? ""))) {
+    return {
+      cancelBlocked: true,
+      reason: "Pembayaran Binance Pay sedang diproses/diperiksa manual. Pembatalan mandiri tidak tersedia — hubungi admin bila dana belum terkirim.",
+    };
+  }
+  return { cancelBlocked: false, reason: null };
+}
+
 export function cancelGuardForNowpaymentsRow(row: {
   provider?: unknown; provider_status_text?: unknown; actually_paid_text?: unknown;
   pay_amount_text?: unknown; last_error?: unknown;

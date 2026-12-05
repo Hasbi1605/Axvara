@@ -126,8 +126,8 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
   const walletCanPay = Boolean(memberWallet && quote && quote.total > 0 && memberWallet.shopping >= quote.total);
   const option = isWalletMethod ? undefined : quote?.options.find((p) => p.id === method);
   const total = isWalletMethod ? quote?.total : option?.kind === "gateway" ? option.totalIdr : quote?.total;
-  const totalText = option?.kind === "crypto" ? `US$${option.usdText}` : total != null ? prices.text(total) : selected && selected.price > 0 ? prices.text(selected.price) : "—";
-  const feeText = isWalletMethod ? prices.text(0) : option?.kind === "gateway" ? option.feeIdr === null ? "—" : prices.text(option.feeIdr) : option?.kind === "qris" ? prices.text(0) : option?.kind === "crypto" && option.surchargeText ? `US$${option.surchargeText}` : "—";
+  const totalText = option?.kind === "crypto" || option?.kind === "binance_pay" ? `US$${option.usdText}` : total != null ? prices.text(total) : selected && selected.price > 0 ? prices.text(selected.price) : "—";
+  const feeText = isWalletMethod ? prices.text(0) : option?.kind === "gateway" ? option.feeIdr === null ? "—" : prices.text(option.feeIdr) : option?.kind === "qris" ? prices.text(0) : (option?.kind === "crypto" || option?.kind === "binance_pay") && option.surchargeText ? `US$${option.surchargeText}` : "—";
 
   useEffect(() => {
     if (memberSession.status !== "member") return;

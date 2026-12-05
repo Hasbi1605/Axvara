@@ -524,7 +524,7 @@ export async function handlePayMethodConfirm(
     });
     return;
   }
-  if (live.kind !== "gateway" && live.kind !== "crypto") {
+  if (live.kind !== "gateway" && live.kind !== "crypto" && live.kind !== "binance_pay") {
     // Legacy QRIS never flows through pgo: — pay/epay own it.
     await safeEditOrSend({
       chat_id: chatId, message_id: messageId,

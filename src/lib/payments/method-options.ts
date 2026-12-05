@@ -7,6 +7,7 @@
 import { queryAll } from "@/lib/db";
 import { isActiveQrisConfigured } from "@/lib/payments/qris";
 import { buildCryptoCatalog, type CryptoOffer, type CryptoOfferUnavailable } from "@/lib/payments/crypto-preflight";
+import { buildBinancePayOffer, type BinancePayOffer } from "@/lib/payments/binance-pay-pricing";
 import { getCryptoMarketSnapshot } from "@/lib/payments/market-snapshot";
 import type { GatewayGroup } from "@/lib/payments/sekalipay-gateway";
 
@@ -58,8 +59,9 @@ export type QuoteGatewayUnavailable = {
 export type QuoteCryptoMethod = CryptoOffer & { account_number: string };
 /** Koin di bawah lantai/minimum: tampil nonaktif dengan minimum dari server, tanpa jumlah, tidak pernah ditandatangani. */
 export type QuoteCryptoUnavailable = CryptoOfferUnavailable & { account_number: string };
+export type QuoteBinancePayMethod = BinancePayOffer & { account_number: string };
 
-export type MethodOption = QuoteDbMethod | QuoteGatewayMethod | QuoteCryptoMethod;
+export type MethodOption = QuoteDbMethod | QuoteGatewayMethod | QuoteBinancePayMethod | QuoteCryptoMethod;
 /** Tampilan quote web: opsi yang bisa dipilih + kanal gateway/koin di luar batas (nonaktif). */
 export type MethodCatalogOption = MethodOption | QuoteGatewayUnavailable | QuoteCryptoUnavailable;
 
@@ -100,14 +102,24 @@ export async function buildMethodCatalog(idrSubtotal: number, includeGateway = t
   // terkonfigurasi => tidak ada opsi crypto (fail closed). Klien tidak pernah
   // memberi harga/kurs/koin: token bertanda tangan yang menang saat create.
   let cryptoEntries: ReturnType<typeof buildCryptoCatalog> = [];
+  let binancePayMethods: QuoteBinancePayMethod[] = [];
   try {
-    const { isNowpaymentsConfigured } = await import("@/lib/payments/rails");
-    if (isNowpaymentsConfigured()) {
+    const { isBinancePayConfigured, isNowpaymentsConfigured } = await import("@/lib/payments/rails");
+    const needNow = isNowpaymentsConfigured();
+    const needBinance = isBinancePayConfigured();
+    if (needNow || needBinance) {
       const market = await getCryptoMarketSnapshot();
-      cryptoEntries = buildCryptoCatalog(idrSubtotal, market.fx, market.coins);
+      if (needNow) {
+        cryptoEntries = buildCryptoCatalog(idrSubtotal, market.fx, market.coins);
+      }
+      if (needBinance) {
+        const bp = buildBinancePayOffer(idrSubtotal, market.fx);
+        if (bp) binancePayMethods = [{ ...bp, account_number: "" }];
+      }
     }
   } catch {
     cryptoEntries = [];
+    binancePayMethods = [];
   }
   const { isSekalipayGatewayConfigured } = await import("@/lib/payments/rails");
   let gatewayMethods: Array<QuoteGatewayMethod | QuoteGatewayUnavailable> = [];
@@ -139,5 +151,5 @@ export async function buildMethodCatalog(idrSubtotal: number, includeGateway = t
     }
   }
   const cryptoMethods: Array<QuoteCryptoMethod | QuoteCryptoUnavailable> = cryptoEntries.map((entry) => ({ ...entry, account_number: "" }));
-  return [...dbMethods, ...gatewayMethods, ...cryptoMethods];
+  return [...dbMethods, ...gatewayMethods, ...binancePayMethods, ...cryptoMethods];
 }

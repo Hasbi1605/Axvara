@@ -63,6 +63,23 @@ export async function run(ctx: LiteContext): Promise<PaymentsOutcome> {
   }
   if (db.canSpend(6)) {
     try {
+      const { reconcileDueBinancePayPayments } = await import("@/lib/payments/binance-pay");
+      const bp = await reconcileDueBinancePayPayments(db, admit);
+      Object.assign(result, bp);
+      (result as Record<string, unknown>).payments_checked =
+        Number(result.payments_checked ?? 0) + bp.binance_pay_checked;
+      (result as Record<string, unknown>).payments_confirmed =
+        Number(result.payments_confirmed ?? 0) + bp.binance_pay_confirmed;
+      (result as Record<string, unknown>).payments_failed =
+        Number(result.payments_failed ?? 0) + bp.binance_pay_failed;
+    } catch (error) {
+      if (error instanceof QueryBudgetExceeded) throw error;
+      (result as Record<string, unknown>).binance_pay_error = "pass_failed";
+      failedCore.push("binance_pay");
+    }
+  }
+  if (db.canSpend(6)) {
+    try {
       const { reconcileDueSekalipayGatewayPayments } = await import("@/lib/payments/payment-view");
       Object.assign(result, await reconcileDueSekalipayGatewayPayments(db, admit));
     } catch (error) {

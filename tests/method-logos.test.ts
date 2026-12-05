@@ -15,6 +15,11 @@ const root = join(__dirname, "..", "public");
 describe("methodLogo", () => {
   it("QRIS memakai aset existing; logo koin hanya dari katalog kurasi dan id harus cocok dengan ticker", () => {
     expect(methodLogo({ id: "qris", kind: "qris", label: "QRIS", available: true })).toEqual({ src: "/brand/qris.svg", darken: true });
+    expect(methodLogo({
+      id: "binance_pay", kind: "binance_pay", label: "Binance Pay", sublabel: "USDT", available: true,
+      usdText: "1.06", payCurrency: "usdt", network: "binance_pay", rateText: null, baseText: "1.00", surchargeText: "0.06",
+      surchargeBps: 0, feePayer: "merchant", senderGasExtra: false, fixedRate: false,
+    })).toEqual({ src: "/payments/binance-pay.svg" });
     expect(methodLogo(crypto("usdtbsc"))).toEqual({ src: "/payments/coins/usdtbsc.svg" });
     expect(methodLogo(crypto("usdtmatic"))).toEqual({ src: "/payments/coins/usdtmatic.svg" });
     expect(methodLogo(crypto("usdttrc20"))).toEqual({ src: "/payments/coins/usdttrc20.svg" });
@@ -75,7 +80,7 @@ describe("methodLogo", () => {
 
   it("semua logo yang dirujuk ada lokal; SVG bersih (tanpa script, on*, href/url eksternal, gambar tertanam)", () => {
     const svgs = readdirSync(join(root, "payments")).filter((name) => name.endsWith(".svg"));
-    expect(svgs.sort()).toEqual(["bca.svg", "bni.svg", "bri.svg", "bsi.svg", "cimb-niaga.svg", "dana.svg", "danamon.svg", "gopay.svg", "linkaja.svg", "mandiri.svg", "ovo.svg", "permata.svg", "seabank.svg", "shopeepay.svg"]);
+    expect(svgs.sort()).toEqual(["bca.svg", "binance-pay.svg", "bni.svg", "bri.svg", "bsi.svg", "cimb-niaga.svg", "dana.svg", "danamon.svg", "gopay.svg", "linkaja.svg", "mandiri.svg", "ovo.svg", "permata.svg", "seabank.svg", "shopeepay.svg"]);
     for (const name of svgs) {
       const svg = readFileSync(join(root, "payments", name), "utf8");
       expect(new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror"), name).toBeNull();

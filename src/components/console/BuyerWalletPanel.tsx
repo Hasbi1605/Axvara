@@ -11,7 +11,7 @@ import { useOptionalToast } from "@/components/ui/Toast";
 import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
 import { formatWibDateTime } from "@/lib/console/orders";
 import type { WalletLedgerEntry, WalletView } from "@/lib/wallet/link";
-import type { TopupBill } from "@/lib/wallet/topups";
+import type { TopupBill, TopupCryptoMethod, TopupOptionsSummary } from "@/lib/wallet/topups";
 
 type PocketFilter = "all" | "shopping" | "affiliate";
 
@@ -169,15 +169,21 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
   // --- Web Top-Up state (when topup = true) ---
   const [bill, setBill] = useState<TopupBill | null>(null);
   const [topupAmounts, setTopupAmounts] = useState<number[]>([10_000, 25_000, 50_000, 100_000, 250_000, 500_000]);
-  const [topupMethods, setTopupMethods] = useState<{ qris: boolean; crypto: boolean }>({ qris: false, crypto: false });
+  const [topupMethods, setTopupMethods] = useState<{ qris: boolean; crypto: boolean; binance_pay?: boolean }>({ qris: false, crypto: false, binance_pay: false });
+  const [optionsByAmount, setOptionsByAmount] = useState<Record<string, TopupOptionsSummary>>({});
   const [topupLoading, setTopupLoading] = useState(topup);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [selectedAmount, setSelectedAmount] = useState<number>(50_000);
-  const [selectedMethod, setSelectedMethod] = useState<"qris" | "crypto">("qris");
+  const [selectedMethod, setSelectedMethod] = useState<"qris" | "binance_pay" | "crypto">("qris");
+  const [selectedCryptoNet, setSelectedCryptoNet] = useState<TopupCryptoMethod>("nowpayments:usdtbsc");
   const [topupBusy, setTopupBusy] = useState(false);
   const [topupError, setTopupError] = useState("");
   const [topupPaidNotice, setTopupPaidNotice] = useState(false);
-  const [copiedAddr, setCopiedAddr] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [bnpVerifyOpen, setBnpVerifyOpen] = useState(false);
+  const [bnpOrderId, setBnpOrderId] = useState("");
+  const [bnpVerifyBusy, setBnpVerifyBusy] = useState(false);
+  const [bnpVerifyFeedback, setBnpVerifyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const topupIntentRef = useRef<string>(makeHexIntent());
   const topupCheckControllerRef = useRef<AbortController | null>(null);
 
@@ -209,22 +215,30 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
       const data = (await res.json()) as {
         bill?: TopupBill | null;
         amounts?: number[];
-        methods?: { qris: boolean; crypto: boolean };
+        methods?: { qris: boolean; crypto: boolean; binance_pay?: boolean };
+        options_by_amount?: Record<string, TopupOptionsSummary>;
       };
       if (signal?.aborted) return;
       if (Array.isArray(data.amounts) && data.amounts.length > 0) setTopupAmounts(data.amounts);
+      if (data.options_by_amount) setOptionsByAmount(data.options_by_amount);
       if (data.methods) {
         setTopupMethods(data.methods);
-        if (!data.methods.qris && data.methods.crypto) setSelectedMethod("crypto");
+        if (!data.methods.qris) {
+          if (data.methods.binance_pay) setSelectedMethod("binance_pay");
+          else if (data.methods.crypto) setSelectedMethod("crypto");
+        }
       }
       const nextBill = data.bill ?? null;
+      const nextBillUnderReview = Boolean(
+        nextBill && /manual_review|partial|underpaid|late|unknown|race/i.test(String(nextBill.last_error ?? "")),
+      );
       if (refreshCode && nextBill && nextBill.status === "lunas") {
         setBill(null);
         setTopupPaidNotice(true);
         topupIntentRef.current = makeHexIntent();
         refresh();
         toast.success(t("Top up masuk! Saldo Belanja diperbarui.", "Top-up confirmed! Shopping Balance updated."));
-      } else if (nextBill && nextBill.status === "pending" && !nextBill.expired) {
+      } else if (nextBill && nextBill.status === "pending" && (!nextBill.expired || nextBillUnderReview)) {
         setBill(nextBill);
       } else {
         setBill(null);
@@ -268,6 +282,17 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
     };
   }, [topup, bill, loadTopupState]);
 
+  const activeAmountOpts = optionsByAmount[String(selectedAmount)];
+  const activeCryptoOptions = activeAmountOpts?.crypto_options ?? [];
+  const activeBinanceOffer = activeAmountOpts?.binance_pay_offer ?? null;
+  const effectiveCryptoNet: TopupCryptoMethod = (() => {
+    if (activeCryptoOptions.length === 0) return selectedCryptoNet;
+    const picked = activeCryptoOptions.find((c) => c.id === selectedCryptoNet && c.available);
+    if (picked) return picked.id;
+    const firstAvail = activeCryptoOptions.find((c) => c.available);
+    return firstAvail ? firstAvail.id : selectedCryptoNet;
+  })();
+
   const createTopup = async () => {
     if (topupBusy) return;
     setTopupBusy(true);
@@ -276,13 +301,21 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
     try {
       const intent = topupIntentRef.current || makeHexIntent();
       topupIntentRef.current = intent;
+      const submitMethod =
+        selectedMethod === "qris"
+          ? "qris"
+          : selectedMethod === "binance_pay"
+            ? "binance_pay"
+            : activeCryptoOptions.length > 0
+              ? effectiveCryptoNet
+              : "crypto";
       const res = await fetch("/api/account/wallet/topup", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           amount: selectedAmount,
-          method: selectedMethod,
+          method: submitMethod,
           intent,
           idempotencyKey: `topup_${intent}`,
         }),
@@ -293,12 +326,60 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
         return;
       }
       setBill(data.bill);
+      setBnpVerifyOpen(false);
+      setBnpOrderId("");
+      setBnpVerifyFeedback(null);
       topupIntentRef.current = makeHexIntent();
       toast.success(t("Tagihan top up siap dibayar.", "Top-up invoice created."));
     } catch {
       setTopupError(t("Koneksi gagal. Coba lagi sebentar.", "Connection error. Try again shortly."));
     } finally {
       setTopupBusy(false);
+    }
+  };
+
+  const verifyBinanceTopupOrderId = async () => {
+    if (!bill || bnpVerifyBusy) return;
+    const trimmed = bnpOrderId.trim();
+    if (!trimmed) {
+      setBnpVerifyFeedback({
+        ok: false,
+        message: t("Masukkan Order ID Binance Pay terlebih dahulu.", "Please enter your Binance Pay Order ID first."),
+      });
+      return;
+    }
+    setBnpVerifyBusy(true);
+    setBnpVerifyFeedback(null);
+    try {
+      const res = await fetch("/api/account/wallet/topup", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: bill.code, binance_order_id: trimmed }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string; error?: string; bill?: TopupBill | null } | null;
+      if (res.ok && data?.ok) {
+        setBnpVerifyFeedback({ ok: true, message: data.message || t("Pembayaran terverifikasi!", "Payment verified!") });
+        setBill(null);
+        setTopupPaidNotice(true);
+        setBnpVerifyOpen(false);
+        setBnpOrderId("");
+        topupIntentRef.current = makeHexIntent();
+        refresh();
+        toast.success(t("Top up masuk! Saldo Belanja diperbarui.", "Top-up confirmed! Shopping Balance updated."));
+        return;
+      }
+      setBnpVerifyFeedback({
+        ok: false,
+        message: data?.error || data?.message || t("Verifikasi Order ID gagal.", "Order ID verification failed."),
+      });
+    } catch {
+      setBnpVerifyFeedback({
+        ok: false,
+        message: t("Koneksi gagal saat memverifikasi Order ID.", "Connection error while verifying Order ID."),
+      });
+    } finally {
+      setBnpVerifyBusy(false);
     }
   };
 
@@ -325,14 +406,14 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
     }
   };
 
-  const copyAddress = async (addr: string) => {
+  const copyText = async (key: string, value: string, labelId: string, labelEn: string) => {
     try {
-      await navigator.clipboard.writeText(addr);
-      setCopiedAddr(true);
-      toast.success(t("Alamat wallet tersalin.", "Wallet address copied."));
-      window.setTimeout(() => setCopiedAddr(false), 2000);
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      toast.success(t(`${labelId} tersalin.`, `${labelEn} copied.`));
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
     } catch {
-      toast.error(t("Gagal menyalin alamat.", "Could not copy address."));
+      toast.error(t(`Gagal menyalin ${labelId.toLowerCase()}.`, `Could not copy ${labelEn.toLowerCase()}.`));
     }
   };
 
@@ -457,7 +538,19 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                       </p>
                     ) : null}
 
-                    {bill.tx_status === "initializing" ? (
+                    {/manual_review|partial|underpaid|late|unknown|race/i.test(String(bill.last_error ?? "")) ? (
+                      <div role="status" aria-live="polite" className="mt-4 flex flex-col items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-5 text-center">
+                        <p className="text-sm font-semibold text-amber-950">
+                          {t("Pembayaran Sedang Diperiksa Admin", "Payment Under Admin Review")}
+                        </p>
+                        <p className="max-w-sm text-xs text-amber-900/80">
+                          {t(
+                            "Tagihan top-up ini masuk pemeriksaan manual oleh admin. Jangan transfer ulang atau membuat tagihan baru — hubungi admin dengan kode tagihan di atas jika diperlukan.",
+                            "This top-up invoice is under manual review by admin. Do not transfer again or create a new invoice — contact admin with the invoice code above if needed.",
+                          )}
+                        </p>
+                      </div>
+                    ) : bill.tx_status === "initializing" ? (
                       <div role="status" aria-live="polite" className="mt-4 flex flex-col items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-5 text-center">
                         <RefreshCw size={20} className="animate-spin text-amber-800 motion-reduce:animate-none" aria-hidden />
                         <p className="text-sm font-semibold text-stone-900">
@@ -486,21 +579,141 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                           {t("Scan QRIS dengan aplikasi e-wallet atau mobile banking Anda.", "Scan this QRIS code using your e-wallet or mobile banking app.")}
                         </p>
                       </div>
+                    ) : bill.provider === "binance_pay" ? (
+                      <div className="mt-4 space-y-3 rounded-xl border border-amber-200 bg-white p-4 text-xs">
+                        <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+                          {bill.qr_image_url && (
+                            <div className="shrink-0 rounded-xl border border-stone-200 bg-white p-2">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={bill.qr_image_url}
+                                alt={t("QR Penerima Binance Pay", "Binance Pay Recipient QR")}
+                                width={168}
+                                height={168}
+                                className="h-[168px] w-[168px] rounded-md object-contain"
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1 space-y-2.5 text-left">
+                            <p className="font-semibold text-stone-900">
+                              Binance Pay · USDT (0% Gas)
+                            </p>
+                            {bill.recipient_id && (
+                              <div>
+                                <p className="text-[11px] text-stone-500">Binance ID / Pay ID</p>
+                                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+                                  <code className="font-mono text-sm font-bold text-stone-900">{bill.recipient_id}</code>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyText("bnp-id", bill.recipient_id!, "Binance ID", "Binance ID")}
+                                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                                  >
+                                    {copiedKey === "bnp-id" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                                    {copiedKey === "bnp-id" ? t("Tersalin", "Copied") : t("Salin ID", "Copy ID")}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                            {bill.pay_amount_text && (
+                              <div>
+                                <p className="text-[11px] text-stone-500">
+                                  {t("Nominal PERSIS (termasuk 4 desimal kode unik)", "EXACT amount (incl. 4-decimal unique code)")}
+                                </p>
+                                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2">
+                                  <code className="font-mono text-sm font-bold text-stone-900">{bill.pay_amount_text} USDT</code>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyText("bnp-amt", bill.pay_amount_text!, "Nominal USDT", "USDT amount")}
+                                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                                  >
+                                    {copiedKey === "bnp-amt" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                                    {copiedKey === "bnp-amt" ? t("Tersalin", "Copied") : t("Salin nominal", "Copy amount")}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                            <p className="text-[11px] leading-4 text-stone-600">
+                              {t(
+                                `Kirim tepat dalam USDT tanpa memo — terdeteksi otomatis dalam 20–60 detik. Saldo masuk: ${amount(bill.amount)}.`,
+                                `Send exact USDT with no memo — auto-detected in 20–60s. Credited balance: ${amount(bill.amount)}.`,
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-stone-200 pt-3">
+                          {!bnpVerifyOpen ? (
+                            <button
+                              type="button"
+                              onClick={() => { setBnpVerifyOpen(true); setBnpVerifyFeedback(null); }}
+                              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                            >
+                              {t("Sudah bayar? Masukkan Order ID", "Already paid? Enter Order ID")}
+                            </button>
+                          ) : (
+                            <div className="space-y-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                              <label htmlFor="wallet-bnp-order-id" className="block text-[11px] font-medium text-stone-700">
+                                {t("Order ID Binance Pay (18 digit di struk transfer)", "Binance Pay Order ID (18 digits on transfer receipt)")}
+                              </label>
+                              <div className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  id="wallet-bnp-order-id"
+                                  value={bnpOrderId}
+                                  onChange={(e) => setBnpOrderId(e.target.value)}
+                                  placeholder={t("Tempel Order ID dari riwayat Binance Pay…", "Paste Order ID from Binance Pay history…")}
+                                  maxLength={64}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  className="h-9 flex-1 rounded-lg border border-stone-300 bg-white px-3 font-mono text-xs text-stone-900 placeholder:text-stone-400"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={bnpVerifyBusy}
+                                  onClick={() => void verifyBinanceTopupOrderId()}
+                                  className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg cx-primary px-3.5 text-xs font-semibold text-white disabled:opacity-60"
+                                >
+                                  {bnpVerifyBusy ? t("Memverifikasi…", "Verifying…") : t("Verifikasi Order ID", "Verify Order ID")}
+                                </button>
+                              </div>
+                              {bnpVerifyFeedback && (
+                                <p role="alert" className={`text-[11px] ${bnpVerifyFeedback.ok ? "text-emerald-700" : "text-red-700"}`}>
+                                  {bnpVerifyFeedback.message}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     ) : (
                       <div className="mt-4 space-y-2 rounded-xl border border-stone-200 bg-white p-3.5 text-xs">
                         <p className="font-medium text-stone-900">
-                          {t("Jaringan:", "Network:")} <span className="uppercase">{bill.pay_network || "BSC (BEP-20)"}</span>
+                          {t("Jaringan:", "Network:")} <span>{bill.network_label || (bill.pay_network ? bill.pay_network.toUpperCase() : "BNB Smart Chain")}</span>
                         </p>
+                        {bill.pay_amount_text && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+                            <code className="font-mono text-xs font-semibold text-stone-900">
+                              {bill.pay_amount_text} {String(bill.pay_currency || "USDT").toUpperCase()}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => void copyText("crypto-amt", bill.pay_amount_text!, "Nominal", "Amount")}
+                              className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                            >
+                              {copiedKey === "crypto-amt" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                              {copiedKey === "crypto-amt" ? t("Tersalin", "Copied") : t("Salin nominal", "Copy amount")}
+                            </button>
+                          </div>
+                        )}
                         {bill.pay_address && (
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
                             <code className="break-all font-mono text-[11px] text-stone-900">{bill.pay_address}</code>
                             <button
                               type="button"
-                              onClick={() => void copyAddress(bill.pay_address!)}
+                              onClick={() => void copyText("crypto-addr", bill.pay_address!, "Alamat wallet", "Wallet address")}
                               className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
                             >
-                              {copiedAddr ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-                              {copiedAddr ? t("Tersalin", "Copied") : t("Salin", "Copy")}
+                              {copiedKey === "crypto-addr" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                              {copiedKey === "crypto-addr" ? t("Tersalin", "Copied") : t("Salin", "Copy")}
                             </button>
                           </div>
                         )}
@@ -520,15 +733,17 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                       <RefreshCw size={14} className={checkingStatus ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden />
                       {checkingStatus ? t("Memeriksa status…", "Checking status…") : t("Cek status pembayaran", "Check payment status")}
                     </button>
-                    <button
-                      type="button"
-                      disabled={topupBusy || checkingStatus}
-                      onClick={() => void cancelTopup()}
-                      className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-medium text-stone-700 transition hover:bg-stone-100 disabled:opacity-60"
-                    >
-                      <XCircle size={14} aria-hidden />
-                      {t("Batalkan tagihan", "Cancel invoice")}
-                    </button>
+                    {!/manual_review|partial|underpaid|late|unknown|race/i.test(String(bill.last_error ?? "")) && (
+                      <button
+                        type="button"
+                        disabled={topupBusy || checkingStatus}
+                        onClick={() => void cancelTopup()}
+                        className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-medium text-stone-700 transition hover:bg-stone-100 disabled:opacity-60"
+                      >
+                        <XCircle size={14} aria-hidden />
+                        {t("Batalkan tagihan", "Cancel invoice")}
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -563,7 +778,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
 
                   <div>
                     <p className="mb-2 text-xs font-medium text-stone-700">{t("Metode pembayaran", "Payment method")}</p>
-                    {!topupMethods.qris && !topupMethods.crypto ? (
+                    {!topupMethods.qris && !topupMethods.crypto && !topupMethods.binance_pay ? (
                       <p className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
                         {t(
                           "Metode top up web sedang belum aktif di lingkungan ini. Gunakan bot Telegram atau coba lagi nanti.",
@@ -571,40 +786,112 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                         )}
                       </p>
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {topupMethods.qris && (
-                          <button
-                            type="button"
-                            aria-pressed={selectedMethod === "qris"}
-                            onClick={() => {
-                              setSelectedMethod("qris");
-                              topupIntentRef.current = makeHexIntent();
-                            }}
-                            className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
-                              selectedMethod === "qris"
-                                ? "border-stone-900 bg-stone-900 text-white"
-                                : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
-                            }`}
-                          >
-                            {t("QRIS (Instan · IDR)", "QRIS (Instant · IDR)")}
-                          </button>
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap gap-2">
+                          {topupMethods.qris && (
+                            <button
+                              type="button"
+                              aria-pressed={selectedMethod === "qris"}
+                              onClick={() => {
+                                setSelectedMethod("qris");
+                                topupIntentRef.current = makeHexIntent();
+                              }}
+                              className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
+                                selectedMethod === "qris"
+                                  ? "border-stone-900 bg-stone-900 text-white"
+                                  : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
+                              }`}
+                            >
+                              {t("QRIS (Instan · IDR)", "QRIS (Instant · IDR)")}
+                            </button>
+                          )}
+                          {topupMethods.binance_pay && (
+                            <button
+                              type="button"
+                              aria-pressed={selectedMethod === "binance_pay"}
+                              onClick={() => {
+                                setSelectedMethod("binance_pay");
+                                topupIntentRef.current = makeHexIntent();
+                              }}
+                              className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
+                                selectedMethod === "binance_pay"
+                                  ? "border-stone-900 bg-stone-900 text-white"
+                                  : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
+                              }`}
+                            >
+                              <span>Binance Pay · USDT</span>
+                              {activeBinanceOffer && (
+                                <span className={`ml-1.5 text-xs ${selectedMethod === "binance_pay" ? "text-amber-300" : "text-stone-500"}`}>
+                                  ≈ US${activeBinanceOffer.amount_text}
+                                </span>
+                              )}
+                            </button>
+                          )}
+                          {topupMethods.crypto && (
+                            <button
+                              type="button"
+                              aria-pressed={selectedMethod === "crypto"}
+                              onClick={() => {
+                                setSelectedMethod("crypto");
+                                topupIntentRef.current = makeHexIntent();
+                              }}
+                              className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
+                                selectedMethod === "crypto"
+                                  ? "border-stone-900 bg-stone-900 text-white"
+                                  : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
+                              }`}
+                            >
+                              {t("Crypto · USDT", "Crypto · USDT")}
+                            </button>
+                          )}
+                        </div>
+
+                        {selectedMethod === "binance_pay" && (
+                          <p className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                            {t(
+                              "0% fee jaringan. Kode unik desimal ditambahkan saat tagihan dibuat untuk verifikasi otomatis (atau pakai Order ID Binance).",
+                              "0% network fee. A unique decimal code is added when creating the invoice for auto-detection (or verify via Binance Order ID).",
+                            )}
+                          </p>
                         )}
-                        {topupMethods.crypto && (
-                          <button
-                            type="button"
-                            aria-pressed={selectedMethod === "crypto"}
-                            onClick={() => {
-                              setSelectedMethod("crypto");
-                              topupIntentRef.current = makeHexIntent();
-                            }}
-                            className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
-                              selectedMethod === "crypto"
-                                ? "border-stone-900 bg-stone-900 text-white"
-                                : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
-                            }`}
-                          >
-                            {t("Crypto · USDT (BEP-20)", "Crypto · USDT (BEP-20)")}
-                          </button>
+
+                        {selectedMethod === "crypto" && activeCryptoOptions.length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-medium text-stone-600">{t("Pilih jaringan USDT", "Choose USDT network")}</p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {activeCryptoOptions.map((opt) => {
+                                const isSelected = effectiveCryptoNet === opt.id && opt.available;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    disabled={!opt.available}
+                                    aria-pressed={isSelected}
+                                    onClick={() => {
+                                      setSelectedCryptoNet(opt.id);
+                                      topupIntentRef.current = makeHexIntent();
+                                    }}
+                                    className={`flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-left text-xs transition ${
+                                      !opt.available
+                                        ? "cursor-not-allowed border-stone-200 bg-stone-50 text-stone-400 opacity-70"
+                                        : isSelected
+                                          ? "cursor-pointer border-stone-900 bg-stone-900 text-white"
+                                          : "cursor-pointer border-stone-200 bg-white text-stone-800 hover:border-stone-400"
+                                    }`}
+                                  >
+                                    <span className="font-semibold">USDT · {opt.network_label}</span>
+                                    <span className={`shrink-0 font-mono text-[11px] ${isSelected ? "text-amber-300" : "text-stone-500"}`}>
+                                      {opt.available && opt.amount_text
+                                        ? `US$${opt.amount_text}`
+                                        : opt.min_total_text
+                                          ? `Min. US$${opt.min_total_text}`
+                                          : t("Tidak tersedia", "Unavailable")}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         )}
                       </div>
                     )}
@@ -612,10 +899,10 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
 
                   {topupError && <FieldError id="topup-create-err">{topupError}</FieldError>}
 
-                  {(topupMethods.qris || topupMethods.crypto) && (
+                  {(topupMethods.qris || topupMethods.crypto || topupMethods.binance_pay) && (
                     <button
                       type="button"
-                      disabled={topupBusy}
+                      disabled={topupBusy || (selectedMethod === "crypto" && activeCryptoOptions.length > 0 && !activeCryptoOptions.some((c) => c.available))}
                       onClick={() => void createTopup()}
                       className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-[10px] cx-primary px-5 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:opacity-60"
                     >

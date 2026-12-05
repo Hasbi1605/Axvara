@@ -14,6 +14,8 @@ import { cryptoRailEnabled, cryptoTickerOfMethodId, isCryptoTotalStillPayable, i
 import { getCryptoAsset } from "@/lib/payments/crypto-assets";
 import { getCryptoMarketSnapshot } from "@/lib/payments/market-snapshot";
 import type { NowpaymentsUsdExpected } from "@/lib/payments/nowpayments";
+import type { BinancePayUsdExpected } from "@/lib/payments/binance-pay";
+import { BINANCE_PAY_METHOD_ID, binancePayPricing } from "@/lib/payments/binance-pay-pricing";
 import type { Locale } from "@/lib/i18n/locale";
 
 /** Copy 503/409 untuk kegagalan rail pembayaran (sama dengan kontrak Market). */
@@ -34,7 +36,7 @@ export function serializePediaQuoteMethods(methods: MethodOption[]): CheckoutQuo
     account_number: method.account_number,
     kind: method.kind,
     ...(method.kind === "gateway" ? { currency: method.currency, sublabel: method.sublabel, available: true, gateway: method.gateway } : {}),
-    ...(method.kind === "crypto"
+    ...(method.kind === "crypto" || method.kind === "binance_pay"
       ? {
           sublabel: method.sublabel ?? undefined,
           available: true,
@@ -60,9 +62,10 @@ export type PediaMethodSelection =
       ok: true;
       /** Baris bertanda tangan yang dipilih (null hanya untuk quote lama tanpa metode — QRIS). */
       method: CheckoutQuotePaymentMethod | null;
-      kind: "qris" | "gateway" | "crypto";
+      kind: "qris" | "gateway" | "crypto" | "binance_pay";
       idrAmount: number;
       cryptoUsd: NowpaymentsUsdExpected | null;
+      binancePayUsd: BinancePayUsdExpected | null;
       gateway: { channel: string; estimated_fee: number } | null;
       paymentAccount: string;
     }
@@ -91,13 +94,59 @@ export async function resolvePediaMethodSelection(input: {
   if (methods && !methods.some((method) => method.id === methodId)) return stale(locale);
   // Quote lama (tanpa metode) tetap boleh QRIS selama masa 30 menit.
   if (!methods && methodId === "qris") {
-    return { ok: true, method: null, kind: "qris", idrAmount: idrSubtotal, cryptoUsd: null, gateway: null, paymentAccount: "QRIS" };
+    return { ok: true, method: null, kind: "qris", idrAmount: idrSubtotal, cryptoUsd: null, binancePayUsd: null, gateway: null, paymentAccount: "QRIS" };
   }
   const selected = methods!.find((method) => method.id === methodId)!;
   if ((selected as { available?: unknown }).available === false) return stale(locale);
   if (!isCanonicalMethodOption(selected, idrSubtotal)) return stale(locale);
   if (methodId === "qris") {
-    return { ok: true, method: selected, kind: "qris", idrAmount: idrSubtotal, cryptoUsd: null, gateway: null, paymentAccount: "QRIS" };
+    return { ok: true, method: selected, kind: "qris", idrAmount: idrSubtotal, cryptoUsd: null, binancePayUsd: null, gateway: null, paymentAccount: "QRIS" };
+  }
+
+  if (methodId === BINANCE_PAY_METHOD_ID) {
+    const row = selected as unknown as Record<string, unknown>;
+    const snap = row.usd as Record<string, unknown> | undefined;
+    if (row.kind !== "binance_pay" || row.currency !== "USD" || !snap) return stale(locale);
+    const cents = typeof snap.cents === "string" && /^[0-9]{1,20}$/.test(snap.cents) ? snap.cents : null;
+    const rateNum = typeof snap.rate_num === "string" && /^[0-9]{1,32}$/.test(snap.rate_num) ? snap.rate_num : null;
+    const rateDen = typeof snap.rate_den === "string" && /^[0-9]{1,32}$/.test(snap.rate_den) ? snap.rate_den : null;
+    const rateText = typeof snap.rate_text === "string" && /^[0-9]+(\.[0-9]+)?$/.test(snap.rate_text.trim()) && snap.rate_text.length <= 32 ? snap.rate_text.trim() : null;
+    const effectiveAt = typeof snap.effective_at === "string" && Number.isFinite(Date.parse(snap.effective_at)) ? snap.effective_at : null;
+    const source = snap.source === "operator-fixed" || snap.source === "nowpayments-estimate" ? snap.source : null;
+    if (!cents || !rateNum || !rateDen || !rateText || !effectiveAt || !source) return stale(locale);
+    const pricing = binancePayPricing(idrSubtotal, { rateNum, rateDen, rateText, effectiveAt, source });
+    if (!pricing || cents !== pricing.baseCents.toString() || row.base_cents !== Number(pricing.baseCents)
+      || row.surcharge_cents !== Number(pricing.surchargeCents) || row.total_cents !== Number(pricing.totalCents)
+      || String(row.amount_text) !== pricing.amountText) return stale(locale);
+    const market = await getCryptoMarketSnapshot();
+    const { isBinancePayConfigured } = await import("@/lib/payments/rails");
+    if (!isBinancePayConfigured() || !market.fx) {
+      return { ok: false, status: 503, message: locale === "en" ? "Binance Pay is temporarily unavailable. Reload checkout." : "Pembayaran Binance Pay sedang tidak tersedia. Muat ulang checkout." };
+    }
+    if (!isFxSnapshotAcceptable(market.fx, { rate_num: rateNum, rate_den: rateDen, effective_at: effectiveAt })) {
+      return stale(locale, locale === "en" ? "The exchange rate changed since checkout. Reload checkout." : "Kurs berubah sejak checkout. Muat ulang checkout.");
+    }
+    return {
+      ok: true,
+      method: selected,
+      kind: "binance_pay",
+      idrAmount: idrSubtotal,
+      cryptoUsd: null,
+      binancePayUsd: {
+        cents,
+        priceText: pricing.amountText,
+        surchargeCents: pricing.surchargeCents.toString(),
+        totalCents: pricing.totalCents.toString(),
+        rateText,
+        rateNum,
+        rateDen,
+        effectiveAt,
+        idrSubtotal,
+        source,
+      },
+      gateway: null,
+      paymentAccount: "Binance Pay",
+    };
   }
 
   const ticker = cryptoTickerOfMethodId(methodId);
@@ -145,6 +194,7 @@ export async function resolvePediaMethodSelection(input: {
         totalCents: pricing.totalCents.toString(), rateNum, rateDen, effectiveAt,
         idrSubtotal, payCurrency: ticker, network: asset.network,
       },
+      binancePayUsd: null,
       gateway: null,
       paymentAccount: "NOWPayments",
     };
@@ -166,6 +216,7 @@ export async function resolvePediaMethodSelection(input: {
       kind: "gateway",
       idrAmount: idrSubtotal,
       cryptoUsd: null,
+      binancePayUsd: null,
       gateway: { channel: selected.gateway.channel, estimated_fee: selected.gateway.estimated_fee },
       paymentAccount: "Sekalipay",
     };

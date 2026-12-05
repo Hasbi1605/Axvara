@@ -42,7 +42,13 @@ export type CryptoOption = {
   feePayer: "merchant" | "buyer" | null; senderGasExtra: boolean; fixedRate: boolean | null;
   unavailableReason: "below_min" | null; minTotalText: string | null; minIdr: number | null;
 };
-export type PayOption = QrisOption | GatewayOption | CryptoOption;
+export type BinancePayOption = {
+  id: "binance_pay"; kind: "binance_pay"; label: string; sublabel: string | null; available: boolean;
+  usdText: string; payCurrency: string; network: string; rateText: string | null;
+  baseText: string | null; surchargeText: string | null; surchargeBps: number | null;
+  feePayer: "merchant" | null; senderGasExtra: false; fixedRate: false;
+};
+export type PayOption = QrisOption | GatewayOption | CryptoOption | BinancePayOption;
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const safeInt = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
@@ -91,6 +97,28 @@ export function parsePayOptions(raw: unknown): PayOption[] {
         const reason = entry.unavailable_reason === "below_min" || entry.unavailable_reason === "above_max" ? entry.unavailable_reason : null;
         out.push({ id, kind: "gateway", label, sublabel: text(entry.sublabel) || null, available: false, feeIdr: null, totalIdr: null, subtotalIdr: subtotal, group, limits, unavailableReason: reason, shortfall: reason === "below_min" ? safeInt(entry.shortfall) : null });
       }
+    } else if (kind === "binance_pay") {
+      if (id !== "binance_pay" || !available) continue;
+      const amount = text(entry.amount_text);
+      if (!DECIMAL.test(amount)) continue;
+      const usd = entry.usd as Record<string, unknown> | undefined;
+      out.push({
+        id: "binance_pay",
+        kind: "binance_pay",
+        label: text(entry.label) || "Binance Pay",
+        sublabel: text(entry.sublabel) || "USDT",
+        available: true,
+        usdText: amount,
+        payCurrency: text(entry.pay_currency) || "usdt",
+        network: text(entry.network) || "binance_pay",
+        rateText: text(usd?.rate_text) || null,
+        baseText: centsToText(entry.base_cents),
+        surchargeText: centsToText(entry.surcharge_cents),
+        surchargeBps: 0,
+        feePayer: "merchant",
+        senderGasExtra: false,
+        fixedRate: false,
+      });
     } else if (kind === "crypto") {
       const payCurrency = text(entry.pay_currency);
       const network = text(entry.network);
@@ -164,10 +192,18 @@ export type CryptoView = {
   baseText: string | null; surchargeText: string | null; surchargeBps: number | null;
   feePayer: "merchant" | "buyer" | null; senderGasExtra: boolean; fixedRate: boolean | null;
 };
-export type PaymentView = GatewayView | CryptoView;
+export type BinancePayState = "pending" | "paid" | "expired" | "failed" | "manual_review";
+export type BinancePayView = {
+  kind: "binance_pay"; state: BinancePayState; label: string; sublabel: string;
+  usdText: string; payAmountText: string; payCurrency: string;
+  recipientId: string; recipientName: string; qrImageUrl: string; logo: string | null;
+  expiresAt: string | null; baseText: string | null; surchargeText: string | null; uniqueCode: number | null;
+};
+export type PaymentView = GatewayView | CryptoView | BinancePayView;
 
 const GATEWAY_STATES: GatewayState[] = ["initializing", "fee_consent_required", "pending", "paid", "expired", "manual_review"];
 const CRYPTO_STATES: CryptoState[] = ["preparing", "pending", "confirming", "paid", "expired", "failed", "manual_review"];
+const BINANCE_PAY_STATES: BinancePayState[] = ["pending", "paid", "expired", "failed", "manual_review"];
 const nullableInt = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
 /**
@@ -204,6 +240,27 @@ export function normalizePaymentView(raw: unknown): PaymentView | null {
       feePayer: v.fee_payer === "merchant" ? "merchant" : v.fee_payer === "buyer" ? "buyer" : null,
       senderGasExtra: v.sender_gas_extra === true,
       fixedRate: typeof v.fixed_rate === "boolean" ? v.fixed_rate : null,
+    };
+  }
+  if (v.kind === "binance_pay") {
+    const state = BINANCE_PAY_STATES.includes(v.state as BinancePayState) ? (v.state as BinancePayState) : "manual_review";
+    const live = state === "pending";
+    return {
+      kind: "binance_pay",
+      state,
+      label: text(v.label) || "Binance Pay",
+      sublabel: text(v.sublabel) || "USDT",
+      usdText: text(v.amount_text),
+      payAmountText: text(v.pay_amount_text),
+      payCurrency: text(v.pay_currency) || "usdt",
+      recipientId: live ? text(v.recipient_id) : "",
+      recipientName: text(v.recipient_name) || "AXVARA",
+      qrImageUrl: live ? text(v.qr_image_url) : "",
+      logo: text(v.logo) || "/payments/binance-pay.svg",
+      expiresAt: text(v.expires_at) || null,
+      baseText: text(v.base_amount_text) || null,
+      surchargeText: text(v.surcharge_amount_text) || null,
+      uniqueCode: nullableInt(v.unique_code),
     };
   }
   return null;
@@ -304,7 +361,16 @@ export function payCopy(locale: PayLocale) {
     ctaGateway: (total: number) => (id ? `Buat Pesanan — estimasi ${rp(total)}` : `Place order — estimated ${rp(total)}`),
     ctaCrypto: (amountText: string) => (id ? `Buat Pesanan — ${usdFor(amountText, locale)}` : `Place order — ${usdFor(amountText, locale)}`),
     stagePrepare: id ? "Menyiapkan pembayaran…" : "Preparing payment…",
-    railFootnote: { qris: id ? "QRIS diverifikasi otomatis." : "QRIS is verified automatically.", gateway: id ? "Dibayar di halaman penyedia pembayaran." : "Paid on the payment provider page.", crypto: "" },
+    binancePaySub: id ? "USDT · 0% fee jaringan · otomatis + kode unik" : "USDT · 0% network fee · auto-detect + unique code",
+    binancePayBadge: id ? "0% Gas" : "0% Gas",
+    binancePayServiceFeeRow: id ? "Biaya layanan Binance Pay" : "Binance Pay service fee",
+    binancePayUniqueNote: id ? "Kode unik desimal ditambahkan saat tagihan dibuat untuk verifikasi otomatis." : "A unique decimal code is added on invoice creation for auto-detection.",
+    railFootnote: {
+      qris: id ? "QRIS diverifikasi otomatis." : "QRIS is verified automatically.",
+      gateway: id ? "Dibayar di halaman penyedia pembayaran." : "Paid on the payment provider page.",
+      crypto: "",
+      binance_pay: id ? "Diverifikasi otomatis lewat nominal unik, atau langsung via Order ID Binance." : "Auto-verified via unique amount, or directly via Binance Order ID.",
+    },
     redirect: id ? "Membuka halaman pesanan… Jangan tutup halaman atau buat pesanan ulang." : "Opening the order page… Do not close this page or create the order again.",
   };
 }
@@ -356,6 +422,7 @@ export function orderPanelCopy(locale: PayLocale) {
     title: {
       qris: id ? "Pembayaran QRIS" : "QRIS Payment",
       crypto: id ? "Pembayaran Crypto" : "Crypto Payment",
+      binance_pay: id ? "Pembayaran Binance Pay" : "Binance Pay Payment",
       gateway: (label: string) => (id ? `Pembayaran ${label}` : `${label} Payment`),
     },
     subtotal: "Subtotal",
@@ -373,6 +440,7 @@ export function orderPanelCopy(locale: PayLocale) {
       consent: id ? "Setujui Total Pembayaran" : "Approve the Payment Total",
       pendingGateway: id ? "Selesaikan Pembayaran" : "Complete Payment",
       pendingCrypto: id ? "Selesaikan Pembayaran Crypto" : "Complete Crypto Payment",
+      pendingBinancePay: id ? "Selesaikan Pembayaran Binance Pay" : "Complete Binance Pay Payment",
       confirming: id ? "Menunggu Konfirmasi Jaringan" : "Waiting for Network Confirmation",
       review: id ? "Pembayaran Sedang Diperiksa" : "Payment Under Review",
       failed: id ? "Pembayaran Tidak Berhasil" : "Payment Unsuccessful",
@@ -390,6 +458,7 @@ export function orderPanelCopy(locale: PayLocale) {
       consent: id ? "Biaya akhir sudah dihitung. Periksa total di bawah; setelah kamu setujui, kamu langsung diarahkan ke halaman pembayaran." : "The final fee is calculated. Check the total below; once you approve, you go straight to the payment page.",
       pendingGateway: id ? "Lanjutkan pembayaran lewat tautan di bawah, lalu kembali ke halaman ini." : "Continue paying with the link below, then return to this page.",
       pendingCrypto: id ? "Kirim tepat sesuai nominal, aset, dan jaringan di bawah." : "Send exactly the amount, asset and network below.",
+      pendingBinancePay: id ? "Scan QR atau kirim USDT ke Binance ID dengan nominal PERSIS (termasuk 4 angka desimal) tanpa memo." : "Scan the QR or send USDT to the Binance ID with the EXACT amount (including 4 decimals), no memo required.",
       confirming: id ? "Transaksi terdeteksi dan sedang menunggu konfirmasi blockchain. Jangan kirim ulang. Halaman ini memperbarui status sendiri." : "Your transaction was detected and is waiting for blockchain confirmation. Do not send it again. This page updates its own status.",
       review: id ? "Pembayaran untuk pesanan ini perlu dicek manual oleh admin. Jangan bayar atau kirim ulang. Kami menghubungi lewat email atau WA yang kamu isi saat checkout." : "This order's payment needs a manual check by the admin. Do not pay or send again. We will contact you at the email or WhatsApp you entered at checkout.",
       failed: id ? "Pembayaran untuk pesanan ini tidak berhasil. Bila dana sudah terpotong, hubungi admin dengan kode pesanan." : "Payment for this order was unsuccessful. If funds were already deducted, contact the admin with the order code.",
@@ -431,6 +500,27 @@ export function orderPanelCopy(locale: PayLocale) {
         : `Only ${symbol} on the ${networkLabel} network is accepted. Other coins or networks may lose your funds.`),
       qrAlt: id ? "QR alamat tujuan" : "Destination address QR",
     },
+    binancePay: {
+      scanQr: id ? "Scan di Binance App" : "Scan in Binance App",
+      qrAlt: id ? "QR penerima Binance Pay" : "Binance Pay recipient QR",
+      sendExact: id ? "Kirim nominal PERSIS (USDT)" : "Send EXACT amount (USDT)",
+      binanceId: "Binance ID / Pay ID",
+      recipient: id ? "Penerima" : "Recipient",
+      copyId: id ? "Salin ID" : "Copy ID",
+      copyAmount: id ? "Salin nominal" : "Copy amount",
+      approxUnique: (usdText: string) => (id
+        ? `≈ ${usdText} + kode unik · verifikasi otomatis 20–60 detik`
+        : `≈ ${usdText} + unique code · auto-verified in 20–60s`),
+      warning: id
+        ? "Kirim nominal PERSIS (termasuk 4 desimal) dalam mata uang USDT tanpa memo agar otomatis terdeteksi. Jika terlanjur membulatkan nominal, klik tombol \"Sudah bayar? Masukkan Order ID\" di bawah."
+        : "Transfer the EXACT amount (including 4 decimals) in USDT with no memo for auto-detection. If you rounded the decimals, use \"Already paid? Enter Order ID\" below.",
+      alreadyPaidBtn: id ? "Sudah bayar? Masukkan Order ID" : "Already paid? Enter Order ID",
+      orderIdLabel: id ? "Order ID Binance Pay (18 digit di struk transfer)" : "Binance Pay Order ID (18 digits on transfer receipt)",
+      orderIdPlaceholder: id ? "Tempel Order ID dari riwayat Binance Pay…" : "Paste Order ID from Binance Pay history…",
+      verifyBtn: id ? "Verifikasi Order ID" : "Verify Order ID",
+      verifying: id ? "Memverifikasi…" : "Verifying…",
+      needOrderId: id ? "Masukkan Order ID Binance Pay terlebih dahulu." : "Please enter your Binance Pay Order ID first.",
+    },
   };
 }
 
@@ -454,6 +544,10 @@ export function resumeInfo(view: PaymentView, locale: PayLocale, orderExpired = 
   if (orderExpired || view.state === "expired") return { ...view_, label: id ? "Kedaluwarsa" : "Expired" };
   if (view.state === "paid") return { ...view_, label: id ? "Lunas" : "Paid", tone: "green" };
   if (view.state === "manual_review") return { ...view_, label: id ? "Diperiksa manual" : "Manual review", tone: "gold" };
+  if (view.kind === "binance_pay") {
+    if (view.state === "failed") return { ...view_, label: id ? "Tidak berhasil" : "Unsuccessful", tone: "red" };
+    return { label: id ? "Menunggu pembayaran Binance Pay" : "Awaiting Binance Pay", tone: "gold", action: "pay", cta: id ? "Bayar Binance Pay" : "Pay with Binance Pay", actionable: true };
+  }
   if (view.kind === "crypto") {
     if (view.state === "failed") return { ...view_, label: id ? "Tidak berhasil" : "Unsuccessful", tone: "red" };
     if (view.state === "confirming") return { ...view_, label: id ? "Konfirmasi jaringan" : "Network confirmation", tone: "cyan" };
@@ -467,6 +561,7 @@ export function resumeInfo(view: PaymentView, locale: PayLocale, orderExpired = 
 
 /** Jumlah dalam mata uang ASLI pesanan: crypto = USD server (teks persis), gateway = total akhir bila ada, selain itu subtotal IDR. */
 export function resumeAmount(view: PaymentView | null, subtotalIdr: number, locale: PayLocale = "id"): { text: string; currency: "IDR" | "USD" } {
+  if (view?.kind === "binance_pay" && (view.payAmountText || view.usdText)) return { text: `${view.payAmountText || view.usdText} USDT`, currency: "USD" };
   if (view?.kind === "crypto" && view.usdText) return { text: usdFor(view.usdText, locale), currency: "USD" };
   if (view?.kind === "gateway" && view.total !== null) return { text: idr(view.total), currency: "IDR" };
   return { text: idr(subtotalIdr), currency: "IDR" };
@@ -482,6 +577,9 @@ export function resumeDeadline(view: PaymentView | null, orderExpiresAt: number 
 /** Label metode untuk ringkasan: label server (bukan id mentah huruf besar). */
 export function paymentMethodLabel(view: PaymentView | null, rawMethod: string, locale: PayLocale = "id"): string {
   if (view?.label) return view.label;
+  if (rawMethod.trim().toLowerCase() === "binance_pay") {
+    return "Binance Pay";
+  }
   if (rawMethod.trim().toLowerCase() === "wallet") {
     return locale === "en" ? "AXVARA Balance" : "Saldo AXVARA";
   }
@@ -498,7 +596,7 @@ export function paymentHeading(view: PaymentView, locale: PayLocale, orderExpire
     case "preparing":
     case "initializing": return { h1: pc.h1.preparing, badge: pc.badge.pending, tone: "pending", lead: pc.lead.preparing };
     case "fee_consent_required": return { h1: pc.h1.consent, badge: pc.badge.consent, tone: "pending", lead: pc.lead.consent };
-    case "pending": return { h1: view.kind === "crypto" ? pc.h1.pendingCrypto : pc.h1.pendingGateway, badge: pc.badge.pending, tone: "pending", lead: view.kind === "crypto" ? pc.lead.pendingCrypto : pc.lead.pendingGateway };
+    case "pending": return { h1: view.kind === "binance_pay" ? pc.h1.pendingBinancePay : view.kind === "crypto" ? pc.h1.pendingCrypto : pc.h1.pendingGateway, badge: pc.badge.pending, tone: "pending", lead: view.kind === "binance_pay" ? pc.lead.pendingBinancePay : view.kind === "crypto" ? pc.lead.pendingCrypto : pc.lead.pendingGateway };
     case "confirming": return { h1: pc.h1.confirming, badge: pc.badge.confirming, tone: "info", lead: pc.lead.confirming };
     case "failed": return { h1: pc.h1.failed, badge: pc.badge.failed, tone: "neutral", lead: pc.lead.failed };
     default: return { h1: pc.h1.review, badge: pc.badge.review, tone: "review", lead: pc.lead.review };

@@ -20,7 +20,7 @@ import { readJsonBody } from "@/lib/http-body";
 import { cryptoRailEnabled, isCryptoTotalStillPayable, isFxSnapshotAcceptable } from "@/lib/payments/crypto-preflight";
 import { getCryptoAsset } from "@/lib/payments/crypto-assets";
 import { CRYPTO_SURCHARGE_BPS, centsToUsdText, cryptoPricing } from "@/lib/payments/crypto-pricing";
-import { isNowpaymentsConfigured } from "@/lib/payments/rails";
+import { isBinancePayConfigured, isNowpaymentsConfigured } from "@/lib/payments/rails";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -46,6 +46,16 @@ function routeDeps() {
       }
       const { buildNowpaymentsPaymentView } = await import("@/lib/payments/payment-view");
       const payment = await buildNowpaymentsPaymentView(code).catch(() => null);
+      return { claimed, payment };
+    },
+    reconcileBinancePay: async (code: string) => {
+      const { reconcileBinancePayOrder, claimBinancePayPollReconcile } = await import("@/lib/payments/binance-pay");
+      const claimed = await claimBinancePayPollReconcile(code);
+      if (claimed) {
+        await reconcileBinancePayOrder(code).catch(() => null);
+      }
+      const { buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
+      const payment = await buildBinancePayPaymentView(code).catch(() => null);
       return { claimed, payment };
     },
     createSekalipayGatewayPreclaimView: async (live: Record<string, unknown>) => {
@@ -93,7 +103,7 @@ export async function POST(req: NextRequest) {
   const { validateCheckoutInput } = await import("@/lib/orders/checkout/validate");
   const validated = await validateCheckoutInput(body.data);
   if (validated.kind === "responded") return validated.response;
-  const { customer_name, customer_wa, customer_email, payment_method, proof_url, quote, orderItems, cryptoTicker, isCryptoMethod, isGatewayMethod } = validated.value;
+  const { customer_name, customer_wa, customer_email, payment_method, proof_url, quote, orderItems, cryptoTicker, isCryptoMethod, isBinancePayMethod, isGatewayMethod } = validated.value;
 
   const previous = await queryFirst("SELECT code,quote_id,subtotal,status,payment_status,locale,buyer_access_version,buyer_access_format FROM orders WHERE quote_id=?", quote.quote_id);
   if (previous) return existingCheckoutResponse(previous, routeDeps());
@@ -214,7 +224,7 @@ export async function POST(req: NextRequest) {
   const { resolveCheckoutMethod } = await import("@/lib/orders/checkout/methods");
   const methodOutcome = await resolveCheckoutMethod(
     quote,
-    { isCryptoMethod, cryptoTicker, isGatewayMethod },
+    { isCryptoMethod, isBinancePayMethod, cryptoTicker, isGatewayMethod },
     { paymentMethod: payment_method, customer_email, customer_name },
     {
       getCryptoAsset: (ticker) => getCryptoAsset(ticker),
@@ -222,6 +232,7 @@ export async function POST(req: NextRequest) {
       centsToUsdText,
       cryptoSurchargeBps: CRYPTO_SURCHARGE_BPS,
       isNowpaymentsConfigured,
+      isBinancePayConfigured,
       cryptoRailEnabled,
       getCryptoMarketSnapshot: async () => {
         const { getCryptoMarketSnapshot } = await import("@/lib/payments/market-snapshot");
@@ -243,7 +254,7 @@ export async function POST(req: NextRequest) {
   if (methodOutcome.kind === "rejected") {
     return NextResponse.json(methodOutcome.body, { status: methodOutcome.status });
   }
-  const { selected, cryptoUsd } = methodOutcome;
+  const { selected, cryptoUsd, binancePayUsd } = methodOutcome;
   const code = generateCode();
   const pm = String(payment_method);
   const paymentId = pm.startsWith("bank:") ? pm.slice(5) : pm;
@@ -268,7 +279,7 @@ export async function POST(req: NextRequest) {
       customerEmail: customer_email,
       customerName: customer_name,
       paymentMethod: pm,
-      paymentAccount: isCryptoMethod ? "NOWPayments" : isGatewayMethod ? "Sekalipay" : (payment?.account_number ?? "QRIS"),
+      paymentAccount: isCryptoMethod ? "NOWPayments" : isBinancePayMethod ? "Binance Pay" : isGatewayMethod ? "Sekalipay" : (payment?.account_number ?? "QRIS"),
       proofUrl: proof_url,
       ip: clientIp(req),
       buyerUserId,
@@ -286,9 +297,11 @@ export async function POST(req: NextRequest) {
       code,
       paymentMethod: pm,
       isCryptoMethod,
+      isBinancePayMethod,
       isGatewayMethod,
       gateway: selected.gateway,
       cryptoUsd,
+      binancePayUsd,
       subtotal: quote.subtotal,
       items: quote.items,
       locale: quote.locale,
@@ -304,7 +317,7 @@ export async function POST(req: NextRequest) {
     },
   );
   if (invoiceOutcome.kind === "responded") return invoiceOutcome.response;
-  const { qrisInvoice, cryptoView, gatewayView } = invoiceOutcome;
+  const { qrisInvoice, cryptoView, binancePayView, gatewayView } = invoiceOutcome;
 
   // Tanpa notif "Order Baru" ke admin (keputusan owner 2026-09-25): order web
   // dinotif sekali saat LUNAS lewat notifyWebPaidAdmin (ensureFulfillmentForPaidOrder).
@@ -326,6 +339,7 @@ export async function POST(req: NextRequest) {
       expiresAt: qrisInvoice.expiresAt,
     } : null,
     cryptoView,
+    binancePayView,
     gatewayView,
     proofs: {
       buyer_access_session: await createBuyerAccessSession({ code, buyer_access_version: 1, buyer_access_format: "pin6" }),
@@ -432,6 +446,21 @@ export async function GET(req: NextRequest) {
           }
         } catch { /* Saved view tetap dilayani di bawah via buildNowpaymentsPaymentView. */ }
       }
+    } else if (row.payment_provider === "binance_pay"
+      && String(row.transaction_status) === "pending" && row.status === "pending") {
+      if (!wakeRequested || wakeAllowed) {
+        try {
+          const { claimBinancePayPollReconcile, reconcileBinancePayOrder } = await import("@/lib/payments/binance-pay");
+          if (await claimBinancePayPollReconcile(code)) {
+            await reconcileBinancePayOrder(code).catch(() => null);
+            const refreshed = await queryFirst(`SELECT o.status,o.payment_status,o.fulfillment_status,o.expires_at,
+              pt.status AS transaction_status,pt.pay_amount_text,pt.pay_currency,pt.pay_network,pt.pay_address,
+              pt.price_amount_text,pt.price_currency,pt.actually_paid_text,pt.expires_at AS payment_expires_at
+              FROM orders o JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`, code);
+            if (refreshed) Object.assign(row, refreshed);
+          }
+        } catch { /* Saved view remains available via buildBinancePayPaymentView. */ }
+      }
     } else if (row.payment_provider === "sekalipay_gateway" && ["initializing", "pending"].includes(String(row.transaction_status)) && row.status === "pending") {
       if (!wakeRequested || wakeAllowed) {
         try {
@@ -529,8 +558,10 @@ export async function GET(req: NextRequest) {
     // post-refresh row so credentials_ready cannot regress).
     const payment = row.payment_provider === "nowpayments"
       ? await import("@/lib/payments/payment-view").then((m) => m.buildNowpaymentsPaymentView(code)).catch(() => null)
-      : row.payment_provider === "sekalipay_gateway" ? await import("@/lib/payments/payment-view").then((m) => m.buildSekalipayGatewayPaymentView(code)).catch(() => null)
-      : null;
+      : row.payment_provider === "binance_pay"
+        ? await import("@/lib/payments/payment-view").then((m) => m.buildBinancePayPaymentView(code)).catch(() => null)
+        : row.payment_provider === "sekalipay_gateway" ? await import("@/lib/payments/payment-view").then((m) => m.buildSekalipayGatewayPaymentView(code)).catch(() => null)
+        : null;
     return NextResponse.json({
       order: buildStatusDetailView({
         row: row as Record<string, unknown>,

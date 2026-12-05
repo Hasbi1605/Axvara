@@ -81,6 +81,21 @@ export function GameStatus({ code }: { code: string }) {
   }, [load, status]);
   useEffect(() => { if (status !== "awaiting_payment") return; setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [status]);
   const consent = usePaymentConsent({ code, locale, resolveContact: (input) => input.trim() || proof.current, refresh: () => load("", true), onAccepted: (value) => { proof.current = value; rememberOrderContact(code, value); } });
+  const verifyBinanceOrderId = useCallback(async (binanceOrderId: string): Promise<{ ok: boolean; message: string }> => {
+    const contactVal = proof.current || readOrderContact(code);
+    const res = await fetch("/api/payments/binance-pay/verify", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json", ...orderAccessHeaders(code, contactVal), ...(contactVal ? { "x-order-contact": contactVal } : {}) },
+      body: JSON.stringify({ code, binance_order_id: binanceOrderId, ...(contactVal ? { contact: contactVal } : {}) }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) {
+      await load("", true);
+      return { ok: true, message: String(body.message || (locale === "en" ? "Payment verified!" : "Pembayaran terverifikasi!")) };
+    }
+    return { ok: false, message: String(body.error || body.message || (locale === "en" ? "Verification failed." : "Verifikasi gagal.")) };
+  }, [code, load, locale]);
   const copy = async (value: string) => { try { await navigator.clipboard.writeText(value); setCopied(value); } catch { /* teks tetap bisa disalin manual */ } };
 
   if (needsContact && !order) return <form onSubmit={(event) => { event.preventDefault(); if (isValidOrderContact(contact)) void load(contact.trim()); else setError(t.trackContactBad); }} className="mx-auto max-w-md space-y-4 px-4 py-10">
@@ -105,14 +120,22 @@ export function GameStatus({ code }: { code: string }) {
   const compact = awaiting && (Boolean(qris) || payment !== null);
   const seconds = Math.max(0, Math.ceil(((parseExpiry(qris?.expires_at ?? "") ?? 0) - now) / 1000));
   const countdown = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const method = payment?.kind === "crypto"
-    ? `${payment.symbol}${payment.networkLabel ? ` (${payment.networkLabel})` : ""}`
-    : order.payment_method.toLowerCase() === "wallet"
-      ? paymentMethodLabel(null, "wallet", locale)
-      : payment || order.payment_method === "qris"
-        ? paymentMethodLabel(payment, order.payment_method, locale).replace(/\s+realtime\b/ig, "")
-        : t.noSelection;
-  const paymentTitle = payment ? (payment.kind === "crypto" ? t.payCrypto : fillGames(t.payGateway, { label: payment.label })) : t.payTitle;
+  const method = payment?.kind === "binance_pay"
+    ? "Binance Pay (USDT)"
+    : payment?.kind === "crypto"
+      ? `${payment.symbol}${payment.networkLabel ? ` (${payment.networkLabel})` : ""}`
+      : order.payment_method.toLowerCase() === "wallet"
+        ? paymentMethodLabel(null, "wallet", locale)
+        : payment || order.payment_method === "qris"
+          ? paymentMethodLabel(payment, order.payment_method, locale).replace(/\s+realtime\b/ig, "")
+          : t.noSelection;
+  const paymentTitle = payment
+    ? (payment.kind === "binance_pay"
+        ? (locale === "en" ? "Binance Pay Payment" : "Pembayaran Binance Pay")
+        : payment.kind === "crypto"
+          ? t.payCrypto
+          : fillGames(t.payGateway, { label: payment.label }))
+    : t.payTitle;
   const paidAt = order.paid_at ? formatWibDateTime(order.paid_at, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
   const visual = VISUAL[s];
   const proofText = [order.sn, order.supplier_message].filter(Boolean).join("\n");
@@ -203,7 +226,8 @@ export function GameStatus({ code }: { code: string }) {
         {awaiting && payment && (
           <div className="mt-3 text-left">
             <GatewayPaymentPanel payment={payment} locale={locale} now={now} checking={busy} onCheck={() => void load("", true)} contactKnown={Boolean(proof.current)}
-              consent={{ busy: consent.busy, error: consent.error, stale: consent.stale, onApprove: (total, value) => void consent.approve(total, value) }} />
+              consent={{ busy: consent.busy, error: consent.error, stale: consent.stale, onApprove: (total, value) => void consent.approve(total, value) }}
+              onVerifyBinanceOrderId={verifyBinanceOrderId} />
           </div>
         )}
 

@@ -93,7 +93,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
 
   if (order.status === "pending" && tx && ["pending", "initializing"].includes(String(tx.status))
-    && ["sekalipay_gateway", "nowpayments"].includes(String(tx.provider))) {
+    && ["sekalipay_gateway", "nowpayments", "binance_pay"].includes(String(tx.provider))) {
     try {
       const wake = new URL(request.url).searchParams.get("wake") === "1";
       if (!wake || checkRateLimit(request, "games:wake")) {
@@ -115,6 +115,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
               }
             }
           }
+        } else if (tx.provider === "binance_pay") {
+          const { claimBinancePayPollReconcile, reconcileBinancePayOrder } = await import("@/lib/payments/binance-pay");
+          if (await claimBinancePayPollReconcile(clean)) await reconcileBinancePayOrder(clean).catch(() => null);
         } else {
           const { claimNowpaymentsPollReconcile, reconcileNowpaymentsPayment } = await import("@/lib/payments/nowpayments");
           if (await claimNowpaymentsPollReconcile(clean)) await reconcileNowpaymentsPayment(clean);

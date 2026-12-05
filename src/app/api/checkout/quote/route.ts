@@ -522,9 +522,9 @@ export async function POST(req: NextRequest) {
       account_number: method.account_number,
       kind: method.kind,
       ...(method.kind === "gateway" ? { currency: method.currency, sublabel: method.sublabel, available: true, gateway: method.gateway } : {}),
-      ...(method.kind === "crypto" && "usd" in method
+      ...((method.kind === "crypto" || method.kind === "binance_pay") && "usd" in method
         ? {
-            // HANYA koin tersedia yang ditandatangani; label/group/logo tampilan tidak ikut token.
+            // HANYA metode USD tersedia yang ditandatangani; label/group/logo tampilan tidak ikut token.
             sublabel: method.sublabel ?? undefined,
             available: true,
             currency: "USD" as const,

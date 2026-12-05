@@ -20,14 +20,17 @@ import { queryFirst, transitionPendingOrder } from "@/lib/db";
 import { paymentMethodProblem } from "@/lib/orders/checkout/response";
 import { createActiveQrisInvoice, type QrisInvoice } from "@/lib/payments/qris";
 import type { NowpaymentsUsdExpected } from "@/lib/payments/nowpayments";
+import type { BinancePayUsdExpected } from "@/lib/payments/binance-pay";
 
 type InvoiceContext = {
   code: string;
   paymentMethod: string;
   isCryptoMethod: boolean;
+  isBinancePayMethod?: boolean;
   isGatewayMethod: boolean;
   gateway: { channel: string; estimated_fee: number } | null | undefined;
   cryptoUsd: NowpaymentsUsdExpected | null;
+  binancePayUsd?: BinancePayUsdExpected | null;
   subtotal: number;
   items: Parameters<typeof transitionPendingOrder>[3];
   locale?: string | null;
@@ -47,6 +50,7 @@ export type InvoiceOutcome =
       kind: "issued";
       qrisInvoice: QrisInvoice | null;
       cryptoView: import("@/lib/payments/payment-view").NonQrisPaymentView | null;
+      binancePayView: import("@/lib/payments/payment-view").BinancePayPaymentView | null;
       gatewayView: Awaited<ReturnType<typeof import("@/lib/payments/payment-view").buildSekalipayGatewayPaymentView>>;
     }
   | { kind: "responded"; response: NextResponse };
@@ -59,6 +63,7 @@ export async function issueCheckoutInvoice(
   const items = ctx.items;
   let qrisInvoice: QrisInvoice | null = null;
   let cryptoView: import("@/lib/payments/payment-view").NonQrisPaymentView | null = null;
+  let binancePayView: import("@/lib/payments/payment-view").BinancePayPaymentView | null = null;
   let gatewayView: Awaited<ReturnType<typeof import("@/lib/payments/payment-view").buildSekalipayGatewayPaymentView>> = null;
   if (ctx.paymentMethod === "qris") {
     try {
@@ -110,6 +115,30 @@ export async function issueCheckoutInvoice(
       } catch { /* A concurrent terminal transition is safe. */ }
       return { kind: "responded", response: NextResponse.json({ error: "Pembayaran crypto sedang tidak tersedia. Muat ulang checkout." }, { status: 503 }) };
     }
+  } else if (ctx.isBinancePayMethod && ctx.binancePayUsd) {
+    try {
+      const { createBinancePayInvoice } = await import("@/lib/payments/binance-pay");
+      await createBinancePayInvoice(code, Number(ctx.subtotal), ctx.binancePayUsd);
+      const { buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
+      binancePayView = await buildBinancePayPaymentView(code).catch(() => null);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "unknown";
+      console.error("Binance Pay invoice setup failed:", message);
+      const claimed = await queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='binance_pay' AND status='pending'", code);
+      if (claimed) {
+        return { kind: "responded", response: NextResponse.json({ error: paymentMethodProblem(ctx.locale), error_code: "payment_method_unavailable", code }, { status: 503 }) };
+      }
+      try {
+        await transitionPendingOrder(code, "dibatalkan", `binance_pay_setup_failed:${message.slice(0, 60)}`, items);
+      } catch { /* A concurrent terminal transition is safe. */ }
+      return {
+        kind: "responded",
+        response: NextResponse.json(
+          { error: paymentMethodProblem(ctx.locale), error_code: "payment_method_unavailable" },
+          { status: 503 },
+        ),
+      };
+    }
   } else if (ctx.isGatewayMethod && ctx.gateway) {
     const gateway = ctx.gateway;
     try {
@@ -125,5 +154,5 @@ export async function issueCheckoutInvoice(
       return { kind: "responded", response: await deps.gatewayClaimedProofs({ code, quoteId: ctx.quoteId, locale: ctx.locale }) };
     }
   }
-  return { kind: "issued", qrisInvoice, cryptoView, gatewayView };
+  return { kind: "issued", qrisInvoice, cryptoView, binancePayView, gatewayView };
 }

@@ -83,7 +83,13 @@ async function checkoutResponse(db: DatabaseAccess, order: Record<string, unknow
   let payment = null;
   if (String(order.status) === "pending" && total > 0) {
     if (method !== "qris") {
-      const provider = method.startsWith("sekalipay_gateway:") ? "sekalipay_gateway" : method.startsWith("nowpayments:") ? "nowpayments" : "";
+      const provider = method.startsWith("sekalipay_gateway:")
+        ? "sekalipay_gateway"
+        : method.startsWith("nowpayments:")
+          ? "nowpayments"
+          : method === "binance_pay"
+            ? "binance_pay"
+            : "";
       payment = await gamesPaymentBlock(String(order.code), { provider }, db).catch(() => null);
       if (!payment || payment.state === "initializing") return paymentUnavailable(order.code, locale);
     } else {
@@ -278,6 +284,9 @@ export async function POST(req: NextRequest) {
         await createNowpaymentsInvoice(code, price, selection.cryptoUsd.payCurrency, {
           payNetwork: selection.cryptoUsd.network, priceCurrency: "usd", feePayer: "merchant", fixedRate: false, expectedUsd: selection.cryptoUsd,
         });
+      } else if (selection.kind === "binance_pay" && selection.binancePayUsd) {
+        const { createBinancePayInvoice } = await import("@/lib/payments/binance-pay");
+        await createBinancePayInvoice(code, price, selection.binancePayUsd);
       } else if (selection.kind === "gateway" && selection.gateway) {
         const { createSekalipayGatewayInvoice } = await import("@/lib/payments/sekalipay-gateway");
         await createSekalipayGatewayInvoice(code, price, selection.gateway.channel,
@@ -289,6 +298,9 @@ export async function POST(req: NextRequest) {
       if (selection.kind === "crypto") {
         const tx = await db.queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='nowpayments' AND status IN ('initializing','pending')", code);
         definitive = !tx && message !== "nowpayments_network_ambiguous" && message !== "nowpayments_finalize_failed_manual_review";
+      } else if (selection.kind === "binance_pay") {
+        const tx = await db.queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='binance_pay' AND status='pending'", code);
+        definitive = !tx;
       } else {
         const tx = await db.queryFirst("SELECT id FROM payment_transactions WHERE order_code=? AND provider='sekalipay_gateway'", code);
         definitive = !tx;
@@ -299,7 +311,7 @@ export async function POST(req: NextRequest) {
         }
       }
       if (definitive) {
-        await transitionPendingOrder(code, "dibatalkan", selection.kind === "crypto" ? `nowpayments_setup_failed:${message.slice(0, 60)}` : "gateway_setup_failed", []).catch(() => {});
+        await transitionPendingOrder(code, "dibatalkan", selection.kind === "crypto" ? `nowpayments_setup_failed:${message.slice(0, 60)}` : selection.kind === "binance_pay" ? `binance_pay_setup_failed:${message.slice(0, 60)}` : "gateway_setup_failed", []).catch(() => {});
         const { expireGamesCheckouts } = await import("@/lib/games/expire");
         await expireGamesCheckouts(db, code).catch(() => {});
       }

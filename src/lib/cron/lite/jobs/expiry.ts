@@ -41,7 +41,7 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
     `UPDATE payment_transactions SET status='expired', last_error=COALESCE(last_error,'orphan_terminal_order'), updated_at=datetime('now')
      WHERE order_code IN (
        SELECT pt.order_code FROM payment_transactions pt JOIN orders o ON o.code=pt.order_code
-       WHERE ((pt.status='pending' AND pt.provider IN ('dana','gopay','klikqris')
+       WHERE ((pt.status='pending' AND (pt.provider IN ('dana','gopay','klikqris') OR (pt.provider='binance_pay' AND pt.provider_payment_id IS NULL AND COALESCE(pt.last_error,'')=''))
                  AND julianday(COALESCE(o.expires_at, pt.expires_at)) <= julianday('now'))
               OR (pt.status='initializing' AND pt.provider='sekalipay_gateway' AND pt.provider_payment_id IS NULL AND pt.gateway_checkout_url IS NULL AND pt.gateway_virtual_account IS NULL AND pt.qris_payload IS NULL AND pt.qris_url IS NULL AND pt.direct_url IS NULL AND pt.provider_qris_url IS NULL))
          AND o.status!='pending'
@@ -76,7 +76,7 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
   const candidates = await db.queryAll(
     `SELECT pt.order_code, COALESCE(o.expires_at, pt.expires_at) AS expires_at, o.items
        FROM payment_transactions pt JOIN orders o ON o.code=pt.order_code
-      WHERE pt.status='pending' AND pt.provider IN ('dana','gopay','klikqris','nowpayments')
+      WHERE pt.status='pending' AND pt.provider IN ('dana','gopay','klikqris','nowpayments','binance_pay')
         AND o.status='pending'
         AND julianday(COALESCE(o.expires_at, pt.expires_at)) <= julianday('now')
       ORDER BY julianday(COALESCE(o.expires_at, pt.expires_at)) ASC

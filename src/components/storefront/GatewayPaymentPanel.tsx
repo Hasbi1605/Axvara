@@ -5,7 +5,7 @@ import { formatRupiah } from "@/lib/utils";
 import { parseExpiry } from "@/lib/expiry";
 import { InlineSpinner } from "@/components/storefront/Skeletons";
 import { displayCryptoAmount } from "@/lib/payments/crypto-display";
-import { orderPanelCopy, usdFor, type CryptoView, type GatewayView, type PayLocale, type PaymentView } from "@/lib/payment-ui";
+import { orderPanelCopy, usdFor, type BinancePayView, type CryptoView, type GatewayView, type PayLocale, type PaymentView } from "@/lib/payment-ui";
 
 /**
  * Panel pembayaran non-QRIS di halaman pesanan (gateway + crypto). Hanya
@@ -28,6 +28,8 @@ type Props = {
   /** Kontak checkout sudah tersimpan di tab ini (kalau tidak, panel meminta). */
   contactKnown: boolean;
   consent: { busy: boolean; error: string | null; stale: boolean; onApprove: (expectedTotal: number, contact: string) => void };
+  /** Opsional: verifikasi instan fallback Order ID untuk pembayaran Binance Pay. */
+  onVerifyBinanceOrderId?: (binanceOrderId: string) => Promise<{ ok: boolean; message: string }>;
 };
 
 const BTN = "inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition disabled:opacity-50";
@@ -287,9 +289,206 @@ function CryptoPanel({ view, locale, now, checking, onCheck }: Omit<Props, "paym
   );
 }
 
+function BinancePayPanel({
+  view,
+  locale,
+  now,
+  checking,
+  onCheck,
+  onVerifyBinanceOrderId,
+}: {
+  view: BinancePayView;
+  locale: PayLocale;
+  now: number;
+  checking: boolean;
+  onCheck: () => void;
+  onVerifyBinanceOrderId?: (binanceOrderId: string) => Promise<{ ok: boolean; message: string }>;
+}) {
+  const c = orderPanelCopy(locale);
+  const bp = c.binancePay;
+  const { status, copy } = useCopy();
+  const [showOrderIdForm, setShowOrderIdForm] = useState(false);
+  const [orderIdInput, setOrderIdInput] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  if (view.state !== "pending") return null;
+  const usdText = view.usdText ? usdFor(view.usdText, locale) : "";
+
+  async function handleVerify(event: React.FormEvent) {
+    event.preventDefault();
+    if (!onVerifyBinanceOrderId || verifyBusy) return;
+    const trimmed = orderIdInput.trim();
+    if (!trimmed) {
+      setVerifyMsg({ ok: false, text: bp.needOrderId });
+      return;
+    }
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    try {
+      const result = await onVerifyBinanceOrderId(trimmed);
+      setVerifyMsg({ ok: result.ok, text: result.message });
+    } catch {
+      setVerifyMsg({
+        ok: false,
+        text: locale === "en" ? "Verification failed. Please try again." : "Verifikasi gagal. Coba lagi sebentar.",
+      });
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label={c.h1.pendingBinancePay} className={`${CARD} text-left`}>
+      <div className="grid items-start gap-4 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-5">
+        <div className="flex flex-col items-center">
+          <p className="text-[10px] uppercase tracking-[0.12em] text-white/45">{bp.scanQr}</p>
+          <div className="mt-2 h-[180px] w-[180px] rounded-xl bg-white p-2 sm:h-[200px] sm:w-[200px]">
+            {view.qrImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={view.qrImageUrl}
+                alt={bp.qrAlt}
+                width={200}
+                height={200}
+                data-testid="binance-pay-qr"
+                className="h-full w-full rounded-lg object-contain"
+                draggable={false}
+              />
+            ) : (
+              <div aria-hidden className="ax-skeleton h-full w-full rounded-lg" />
+            )}
+          </div>
+          <span
+            data-testid="binance-pay-badge"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#FFB800]/35 bg-[#FFB800]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#FFD66B]"
+          >
+            {view.logo && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={view.logo} alt="" aria-hidden width={14} height={14} className="h-3.5 w-3.5 shrink-0 object-contain" draggable={false} />
+            )}
+            <span>Binance Pay · USDT</span>
+          </span>
+        </div>
+        <div className="min-w-0 text-center sm:text-left">
+          <span className={CHIP}>{c.awaitingPay}</span>
+          <p className="mt-2 text-[10px] uppercase tracking-[0.12em] text-white/45">{bp.sendExact}</p>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+            <p className="min-w-0 font-mono text-2xl font-bold tabular-nums text-white" data-testid="binance-pay-amount">
+              <span className="break-all">{view.payAmountText}</span>{" "}
+              <span className="whitespace-nowrap">USDT</span>
+            </p>
+            <button
+              type="button"
+              onClick={() => void copy("amount", view.payAmountText)}
+              className={`inline-flex h-9 shrink-0 items-center rounded-lg border border-white/15 px-2.5 text-[11px] font-semibold text-white/80 transition hover:bg-white/10 ${FOCUS}`}
+            >
+              {c.crypto.copy}
+            </button>
+          </div>
+          {usdText && (
+            <p className="mt-1 text-[11px] leading-4 text-white/50" data-testid="binance-pay-breakdown">
+              {bp.approxUnique(usdText)}
+            </p>
+          )}
+          <PendingCountdown expiresAt={view.expiresAt} now={now} c={c} locale={locale} align="start" />
+          <p className="mt-3 text-[10px] uppercase tracking-[0.12em] text-white/45">
+            {bp.binanceId} · {bp.recipient}: {view.recipientName}
+          </p>
+          <code
+            className="mt-1 block min-w-0 break-all rounded-lg bg-black/30 px-3 py-2 font-mono text-sm font-semibold tracking-wide text-white"
+            data-testid="binance-pay-recipient"
+          >
+            {view.recipientId}
+          </code>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void copy("id", view.recipientId)}
+              className={`${BTN} min-w-0 whitespace-nowrap border border-white/15 px-2 text-xs text-white/80 hover:bg-white/10 ${FOCUS}`}
+            >
+              {bp.copyId}
+            </button>
+            <CheckButton checking={checking} onCheck={onCheck} c={c} compact />
+          </div>
+          <AutoStatus c={c} />
+          <p role="status" aria-live="polite" className="mt-1 min-h-4 text-[11px] text-white/60">
+            {status ? (status.ok ? c.crypto.copied : c.crypto.copyFailed) : ""}
+          </p>
+        </div>
+      </div>
+
+      {onVerifyBinanceOrderId && (
+        <div className="mt-3 border-t border-white/10 pt-3">
+          <button
+            type="button"
+            aria-expanded={showOrderIdForm}
+            onClick={() => { setShowOrderIdForm((open) => !open); setVerifyMsg(null); }}
+            className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/[0.07] px-3 py-2 text-xs font-semibold text-[#00E5FF] transition hover:bg-[#00E5FF]/15 ${FOCUS}`}
+          >
+            {bp.alreadyPaidBtn}
+          </button>
+          {showOrderIdForm && (
+            <form onSubmit={handleVerify} className="mt-3 space-y-2 rounded-xl border border-white/10 bg-black/25 p-3">
+              <label htmlFor="binance-order-id" className="block text-xs font-medium text-white/75">
+                {bp.orderIdLabel}
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="binance-order-id"
+                  value={orderIdInput}
+                  onChange={(e) => setOrderIdInput(e.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={64}
+                  placeholder={bp.orderIdPlaceholder}
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 font-mono text-sm text-white outline-none focus:border-[#00E5FF]/60"
+                />
+                <button
+                  type="submit"
+                  disabled={verifyBusy}
+                  className={`${BTN} shrink-0 bg-[#00E5FF] text-[#080C1E] hover:bg-[#00D0E8] ${FOCUS}`}
+                >
+                  {verifyBusy && <InlineSpinner tone="dark" />}
+                  {verifyBusy ? bp.verifying : bp.verifyBtn}
+                </button>
+              </div>
+              {verifyMsg && (
+                <p role={verifyMsg.ok ? "status" : "alert"} className={`text-xs ${verifyMsg.ok ? "text-emerald-300" : "text-amber-200"}`}>
+                  {verifyMsg.text}
+                </p>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+
+      <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#FFB800]/25 bg-[#FFB800]/[0.08] px-3 py-2 text-left text-[11px] leading-4 text-[#FFD66B]">
+        <span aria-hidden className="shrink-0">⚠</span>
+        <span>{bp.warning}</span>
+      </div>
+      <LockedNote c={c} />
+    </section>
+  );
+}
+
 export function GatewayPaymentPanel(props: Props) {
-  const { payment, ...rest } = props;
-  return payment.kind === "gateway"
-    ? <GatewayPanel view={payment} {...rest} />
-    : <CryptoPanel view={payment} locale={rest.locale} now={rest.now} checking={rest.checking} onCheck={rest.onCheck} />;
+  const { payment, onVerifyBinanceOrderId, ...rest } = props;
+  if (payment.kind === "gateway") {
+    return <GatewayPanel view={payment} {...rest} />;
+  }
+  if (payment.kind === "binance_pay") {
+    return (
+      <BinancePayPanel
+        view={payment}
+        locale={rest.locale}
+        now={rest.now}
+        checking={rest.checking}
+        onCheck={rest.onCheck}
+        onVerifyBinanceOrderId={onVerifyBinanceOrderId}
+      />
+    );
+  }
+  return <CryptoPanel view={payment} locale={rest.locale} now={rest.now} checking={rest.checking} onCheck={rest.onCheck} />;
 }

@@ -790,7 +790,7 @@ const reminderLifetime = msBetween(reminderEnd, reminderStart);
 const reminderLeft = msBetween(reminderEnd, "clock.now_jd");
 const reminderAge = msBetween("clock.now_jd", reminderStart);
 // The SQL issue timestamp has second precision; the ISO deadline has milliseconds.
-const shortQris = `(pt.provider IN ('gopay','klikqris') AND ${reminderLifetime} < 901000)`;
+const shortQris = `(pt.provider IN ('gopay','klikqris','binance_pay') AND ${reminderLifetime} < 901000)`;
 const reminderDue = `o.sales_channel='telegram' AND o.status='pending'
   AND COALESCE(o.order_kind,'apps')!='wallet_topup'
   AND o.payment_status IN ('unpaid','pending') AND COALESCE(o.telegram_chat_id,'')!=''
@@ -807,7 +807,7 @@ export async function sendPendingOrderReminders(limit = 50, database: DatabaseAc
   const pending = await queryAll(
     `SELECT o.code, o.telegram_chat_id, o.telegram_reminder_count,
             pt.id AS tx_id, pt.payable_amount, pt.expires_at, pt.price_amount_text, pt.price_currency,
-            pt.provider, o.payment_method, o.locale, o.subtotal
+            pt.pay_amount_text, pt.provider, o.payment_method, o.locale, o.subtotal
      FROM orders o
      JOIN payment_transactions pt ON pt.order_code=o.code
      CROSS JOIN (SELECT julianday(?) AS now_jd) clock
@@ -835,13 +835,16 @@ export async function sendPendingOrderReminders(limit = 50, database: DatabaseAc
     if (!claimed.changes) continue; // dimenangkan worker lain / sudah berubah
     try {
       const method = String(order.payment_method ?? "");
+      const binancePay = order.provider === "binance_pay" || method === "binance_pay";
       const crypto = order.provider === "nowpayments" || method.startsWith("nowpayments:");
-      const newRail = crypto || order.provider === "sekalipay_gateway" || method.startsWith("sekalipay_gateway:");
+      const newRail = binancePay || crypto || order.provider === "sekalipay_gateway" || method.startsWith("sekalipay_gateway:");
       const quote = String(order.price_amount_text ?? "");
       const currency = String(order.price_currency ?? "").toUpperCase();
-      const total = crypto
-        ? (/^\d{1,24}(?:\.\d{1,18})?$/.test(quote) && ["USD", "IDR"].includes(currency) ? `${quote} ${currency}` : undefined)
-        : order.payable_amount != null ? formatRupiah(Number(order.payable_amount)) : undefined;
+      const total = binancePay
+        ? (order.pay_amount_text ? `${String(order.pay_amount_text)} USDT` : /^\d{1,24}(?:\.\d{1,18})?$/.test(quote) ? `${quote} USDT` : undefined)
+        : crypto
+          ? (/^\d{1,24}(?:\.\d{1,18})?$/.test(quote) && ["USD", "IDR"].includes(currency) ? `${quote} ${currency}` : undefined)
+          : order.payable_amount != null ? formatRupiah(Number(order.payable_amount)) : undefined;
       const locale = order.locale === "en" ? "en" : "id";
       const result = await sendMessage(newRail ? {
         chat_id: chatId,

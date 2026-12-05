@@ -57,6 +57,7 @@ export function buyerReceiptPaymentLabel(method: unknown, locale: "id" | "en" = 
   if (!lower) return "";
   if (lower === "qris" || lower.startsWith("qris:")) return "QRIS";
   if (lower === "wallet") return locale === "en" ? "AXVARA Balance" : "Saldo AXVARA";
+  if (lower === "binance_pay") return "Binance Pay (USDT)";
   if (lower === "crypto" || lower.startsWith("nowpayments")) {
     const rawTicker = lower.startsWith("nowpayments:") ? lower.slice(12).toUpperCase() : "";
     const coin = rawTicker.replace(/(?:BSC|TRC20|ERC20|SOL|MATIC|POLYGON|ARB|BASE|OP|TON)$/i, "") || rawTicker;

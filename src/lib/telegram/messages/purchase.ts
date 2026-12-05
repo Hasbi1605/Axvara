@@ -500,8 +500,9 @@ export function paymentMethodOfferDetails(
   opts?: TgMoneyOpts & { subtotal?: number },
 ): string[] {
   const en = opts?.locale === "en";
-  const hasQris = methods.some((m) => m.kind !== "crypto" && isQrisOfferMethod(m));
+  const hasQris = methods.some((m) => m.kind !== "crypto" && m.kind !== "binance_pay" && isQrisOfferMethod(m));
   const hasGateway = methods.some((m) => m.kind === "gateway");
+  const hasBinancePay = methods.some((m) => m.kind === "binance_pay");
   const hasCrypto = methods.some((m) => m.kind === "crypto");
 
   const qrisLines = hasQris
@@ -510,13 +511,16 @@ export function paymentMethodOfferDetails(
   const gatewayLines = hasGateway
     ? [en ? "Virtual Account &amp; e-wallet." : "Virtual Account &amp; e-wallet."]
     : [];
+  const binancePayLines = hasBinancePay
+    ? [en ? "Binance Pay: USDT (0% fee, auto-detect)." : "Binance Pay: USDT (0% biaya jaringan, otomatis)."]
+    : [];
   const cryptoLines = hasCrypto
     ? ["Crypto: USDT (BEP20, Polygon, TRC20, TON)."]
     : [];
 
   return en
-    ? [...cryptoLines, ...gatewayLines, ...qrisLines]
-    : [...qrisLines, ...gatewayLines, ...cryptoLines];
+    ? [...binancePayLines, ...cryptoLines, ...gatewayLines, ...qrisLines]
+    : [...qrisLines, ...gatewayLines, ...binancePayLines, ...cryptoLines];
 }
 
 /** R2 selection + expiry/refresh notices (localized, honest, no fallback). */

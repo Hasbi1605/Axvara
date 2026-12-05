@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Collapse } from "@/components/ui/Collapse";
 import { ChevronDown, Wallet } from "lucide-react";
-import { isAvailableGateway, payCopy, type CryptoOption, type GatewayOption, type PayLocale, type PayOption, type QrisOption } from "@/lib/payment-ui";
+import { isAvailableGateway, payCopy, usdFor, type BinancePayOption, type CryptoOption, type GatewayOption, type PayLocale, type PayOption, type QrisOption } from "@/lib/payment-ui";
 import { gatewayShortName, methodLogo, methodMonogram } from "@/lib/payments/method-logos";
 import { formatRupiah } from "@/lib/utils";
 
@@ -291,6 +291,29 @@ function QrisCard({ option, selectedId, onSelect, disabled, copy, badge }: Share
       option={option} selected={selectedId === option.id} disabled={disabled} onSelect={() => onSelect(option.id)} reason={copy.unavailable}
       name={<span className="inline-flex flex-wrap items-center gap-2">{option.label}{badge && <>{" "}<span className="rounded-full bg-[#00E5FF] px-2 py-0.5 text-[10px] font-bold leading-4 text-[#080C1E]">{badge}</span></>}</span>}
       meta={<span>{copy.qrisSub}</span>}
+    />
+  );
+}
+
+function BinancePayCard({ option, selectedId, onSelect, disabled, copy, locale }: Shared & { option: BinancePayOption; locale: PayLocale }) {
+  return (
+    <PayOptionCard
+      option={option}
+      selected={selectedId === option.id}
+      disabled={disabled}
+      onSelect={() => onSelect(option.id)}
+      reason={copy.unavailable}
+      name={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {option.label}
+          <span className="rounded-full border border-[#FFB800]/35 bg-[#FFB800]/15 px-2 py-0.5 text-[10px] font-bold leading-4 text-[#FFD66B]">
+            {copy.binancePayBadge}
+          </span>
+        </span>
+      }
+      meta={<span>{copy.binancePaySub}</span>}
+      amount={usdFor(option.usdText, locale)}
+      caption={locale === "en" ? "+ unique code" : "+ kode unik"}
     />
   );
 }
@@ -646,6 +669,7 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
   const seeded = useRef(false);
 
   const qris = options.filter((option): option is QrisOption => option.kind === "qris");
+  const binancePays = options.filter((option): option is BinancePayOption => option.kind === "binance_pay");
   const gateways = options.filter((option): option is GatewayOption => option.kind === "gateway");
   const cryptos = options.filter((option): option is CryptoOption => option.kind === "crypto");
   // Urutan: tersedia dulu (urutan server), lalu tidak tersedia (urutan server).
@@ -668,12 +692,14 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
   ] as Group[]).filter((group) => group.options.length > 0);
 
   const selected = options.find((option) => option.id === selectedId) ?? null;
-  const groupOf = (option: PayOption | null): GroupKey | "qris" | null => (!option ? null : option.kind === "qris" ? "qris" : option.kind === "crypto" ? "crypto" : option.group);
+  const groupOf = (option: PayOption | null): GroupKey | "qris" | "binance_pay" | null => (
+    !option ? null : option.kind === "qris" ? "qris" : option.kind === "binance_pay" ? "binance_pay" : option.kind === "crypto" ? "crypto" : option.group
+  );
   const selectedGroup = groupOf(selected);
 
-  // Awal: satu grup non-QRIS yang memuat pilihan terbuka (mis. pilihan dipulihkan dari quote). QRIS selalu terlihat, tanpa state buka.
+  // Awal: satu grup non-QRIS yang memuat pilihan terbuka (mis. pilihan dipulihkan dari quote). QRIS/Binance Pay selalu terlihat, tanpa state buka.
   useEffect(() => {
-    if (seeded.current || !selectedGroup || selectedGroup === "qris") return;
+    if (seeded.current || !selectedGroup || selectedGroup === "qris" || selectedGroup === "binance_pay") return;
     seeded.current = true;
     setOpenGroup(selectedGroup);
   }, [selectedGroup]);
@@ -712,6 +738,13 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
           <div className="grid gap-2">
             {qris.map((option, index) => (
               <QrisCard key={option.id} option={option} {...shared} badge={index === 0 && wallet?.status !== "ready" ? copy.fastest : undefined} />
+            ))}
+          </div>
+        )}
+        {binancePays.length > 0 && (
+          <div className="grid gap-2">
+            {binancePays.map((option) => (
+              <BinancePayCard key={option.id} option={option} {...shared} locale={locale} />
             ))}
           </div>
         )}

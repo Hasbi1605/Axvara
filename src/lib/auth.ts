@@ -5,6 +5,7 @@ import { constantTimeEqual } from "@/lib/security";
 import { idrToUsdCents, parseFxTimestamp, parseRateRational, type FxSource } from "@/lib/payments/fx";
 import { getCryptoAsset } from "@/lib/payments/crypto-assets";
 import { CRYPTO_SURCHARGE_BPS, centsToUsdText, cryptoPricing } from "@/lib/payments/crypto-pricing";
+import { BINANCE_PAY_METHOD_ID, binancePayPricing } from "@/lib/payments/binance-pay-pricing";
 import { buyerFieldKeySchema, INVITE_EMAIL_REGEX, type BuyerFieldKey } from "@/lib/buyer-fields";
 
 export type CheckoutQuoteItem = {
@@ -44,7 +45,7 @@ export type CheckoutQuotePaymentMethod = {
   // W3 USD+locale contract (Sonnet packet): signed method rows carry kind +
   // optional USD snapshot ONLY for crypto. Client never supplies these —
   // server computes at quote time; verify strips unknown fields.
-  kind?: "qris" | "crypto" | "gateway";
+  kind?: "qris" | "crypto" | "gateway" | "binance_pay";
   sublabel?: string | null;
   available?: boolean;
   currency?: "IDR" | "USD";
@@ -445,11 +446,11 @@ const quoteUsdSchema = z.object({
   cents: z.string().regex(/^[0-9]{1,20}$/), rate_num: z.string().regex(/^[0-9]{1,32}$/),
   rate_den: z.string().regex(/^[0-9]{1,32}$/), rate_text: z.string().max(32), source: z.enum(["operator-fixed", "nowpayments-estimate"]),
   effective_at: z.string(), idr_subtotal: z.number().int().safe().positive(),
-  pay_currency: z.string().regex(/^[a-z0-9]{1,32}$/), network: z.string().regex(/^[a-z0-9]{1,32}$/),
+  pay_currency: z.string().regex(/^[a-z0-9]{1,32}$/), network: z.string().regex(/^[a-z0-9_]{1,32}$/),
 });
 const centsField = z.number().int().safe().nonnegative();
 export const quoteMethodSchema = z.object({
-  id: z.string(), account_number: z.string(), kind: z.enum(["qris", "crypto", "gateway"]).optional(),
+  id: z.string(), account_number: z.string(), kind: z.enum(["qris", "crypto", "gateway", "binance_pay"]).optional(),
   sublabel: z.string().nullable().optional(), available: z.boolean().optional(), currency: z.enum(["IDR", "USD"]).optional(),
   amount_text: z.string().optional(), pay_currency: z.string().optional(), network: z.string().optional(), usd: quoteUsdSchema.optional(),
   fee_payer: z.literal("merchant").optional(), fixed_rate: z.literal(false).optional(),
@@ -488,6 +489,24 @@ function isValidCryptoMethod(method: QuoteMethod, idrSubtotal: number): boolean 
     && method.amount_text === centsToUsdText(pricing.totalCents);
 }
 
+function isValidBinancePayMethod(method: QuoteMethod, idrSubtotal: number): boolean {
+  const usd = method.usd;
+  const rate = usd && parseRateRational(usd.rate_text);
+  if (!usd || !rate || method.id !== BINANCE_PAY_METHOD_ID || method.kind !== "binance_pay" || method.available === false) return false;
+  if (method.account_number !== "" || method.currency !== "USD" || method.pay_currency !== "usdt" || usd.pay_currency !== "usdt"
+    || method.network !== "binance_pay" || usd.network !== "binance_pay") return false;
+  if (method.fee_payer !== "merchant" || method.fixed_rate !== false || method.surcharge_bps !== 0 || method.sender_gas_extra === true) return false;
+  if (usd.idr_subtotal !== idrSubtotal || parseFxTimestamp(usd.effective_at) === null
+    || rate.num !== BigInt(usd.rate_num) || rate.den !== BigInt(usd.rate_den)) return false;
+  const fx = { rateNum: usd.rate_num, rateDen: usd.rate_den, rateText: usd.rate_text, effectiveAt: usd.effective_at, source: usd.source };
+  const pricing = binancePayPricing(idrSubtotal, fx);
+  if (!pricing || BigInt(usd.cents) !== pricing.baseCents) return false;
+  return method.base_cents !== undefined && BigInt(method.base_cents) === pricing.baseCents
+    && method.surcharge_cents !== undefined && BigInt(method.surcharge_cents) === pricing.surchargeCents
+    && method.total_cents !== undefined && BigInt(method.total_cents) === pricing.totalCents
+    && method.amount_text === pricing.amountText;
+}
+
 /** Canonical TG/server method validator (reused by web quote + TG payq1).
  * No independent policy engine: exact gateway net+fee=total + crypto
  * snapshot math/payer/fixed/asset/network per the signed contract. */
@@ -504,6 +523,9 @@ export function isCanonicalMethodOption(value: unknown, idrSubtotal: number): bo
       return false;
     }
     return true;
+  }
+  if (method.kind === "binance_pay" || method.id === BINANCE_PAY_METHOD_ID) {
+    return isValidBinancePayMethod(method, idrSubtotal);
   }
   if (method.kind !== "crypto") {
     // Non-kripto (QRIS dsb.) tidak boleh membawa field kripto/kebijakan provider.
@@ -540,6 +562,10 @@ const quoteSchema = z.object({
         || gateway.idr_subtotal !== quote.subtotal || gateway.estimated_total !== gateway.idr_subtotal + gateway.estimated_fee) {
         ctx.addIssue({ code: "custom", message: "invalid gateway snapshot" });
       }
+      continue;
+    }
+    if (method.kind === "binance_pay" || method.id === BINANCE_PAY_METHOD_ID) {
+      if (!isValidBinancePayMethod(method, quote.subtotal)) ctx.addIssue({ code: "custom", message: "invalid binance_pay snapshot" });
       continue;
     }
     if (method.kind !== "crypto") {

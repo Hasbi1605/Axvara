@@ -65,6 +65,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           }
         }
       } catch { /* view tersimpan tetap dilayani */ }
+    } else if (payment?.provider === "binance_pay" && String(payment.status) === "pending") {
+      try {
+        const { claimBinancePayPollReconcile, reconcileBinancePayOrder } = await import("@/lib/payments/binance-pay");
+        if (wakeAllowed && await claimBinancePayPollReconcile(clean)) {
+          await reconcileBinancePayOrder(clean).catch(() => null);
+          const refreshed = await db.queryFirst("SELECT status,payment_status,paid_at FROM orders WHERE code=?", clean);
+          if (refreshed) Object.assign(order, refreshed);
+        }
+      } catch { /* view tersimpan tetap dilayani */ }
     } else if (payment?.provider === "sekalipay_gateway" && ["pending", "initializing"].includes(String(payment.status))) {
       try {
         const { claimSekalipayGatewayPoll, buildSekalipayGatewayPaymentView } = await import("@/lib/payments/payment-view");
@@ -137,6 +146,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       if (tx.provider === "nowpayments") {
         const { buildNowpaymentsPaymentView } = await import("@/lib/payments/payment-view");
         payment = await buildNowpaymentsPaymentView(clean, db);
+      } else if (tx.provider === "binance_pay") {
+        const { buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
+        payment = await buildBinancePayPaymentView(clean, db);
       } else if (tx.provider === "sekalipay_gateway") {
         const { buildSekalipayGatewayPaymentView } = await import("@/lib/payments/payment-view");
         payment = await buildSekalipayGatewayPaymentView(clean, db);

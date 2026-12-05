@@ -40,6 +40,7 @@ const normalizeLabel = (label: string) => label.trim().toLowerCase().replace(/\s
 
 export function methodLogo(option: PayOption): MethodLogo | null {
   if (option.kind === "qris") return { src: "/brand/qris.svg", darken: true };
+  if (option.kind === "binance_pay") return { src: "/payments/binance-pay.svg" };
   if (option.kind === "crypto") {
     // Logo koin hanya dari katalog kurasi (berkas lokal /payments/coins/<ticker>.svg); id harus cocok dengan ticker.
     const asset = getCryptoAsset(option.payCurrency);

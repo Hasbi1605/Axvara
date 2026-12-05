@@ -121,6 +121,7 @@ export function paymentMethodLabel(method: string, locale: Locale = "id"): strin
   const m = String(method || "").toLowerCase();
   if (m === "wallet") return locale === "en" ? "Shopping Balance" : "Saldo Belanja";
   if (m === "qris") return "QRIS";
+  if (m === "binance_pay") return "Binance Pay (USDT)";
   if (m.startsWith("nowpayments:")) return `Crypto (${m.slice(12).toUpperCase()})`;
   if (m.startsWith("sekalipay_gateway:")) return m.slice(18).toUpperCase();
   return method || "—";

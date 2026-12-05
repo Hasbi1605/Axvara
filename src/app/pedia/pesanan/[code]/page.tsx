@@ -207,6 +207,24 @@ export default function PediaOrderStatusPage() {
     onAccepted: (contact: string) => { buyerContact.current = contact; rememberPediaContact(String(code ?? ""), contact); },
   });
 
+  const verifyBinanceOrderId = useCallback(async (binanceOrderId: string): Promise<{ ok: boolean; message: string }> => {
+    const orderCode = typeof code === "string" ? code : "";
+    if (!orderCode) return { ok: false, message: "Kode pesanan tidak ditemukan." };
+    const proof = (buyerContact.current || refillContact || readOrderContact(orderCode) || readPediaContact(orderCode)).trim();
+    const res = await fetch("/api/payments/binance-pay/verify", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json", ...orderAccessHeaders(orderCode, proof), ...(proof ? { "x-order-contact": proof } : {}) },
+      body: JSON.stringify({ code: orderCode, binance_order_id: binanceOrderId, ...(proof ? { contact: proof } : {}) }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) {
+      await load(true);
+      return { ok: true, message: String(body.message || (locale === "en" ? "Payment verified!" : "Pembayaran terverifikasi!")) };
+    }
+    return { ok: false, message: String(body.error || body.message || (locale === "en" ? "Verification failed." : "Verifikasi gagal.")) };
+  }, [code, load, locale, refillContact]);
+
   if (needsContact && !data) return <form className="mx-auto max-w-md space-y-4 px-4 py-10" onSubmit={(e) => { e.preventDefault(); if (!isValidOrderContact(contact)) return; rememberPediaContact(code, contact.trim()); rememberOrderContact(code, contact.trim()); void load(false, contact.trim()); }}>
     <h1 className="font-display text-2xl font-semibold text-white">{t.statusViewOrder}</h1>
     <label className="block text-sm text-white/75" htmlFor="pedia-order-contact">{t.statusRefillContact}</label>
@@ -253,7 +271,11 @@ export default function PediaOrderStatusPage() {
   const paymentView: PaymentView | null = normalizePaymentView(data.payment);
   const compactPayment = pending && (Boolean(data.qris) || paymentView !== null);
   const paymentTitle = paymentView
-    ? (paymentView.kind === "crypto" ? t.statusPaymentCrypto : fill(t.statusPaymentGateway, { label: paymentView.label }))
+    ? (paymentView.kind === "binance_pay"
+        ? (locale === "en" ? "Binance Pay Payment" : "Pembayaran Binance Pay")
+        : paymentView.kind === "crypto"
+          ? t.statusPaymentCrypto
+          : fill(t.statusPaymentGateway, { label: paymentView.label }))
     : t.statusPaymentTitle;
   // Batal mandiri hanya saat pembayaran belum berjalan pasti (crypto confirming/manual review dikunci).
   const cancelAllowed = !paymentView || ["initializing", "fee_consent_required", "pending"].includes(paymentView.state);
@@ -367,6 +389,7 @@ export default function PediaOrderStatusPage() {
               onCheck={() => void load(true)}
               contactKnown={Boolean(buyerContact.current || refillContact)}
               consent={{ busy: consentHook.busy, error: consentHook.error, stale: consentHook.stale, onApprove: (total, contact) => void consentHook.approve(total, contact) }}
+              onVerifyBinanceOrderId={verifyBinanceOrderId}
             />
           </div>
         )}

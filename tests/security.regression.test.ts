@@ -303,7 +303,7 @@ describe("BUG-09: Zod enum payment_method tanpa duplikat", () => {
     // 3B-6: the Zod schema + rail gate moved verbatim to validate.ts.
     const validate = fs.readFileSync(path.join(process.cwd(), "src/lib/orders/checkout/validate.ts"), "utf-8");
     expect(validate).toContain("payment_method: z.string().trim().max(64)");
-    expect(validate).toContain('payment_method !== "qris" && !isCryptoMethod && !isGatewayMethod');
+    expect(validate).toContain('payment_method !== "qris" && !isCryptoMethod && !isBinancePayMethod && !isGatewayMethod');
     expect(src).toContain("await validateCheckoutInput(");
     expect(methods).toContain("payment_methods.find((method) => method.id === payment_method)");
     expect(src).toContain("resolveCheckoutMethod");

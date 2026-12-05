@@ -17,6 +17,7 @@ import {
 import { tgCtxFor } from "@/lib/telegram/render-prefs";
 import { escapeHtml, truncate } from "@/lib/telegram/messages/format";
 import { pendingInvoiceMessage } from "@/lib/telegram/messages/purchase";
+import { sendCachedPhoto } from "./shared";
 import { orderExpiredMessage } from "@/lib/telegram/messages/status";
 import { gamesOrderDetailMessage } from "@/lib/telegram/messages/games";
 import { pediaOrderDetailMessage } from "@/lib/telegram/messages/pedia";
@@ -89,6 +90,7 @@ async function renderProviderInvoiceStatus(
   const locale: Locale = opts?.locale ?? (await tgCtxFor(from.id).catch(() => ({ locale: "id" as Locale }))).locale;
   const order = await (opts?.database?.queryFirst ?? queryFirst)(
     `SELECT o.code, o.order_kind, o.locale, o.status, o.payment_status, o.subtotal, o.items, o.created_at, o.paid_at,
+            o.telegram_invoice_sent_at,
             pt.provider, pt.status AS transaction_status, pt.pay_currency, pt.pay_network,
             pt.pay_amount_text, pt.pay_address, pt.price_amount_text, pt.price_currency,
             pt.expires_at, pt.provider_status_text, pt.direct_url, pt.gateway_virtual_account,
@@ -202,6 +204,121 @@ async function renderProviderInvoiceStatus(
   if (!liveOrder || reviewSticky) {
     if (reviewSticky) await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: reviewView(code, savedLocale), parse_mode: "HTML", reply_markup: orderTerminalKeyboard({ locale: savedLocale }) });
     else await expired();
+    return;
+  }
+
+  if (provider === "binance_pay") {
+    if (!order.transaction_status) {
+      await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: failedView(code, savedLocale), parse_mode: "HTML", reply_markup: orderTerminalKeyboard({ locale: savedLocale }) });
+      return;
+    }
+    const { claimBinancePayPollReconcile, reconcileBinancePayOrder } = await import("@/lib/payments/binance-pay");
+    const { buildBinancePayPaymentView } = await import("@/lib/payments/payment-view");
+    const claimed = opts?.savedOnly ? false : await claimBinancePayPollReconcile(code).catch(() => false);
+    if (claimed) {
+      await reconcileBinancePayOrder(code).catch(() => null);
+    }
+    const view = await buildBinancePayPaymentView(code, opts?.database);
+    if (!view) {
+      await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: failedView(code, savedLocale), parse_mode: "HTML", reply_markup: orderTerminalKeyboard({ locale: savedLocale }) });
+      return;
+    }
+    if (view.state === "paid") {
+      // Just reconciled to paid during this poll: re-render with savedOnly to display paid view without infinite recursion.
+      if (!opts?.savedOnly) {
+        await renderProviderInvoiceStatus(chatId, messageId, code, from, { ...opts, savedOnly: true }, track);
+        return;
+      }
+      const { orderPaidMessage } = await import("@/lib/telegram/messages/status");
+      await safeEditOrSend({
+        chat_id: chatId, message_id: messageId,
+        text: orderPaidMessage(code, "", "manual", { locale: savedLocale }),
+        parse_mode: "HTML",
+        reply_markup: paidOrderStatusKeyboard(code, { locale: savedLocale }),
+      });
+      return;
+    }
+    if (view.state === "expired") {
+      await expired();
+      return;
+    }
+    if (view.state === "failed") {
+      await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: failedView(code, savedLocale), parse_mode: "HTML", reply_markup: orderTerminalKeyboard({ locale: savedLocale }) });
+      return;
+    }
+    if (view.state === "manual_review") {
+      await safeEditOrSend({ chat_id: chatId, message_id: messageId, text: reviewView(code, savedLocale), parse_mode: "HTML", reply_markup: orderTerminalKeyboard({ locale: savedLocale }) });
+      return;
+    }
+
+    const payAmount = escapeHtml(String(view.pay_amount_text || order.pay_amount_text || ""));
+    const recipientId = escapeHtml(String(view.recipient_id || ""));
+    const recipientName = escapeHtml(String(view.recipient_name || "AXVARA"));
+    const expStr = escapeHtml(String(view.expires_at || order.expires_at || ""));
+    const text = [
+      `<b>💛 BINANCE PAY · USDT</b>`,
+      `${en ? "Order" : "Pesanan"}: <code>${escapeHtml(code)}</code>`,
+      `${en ? "Item" : "Produk"}: ${escapeHtml(truncate(productName, 160))}`,
+      ``,
+      `<b>Binance ID:</b> <code>${recipientId}</code>`,
+      `<b>${en ? "EXACT Amount" : "Nominal PERSIS"}:</b> <code>${payAmount}</code> USDT`,
+      `<b>${en ? "Recipient" : "Penerima"}:</b> ${recipientName}`,
+      `<i>${en ? "(No memo/note · 0% network fee)" : "(Tanpa memo/catatan · 0% biaya jaringan)"}</i>`,
+      ``,
+      en
+        ? "💡 Transfer the <b>EXACT amount</b> (including 4 decimals) in <b>USDT</b> for automatic verification in 20–60s.\nIf you rounded the decimals, tap <b>Already paid? Enter Order ID</b> below."
+        : "💡 Transfer <b>nominal PERSIS</b> (termasuk 4 angka desimal) dalam <b>USDT</b> agar otomatis terdeteksi dalam 20–60 detik.\nJika terlanjur membulatkan nominal, tekan tombol <b>Sudah bayar? Masukkan Order ID</b> di bawah.",
+      `⏱ ${en ? "Valid until" : "Berlaku sampai"}: ${expStr}`,
+    ].join("\n");
+
+    const replyMarkup = {
+      inline_keyboard: [
+        [
+          { text: en ? "🔄 Check payment" : "🔄 Cek Pembayaran", callback_data: `refresh:${code}` },
+          { text: en ? "❌ Cancel" : "❌ Batalkan", callback_data: `cancel:${code}`, style: "danger" as const },
+        ],
+        [
+          {
+            text: en ? "🔎 Already paid? Enter Order ID" : "🔎 Sudah bayar? Masukkan Order ID",
+            callback_data: `bnpid:${code}`,
+            style: "primary" as const,
+          },
+        ],
+      ],
+    };
+
+    const isFirstSend = !order.telegram_invoice_sent_at;
+    if (isFirstSend && view.qr_image_url && process.env.NODE_ENV === "production") {
+      const rawSite = (process.env.SITE_URL ?? "").trim().replace(/\/$/, "");
+      const siteOrigin = /^https?:\/\//i.test(rawSite) ? rawSite : "https://axvara.tech";
+      const photoRes = await sendCachedPhoto({
+        chat_id: chatId,
+        photo: `${siteOrigin}${view.qr_image_url}`,
+        caption: text,
+        parse_mode: "HTML",
+        reply_markup: replyMarkup,
+      }).catch(() => ({ ok: false as const, error_code: undefined as number | undefined }));
+      if (photoRes.ok) {
+        track.last = { kind: "live", ok: true, ambiguous: false };
+        if (messageId > 0) {
+          const { deleteMessage } = await import("@/lib/telegram/api");
+          await deleteMessage(chatId, messageId).catch(() => {});
+        }
+        return;
+      }
+      if (photoRes.error_code == null) {
+        track.last = { kind: "live", ok: false, ambiguous: true };
+        return;
+      }
+    }
+
+    await safeEditOrSend({
+      chat_id: chatId,
+      message_id: messageId,
+      text,
+      parse_mode: "HTML",
+      reply_markup: replyMarkup,
+    }, "live");
     return;
   }
 
@@ -353,7 +470,7 @@ export async function handleRefreshProviderStatus(
 
 export function isProviderRail(order: { payment_method?: unknown } | null): boolean {
   const method = String(order?.payment_method ?? "");
-  return method.startsWith("sekalipay_gateway:") || method.startsWith("nowpayments:");
+  return method.startsWith("sekalipay_gateway:") || method.startsWith("nowpayments:") || method === "binance_pay";
 }
 
 void isFutureIso;

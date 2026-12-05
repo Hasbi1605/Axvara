@@ -61,6 +61,7 @@ function formatTelegramAdminPaymentLabel(raw?: string): string {
   const lower = method.toLowerCase();
   if (!method || lower === "qris") return "QRIS dinamis";
   if (lower === "wallet") return "Saldo AXVARA";
+  if (lower === "binance_pay") return "Binance Pay (USDT)";
   if (lower.startsWith("nowpayments:")) {
     const coin = method.slice("nowpayments:".length).trim().toUpperCase();
     return coin ? `Crypto (${coin})` : "Crypto";

@@ -55,15 +55,15 @@ export function financialReportSql(now = new Date(), selection?: ReportSelection
       CASE WHEN o.order_kind='wallet_topup' THEN
           CASE WHEN pt.order_code IS NOT NULL AND COALESCE(pt.provider,'dana') IN ('gopay','klikqris','dana') THEN MAX(0,pt.payable_amount-o.subtotal) ELSE 0 END
         ELSE CAST(ROUND(MAX(0,COALESCE(pt.payable_amount,o.subtotal) -
-          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END) +
+          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments','binance_pay') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END) +
           CASE WHEN o.order_kind='pedia' AND pt.payable_amount IS NOT NULL THEN COALESCE(pi.credit_used,0) ELSE 0 END) AS INTEGER) END amount,
       CASE WHEN o.order_kind='wallet_topup' THEN
           CASE WHEN pt.order_code IS NOT NULL AND COALESCE(pt.provider,'dana') IN ('gopay','klikqris','dana') THEN MAX(0,pt.payable_amount-o.subtotal) ELSE 0 END
         ELSE CAST(ROUND(MAX(0,COALESCE(pt.payable_amount,MAX(0,o.subtotal-CASE WHEN o.order_kind='pedia' THEN COALESCE(pi.credit_used,0) ELSE 0 END)) -
-          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END)) AS INTEGER) END merchant_amount,
+          CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments','binance_pay') THEN MAX(0,COALESCE(pt.gateway_fee,0)) ELSE 0 END)) AS INTEGER) END merchant_amount,
       CASE WHEN o.order_kind='pedia' THEN COALESCE(pi.credit_used,0) ELSE 0 END order_credit,
       ${revenuePaidAtWibSql("o")} paid_wib,
-      CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments') THEN 0
+      CASE WHEN pt.provider IN ('sekalipay_gateway','nowpayments','binance_pay') THEN 0
         ELSE COALESCE(pt.gateway_fee,0) + CASE COALESCE(pt.provider,CASE WHEN pt.order_code IS NOT NULL THEN 'dana' END)
           WHEN 'gopay' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.gopay}/10000.0)
           WHEN 'klikqris' THEN ROUND(COALESCE(pt.payable_amount,o.subtotal)*${fees.mdr_bps.klikqris}/10000.0)

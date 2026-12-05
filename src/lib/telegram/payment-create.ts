@@ -8,7 +8,7 @@ import { isValidWaNumber } from "@/lib/order-contact";
 import type { Payq1State } from "./payment-quote";
 
 export type Payq1CreateEligibility =
-  | { ok: true; methodId: string; kind: "gateway" | "crypto"; channel?: string; payCurrency?: string }
+  | { ok: true; methodId: string; kind: "gateway" | "crypto" | "binance_pay"; channel?: string; payCurrency?: string }
   | { ok: false; reason: string };
 
 export function sanitizeCustomerName(firstName: string): string {
@@ -30,6 +30,10 @@ export async function selectedSnapshotOf(state: Payq1State): Promise<Payq1Create
   // QRIS + Crypto; Sekalipay gateway stays web-only). Frozen offers no longer
   // contain it; this is the fail-closed guard for tampered/legacy state.
   if (method.kind === "gateway" || method.id.startsWith("sekalipay_gateway:")) return { ok: false, reason: "method_unavailable" };
+  if (method.kind === "binance_pay") {
+    if (method.id !== "binance_pay") return { ok: false, reason: "unknown_selection" };
+    return { ok: true, methodId: "binance_pay", kind: "binance_pay", payCurrency: "usdt" };
+  }
   if (method.kind === "crypto") {
     // Koin dikunci dari id beku `nowpayments:<ticker>`; pay_currency harus sama (bukan tebakan).
     const { cryptoTickerOfMethodId } = await import("@/lib/payments/crypto-preflight");
@@ -71,6 +75,15 @@ export async function validateFrozenSelectionLive(state: Payq1State): Promise<Pa
       return { ok: false, reason: "validate_failed" };
     }
   }
+  if (current.kind === "binance_pay") {
+    try {
+      const { isBinancePayConfigured } = await import("@/lib/payments/rails");
+      if (!isBinancePayConfigured()) return { ok: false, reason: "method_unavailable" };
+    } catch {
+      return { ok: false, reason: "validate_failed" };
+    }
+    return current;
+  }
   if (current.kind === "crypto") {
     // Crypto: frozen USD snapshot (cents/rational/effectiveAt/net) is
     // authoritative; live rotation never reprices. NAMUN koin yang dipilih harus
@@ -110,7 +123,7 @@ export async function claimPayq1Creating(
   if (!current.sel) return { ok: false, reason: "no_selection", state: current };
   const selected = await selectedSnapshotOf(current);
   if (!selected.ok) return { ok: false, reason: selected.reason, state: current };
-  if (selected.kind !== "gateway" && selected.kind !== "crypto") return { ok: false, reason: "legacy_rail", state: current };
+  if (selected.kind !== "gateway" && selected.kind !== "crypto" && selected.kind !== "binance_pay") return { ok: false, reason: "legacy_rail", state: current };
   // Quote-expiry at claim (third seam): even a validated quoted/contact row
   // may expire before the CAS fires — never claim a creating anchor on an
   // expired quote. No side effects, fail closed.

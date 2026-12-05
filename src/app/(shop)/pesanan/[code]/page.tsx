@@ -304,6 +304,24 @@ export default function OrderSuccessPage() {
   const refreshAfterConsent = useCallback(async () => { await fetchOrder(); setNow(Date.now()); }, [fetchOrder]);
   const consentHook = usePaymentConsent({ code: typeof code === "string" ? code : "", locale: order?.locale ?? "id", resolveContact: resolveConsentContact, refresh: refreshAfterConsent, onAccepted: rememberConsentContact });
 
+  const verifyBinanceOrderId = useCallback(async (binanceOrderId: string): Promise<{ ok: boolean; message: string }> => {
+    if (!code || typeof code !== "string") return { ok: false, message: "Kode pesanan tidak ditemukan." };
+    const contact = resolveConsentContact("");
+    const res = await fetchWithTimeout("/api/payments/binance-pay/verify", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...orderAccessHeaders(code, contact) },
+      body: JSON.stringify({ code, binance_order_id: binanceOrderId, ...(contact ? { contact } : {}) }),
+    }, 25_000);
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) {
+      await fetchOrder(true);
+      setNow(Date.now());
+      return { ok: true, message: String(body.message || (order?.locale === "en" ? "Payment verified!" : "Pembayaran terverifikasi!")) };
+    }
+    return { ok: false, message: String(body.error || body.message || (order?.locale === "en" ? "Verification failed." : "Verifikasi gagal.")) };
+  }, [code, fetchOrder, order?.locale, resolveConsentContact]);
+
   /** Minta QRIS baru untuk order yang masih hidup tetapi QR-nya sudah mati. */
   const requestNewQris = useCallback(async () => {
     if (!code || typeof code !== "string") return;
@@ -525,11 +543,13 @@ export default function OrderSuccessPage() {
   const panelCopy = orderPanelCopy(order.locale);
   const compactTitle = order.qris
     ? panelCopy.title.qris
-    : pay?.kind === "crypto"
-      ? panelCopy.title.crypto
-      : pay?.kind === "gateway"
-        ? panelCopy.title.gateway(pay.label)
-        : panelCopy.title.qris;
+    : pay?.kind === "binance_pay"
+      ? panelCopy.title.binance_pay
+      : pay?.kind === "crypto"
+        ? panelCopy.title.crypto
+        : pay?.kind === "gateway"
+          ? panelCopy.title.gateway(pay.label)
+          : panelCopy.title.qris;
   const hideCancel = paymentCancelHidden(pay, isExpired);
   const contactKnown = Boolean(verifiedContact) || (() => { try { return isValidOrderContact(sessionStorage.getItem(checkoutContactKey(order.code)) || ""); } catch { return false; } })();
   const payableAmount = Number(order.qris?.payable_amount || (pay?.kind === "gateway" && pay.total !== null ? pay.total : order.subtotal));
@@ -651,7 +671,7 @@ export default function OrderSuccessPage() {
 
   const summaryContent = <>
     <div className="space-y-2">{order.items.map((item, index) => <div key={index} className="flex justify-between gap-3 text-[13px] leading-5"><span className="min-w-0 break-words text-white/70">{translateProductName(item.name, order.locale)}{" "}<span className="whitespace-nowrap">× {item.qty}</span></span><span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-white">{formatRupiah(item.price * item.qty)}</span></div>)}</div>
-    <div className="mt-3 flex justify-between gap-3 border-t border-white/10 pt-3"><span className="text-sm text-white/60">{pay?.kind === "crypto" ? oc.orderTotal : oc.total} • {paymentMethodLabel(pay, order.method, order.locale)}</span><span className="shrink-0 font-bold tabular-nums text-white">{formatRupiah(payableAmount)}</span></div>
+    <div className="mt-3 flex justify-between gap-3 border-t border-white/10 pt-3"><span className="text-sm text-white/60">{pay?.kind === "crypto" || pay?.kind === "binance_pay" ? oc.orderTotal : oc.total} • {paymentMethodLabel(pay, order.method, order.locale)}</span><span className="shrink-0 font-bold tabular-nums text-white">{formatRupiah(payableAmount)}</span></div>
   </>;
 
   const deliveryFallbackBlock = !order.credentialsReady && !isDeliveryFailed && !order.automaticProgress?.length ? (
@@ -863,6 +883,7 @@ export default function OrderSuccessPage() {
             onCheck={checkStatusNow}
             contactKnown={contactKnown}
             consent={{ busy: consentHook.busy, error: consentHook.error, stale: consentHook.stale, onApprove: (total, contact) => void consentHook.approve(total, contact) }}
+            onVerifyBinanceOrderId={verifyBinanceOrderId}
           />
         )}
 

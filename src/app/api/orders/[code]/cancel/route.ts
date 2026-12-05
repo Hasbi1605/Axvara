@@ -62,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
   const row = (await queryFirst(
     `SELECT o.code, o.order_kind, o.status, o.payment_status, o.customer_wa, o.customer_email, o.items, o.buyer_access_version, o.buyer_access_format,
             pt.provider AS payment_provider, pt.status AS transaction_status, pt.last_error AS payment_last_error,
-            pt.provider_status_text AS provider_status_text, pt.actually_paid_text AS actually_paid_text,
+            pt.provider_payment_id AS provider_payment_id, pt.provider_status_text AS provider_status_text, pt.actually_paid_text AS actually_paid_text,
             pt.pay_amount_text AS pay_amount_text,pt.paid_at AS transaction_paid_at
      FROM orders o LEFT JOIN payment_transactions pt ON pt.order_code=o.code WHERE o.code=?`,
     orderCode,
@@ -90,6 +90,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
       actually_paid_text: row.actually_paid_text,
       pay_amount_text: row.pay_amount_text,
       last_error: row.payment_last_error,
+    });
+    if (guard.cancelBlocked) {
+      return NextResponse.json({ error: guard.reason }, { status: 409 });
+    }
+  }
+  if (String(row.payment_provider ?? "") === "binance_pay") {
+    const { cancelGuardForBinancePayRow } = await import("@/lib/payments/payment-view");
+    const guard = cancelGuardForBinancePayRow({
+      provider: row.payment_provider,
+      provider_payment_id: row.provider_payment_id,
+      last_error: row.payment_last_error,
+      paid_at: row.transaction_paid_at,
     });
     if (guard.cancelBlocked) {
       return NextResponse.json({ error: guard.reason }, { status: 409 });

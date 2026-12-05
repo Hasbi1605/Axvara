@@ -142,10 +142,10 @@ export async function handleCallback(
   const ownerBound = new Set([
     "pay", "pm", "pmc", "pmb", "pmw", "pgo", "gconsent", "pmentry", "qinput", "epay", "eedit",
     "cancel", "cancelok", "refresh", "order", "cred", "wainput", "qrenew", "myorders", "mo",
-    "gmv", "gmu", "gme", "pds", "pdl", "pdn", "pdni", "pdrf",
+    "gmv", "gmu", "gme", "pds", "pdl", "pdn", "pdni", "pdrf", "bnpid", "bnpid_cancel",
   ]);
   if (ownerBound.has(action)) {
-    const targetCode = action === "cancel" || action === "cancelok" || action === "refresh" || action === "order" || action === "cred" || action === "wainput" || action === "qrenew" || action === "pdrf"
+    const targetCode = action === "cancel" || action === "cancelok" || action === "refresh" || action === "order" || action === "cred" || action === "wainput" || action === "qrenew" || action === "pdrf" || action === "bnpid" || action === "bnpid_cancel"
       ? String(params[0] || "").toUpperCase()
       : null;
     if (targetCode) {
@@ -777,6 +777,18 @@ export async function handleCallback(
     case "refresh":
       await handleOrderRefresh(chatId, messageId, params[0], from.id);
       break;
+
+    case "bnpid": {
+      const { promptBinancePayOrderId } = await import("./binance-pay-verify");
+      await promptBinancePayOrderId(chatId, messageId, params[0], from, "order");
+      break;
+    }
+
+    case "bnpid_cancel": {
+      const { cancelBinancePayOrderIdPrompt } = await import("./binance-pay-verify");
+      await cancelBinancePayOrderIdPrompt(chatId, messageId, params[0], from, "order");
+      break;
+    }
 
     case "cancel": {
       const cancelLocale = await savedLocaleOf(from.id);

@@ -88,7 +88,7 @@ export async function dispatchPayq1Creating(
       reply_markup: notice === "stock" ? minimalMenuKeyboard({ locale }) : otherMethodsEntryKeyboard({ locale, source: creating.source, tag: creating.tag }),
     });
   };
-  if (creating.st !== "creating" || !selectedId || (kind !== "gateway" && kind !== "crypto")) {
+  if (creating.st !== "creating" || !selectedId || (kind !== "gateway" && kind !== "crypto" && kind !== "binance_pay")) {
     await failureNotice();
     return;
   }
@@ -160,6 +160,12 @@ export async function dispatchPayq1Creating(
       await failureNotice();
       return;
     }
+  } else if (kind === "binance_pay") {
+    const { isBinancePayConfigured } = await import("@/lib/payments/rails");
+    if (!isBinancePayConfigured()) {
+      await failureNotice("method_unavailable");
+      return;
+    }
   } else {
     const { isSekalipayGatewayConfigured } = await import("@/lib/payments/rails");
     if (!isSekalipayGatewayConfigured()) {
@@ -209,8 +215,8 @@ export async function dispatchPayq1Creating(
       chatId: ownerId,
       customerName,
       paymentMethod: selectedId,
-      paymentAccount: "NOWPayments",
-      orderWindowMinutes: 60,
+      paymentAccount: kind === "binance_pay" ? "Binance Pay" : "NOWPayments",
+      orderWindowMinutes: kind === "binance_pay" ? 15 : 60,
     });
     if (!created.ok) {
       console.warn("[telegram-checkout] games crypto rejected", { method: selectedId, reason: created.reason });
@@ -245,8 +251,8 @@ export async function dispatchPayq1Creating(
       chatId: ownerId,
       customerName,
       paymentMethod: selectedId,
-      paymentAccount: "NOWPayments",
-      orderWindowMinutes: 60,
+      paymentAccount: kind === "binance_pay" ? "Binance Pay" : "NOWPayments",
+      orderWindowMinutes: kind === "binance_pay" ? 15 : 60,
     });
     if (!created.ok) {
       console.warn("[telegram-checkout] pedia crypto rejected", { method: selectedId, reason: created.reason });
@@ -286,7 +292,7 @@ export async function dispatchPayq1Creating(
       conversationId: null,
       channelMemberId: null,
       paymentMethod: selectedId,
-      paymentAccount: kind === "gateway" ? "" : "NOWPayments",
+      paymentAccount: kind === "binance_pay" ? "Binance Pay" : kind === "gateway" ? "" : "NOWPayments",
       fulfillmentStatus: "not_required",
       orderWindowMinutes: 15,
     });
@@ -322,6 +328,32 @@ export async function dispatchPayq1Creating(
       await createSekalipayGatewayInvoice(orderedCode, orderSubtotal, channel, {
         name: customerName, email, phone,
       }, estimatedFee);
+    } else if (kind === "binance_pay") {
+      const frozen = creating.methods.find((m) => m.id === selectedId);
+      const usd = (selected?.usd ?? frozen?.usd) as {
+        cents?: unknown; rate_num?: unknown; rate_den?: unknown; rate_text?: unknown;
+        effective_at?: unknown; source?: unknown;
+      } | undefined;
+      if (!usd || typeof usd.cents !== "string") throw new Error("binance_pay_snapshot_missing");
+      const { createBinancePayInvoice } = await import("@/lib/payments/binance-pay");
+      const { binancePayFeeCentsForSubtotal } = await import("@/lib/payments/binance-pay-pricing");
+      const { centsToUsdText } = await import("@/lib/payments/crypto-pricing");
+      let baseCents = BigInt(usd.cents);
+      if (baseCents < BigInt(1)) baseCents = BigInt(1);
+      const surchargeCents = binancePayFeeCentsForSubtotal(orderSubtotal);
+      const totalCents = baseCents + surchargeCents;
+      await createBinancePayInvoice(orderedCode, orderSubtotal, {
+        cents: baseCents.toString(),
+        priceText: centsToUsdText(totalCents),
+        surchargeCents: surchargeCents.toString(),
+        totalCents: totalCents.toString(),
+        rateText: String(usd.rate_text ?? ""),
+        rateNum: String(usd.rate_num ?? ""),
+        rateDen: String(usd.rate_den ?? ""),
+        effectiveAt: String(usd.effective_at ?? ""),
+        source: usd.source === "operator-fixed" ? "operator-fixed" : "nowpayments-estimate",
+        idrSubtotal: orderSubtotal,
+      });
     } else {
       const frozen = creating.methods.find((m) => m.id === selectedId);
       const usd = (selected?.usd ?? frozen?.usd) as {
@@ -402,7 +434,11 @@ export async function dispatchPayq1Creating(
     const { isDefinitiveNowpaymentsFailure, clearPayq1AfterDurableTx } = await import("@/lib/telegram/payment-create");
     // Klasifikasi SAMA dengan web/Pedia: TX klaim initializing|pending atau pesan
     // ambiguous => AMBIGU. Selain itu definitif (tidak ada charge yang bisa direkonsiliasi).
-    const definitive = kind === "crypto" && await isDefinitiveNowpaymentsFailure(orderedCode, message).catch(() => false);
+    const definitive = kind === "crypto"
+      ? await isDefinitiveNowpaymentsFailure(orderedCode, message).catch(() => false)
+      : kind === "binance_pay"
+        ? !(await queryFirst(`SELECT id FROM payment_transactions WHERE order_code=? AND provider='binance_pay'`, orderedCode).catch(() => ({ id: "unknown" })))
+        : false;
     if (!definitive) {
       // AMBIGU: order + klaim DIPERTAHANKAN, tanpa POST ulang, dan anchor TETAP
       // terikat ke order ini — jadi pmentry tidak bisa membuka checkout kedua.
@@ -413,10 +449,10 @@ export async function dispatchPayq1Creating(
     }
     // DEFINITIF: tidak ada charge tersisa. Batalkan order (restock Market SEKALI
     // lewat guard atomik; Games/Pedia restock [] + expire item), tandai TX terminal, lepaskan anchor.
-    await cancelFailedOrder(`nowpayments_setup_failed:${message.slice(0, 60)}`);
+    await cancelFailedOrder(`${kind === "binance_pay" ? "binance_pay" : "nowpayments"}_setup_failed:${message.slice(0, 60)}`);
     await execRun(
       `UPDATE payment_transactions SET status='failed',last_error=COALESCE(last_error,?),updated_at=datetime('now')
-       WHERE order_code=? AND provider='nowpayments' AND status IN ('initializing','pending')`,
+       WHERE order_code=? AND provider IN ('nowpayments','binance_pay') AND status IN ('initializing','pending')`,
       message, orderedCode,
     ).catch(() => undefined);
     await clearPayq1AfterDurableTx(ownerId, creatingRaw, orderedCode).catch(() => false);

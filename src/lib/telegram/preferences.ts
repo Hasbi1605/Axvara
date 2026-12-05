@@ -95,7 +95,7 @@ export async function saveOnboardingPayload(userId: string, payload: string | nu
   const value = payload == null ? null : `onboarding:${payload}`;
   const res = await execRun(
     `UPDATE telegram_users SET pending_action=CASE WHEN ? IS NULL THEN NULL ELSE ? END, updated_at=datetime('now')
-     WHERE user_id=? AND (pending_action IS NULL OR pending_action NOT LIKE 'email%' AND pending_action NOT LIKE 'qty%' AND pending_action NOT LIKE 'search%' AND pending_action NOT LIKE 'wa_%' AND pending_action NOT LIKE 'payq1:%"st":"creating"%')`,
+     WHERE user_id=? AND (pending_action IS NULL OR pending_action NOT LIKE 'email%' AND pending_action NOT LIKE 'qty%' AND pending_action NOT LIKE 'search%' AND pending_action NOT LIKE 'wa_%' AND pending_action NOT LIKE 'bnpid:%' AND pending_action NOT LIKE 'wlbnpid:%' AND pending_action NOT LIKE 'payq1:%"st":"creating"%')`,
     value, value, userId,
   ).catch(() => ({ changes: 0 }));
   return (res.changes ?? 0) > 0;

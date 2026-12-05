@@ -14,7 +14,7 @@ import { transitionPendingOrder, OrderTransitionError } from "@/lib/db";
 import { buyerOrderAccessMatches, requiresOrderAccessCode, newOrderAccessFailure } from "@/lib/order-access";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { expirePediaCheckouts } from "@/lib/pedia/expire";
-import { cancelGuardForNowpaymentsRow } from "@/lib/payments/payment-view";
+import { cancelGuardForBinancePayRow, cancelGuardForNowpaymentsRow } from "@/lib/payments/payment-view";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const db = createDatabaseAccess();
   const order = await db.queryFirst(
     `SELECT o.*, pt.provider AS payment_provider, pt.last_error AS payment_last_error,
-            pt.provider_status_text, pt.actually_paid_text, pt.pay_amount_text, pt.paid_at AS transaction_paid_at
+            pt.provider_payment_id, pt.provider_status_text, pt.actually_paid_text, pt.pay_amount_text, pt.paid_at AS transaction_paid_at
        FROM orders o
        LEFT JOIN payment_transactions pt ON pt.order_code=o.code
       WHERE o.code=? AND COALESCE(o.order_kind,'apps')='pedia'`,
@@ -66,6 +66,20 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (blocked.cancelBlocked) {
       return NextResponse.json(
         { error: pick(locale, blocked.reason || "Pembayaran crypto sedang diproses/diperiksa manual. Pembatalan mandiri tidak tersedia — hubungi admin bila dana belum terkirim.", "Payment is already detected or awaiting verification and cannot be canceled manually.") },
+        { status: 409 },
+      );
+    }
+  }
+  if (order.payment_provider === "binance_pay") {
+    const blocked = cancelGuardForBinancePayRow({
+      provider: order.payment_provider,
+      provider_payment_id: order.provider_payment_id,
+      last_error: order.payment_last_error,
+      paid_at: order.transaction_paid_at,
+    });
+    if (blocked.cancelBlocked) {
+      return NextResponse.json(
+        { error: pick(locale, blocked.reason || "Pembayaran Binance Pay sedang diproses/diperiksa manual.", "Payment is already detected or awaiting verification and cannot be canceled manually.") },
         { status: 409 },
       );
     }

@@ -175,7 +175,7 @@ export async function run(ctx: OperationsContext): Promise<void> {
           // under the write; known charges stay available for late review.
           const closed = await execRun(
             `UPDATE payment_transactions AS pt
-               SET status=?, last_error='legacy_expiry_repair', updated_at=datetime('now')
+               SET status=?, last_error=COALESCE(last_error,'legacy_expiry_repair'), updated_at=datetime('now')
                WHERE order_code=? AND status=? AND ${FAST_EXPIRY_RAILS_SQL}
                  AND EXISTS(SELECT 1 FROM orders o WHERE o.code=pt.order_code AND o.status IN ('kadaluarsa','dibatalkan'))`,
             String(row.tx_status) === "initializing" ? "failed" : "expired",

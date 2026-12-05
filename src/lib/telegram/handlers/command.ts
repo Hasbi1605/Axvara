@@ -484,6 +484,10 @@ export async function handleCommand(
       const { handlePayq1PhoneInput } = await import("./payment-contact");
       if (await handlePayq1PhoneInput(trimmed, chatId, from).catch(() => false)) return;
     }
+    if (pendingAction === null || pendingAction.startsWith("bnpid:") || pendingAction.startsWith("wlbnpid:")) {
+      const { handleBinancePayOrderIdInput } = await import("./binance-pay-verify");
+      if (await handleBinancePayOrderIdInput(trimmed, chatId, from)) return;
+    }
     if ((pendingAction === null || pendingAction.startsWith("email_for:")) && (await handlePendingEmailInput(trimmed, chatId, from))) return;
     if ((pendingAction === null || pendingAction === "search:") && (await handlePendingSearchInput(trimmed, chatId, from))) return;
     if (pendingAction === null || pendingAction.startsWith("gm_")) {

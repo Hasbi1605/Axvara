@@ -31,6 +31,7 @@ import { verifyCheckoutQuoteToken, type CheckoutQuotePayload } from "@/lib/auth"
 import { assertOrderAccessConfigured } from "@/lib/order-access";
 import { isValidWaNumber } from "@/lib/order-contact";
 import { cryptoTickerOfMethodId } from "@/lib/payments/crypto-preflight";
+import { BINANCE_PAY_METHOD_ID } from "@/lib/payments/binance-pay-pricing";
 
 const schema = z.object({
   // Revamp 2026-09-23 ala Sekalipay: nama dihapus dari form web. Opsional di
@@ -82,6 +83,7 @@ export type ValidatedCheckout = {
   orderItems: AtomicOrderItem[];
   cryptoTicker: string | null;
   isCryptoMethod: boolean;
+  isBinancePayMethod: boolean;
   isGatewayMethod: boolean;
 };
 
@@ -104,12 +106,13 @@ export async function validateCheckoutInput(data: unknown): Promise<ValidateOutc
   // gateway): hanya qris + nowpayments:<ticker kurasi> + gateway yang lolos ke validasi token.
   const cryptoTicker = cryptoTickerOfMethodId(payment_method);
   const isCryptoMethod = cryptoTicker !== null;
+  const isBinancePayMethod = payment_method === BINANCE_PAY_METHOD_ID;
   if (!isCryptoMethod && payment_method.startsWith("nowpayments:")) {
     // Koin di luar katalog kurasi tidak pernah ditandatangani/dibuat.
     return { kind: "responded", response: NextResponse.json({ error: "Metode pembayaran berubah atau sudah tidak aktif. Muat ulang checkout.", code: "quote_stale" }, { status: 409 }) };
   }
   const isGatewayMethod = /^sekalipay_gateway:[A-Za-z0-9_-]{1,64}$/.test(payment_method) && !/qris/i.test(payment_method);
-  if (payment_method !== "qris" && !isCryptoMethod && !isGatewayMethod) {
+  if (payment_method !== "qris" && !isCryptoMethod && !isBinancePayMethod && !isGatewayMethod) {
     return { kind: "responded", response: NextResponse.json({ error: "E-Wallet & Transfer Bank sedang maintenance. Silakan bayar via QRIS." }, { status: 503 }) };
   }
   if (proof_url) {
@@ -230,7 +233,7 @@ export async function validateCheckoutInput(data: unknown): Promise<ValidateOutc
     kind: "valid",
     value: {
       customer_name, customer_wa, customer_email, items, payment_method, proof_url, quote, orderItems,
-      cryptoTicker, isCryptoMethod, isGatewayMethod,
+      cryptoTicker, isCryptoMethod, isBinancePayMethod, isGatewayMethod,
     },
   };
 }

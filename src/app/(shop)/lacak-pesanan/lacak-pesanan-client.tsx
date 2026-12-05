@@ -350,6 +350,22 @@ export default function LacakPesananClient() {
     setCheckingPay(true);
     try { await refreshTracked(); } finally { setCheckingPay(false); }
   };
+  const verifyBinanceOrderId = async (binanceOrderId: string): Promise<{ ok: boolean; message: string }> => {
+    const query = lastQuery.current;
+    if (!order || !query) return { ok: false, message: "Pesanan tidak ditemukan." };
+    const res = await fetchWithTimeout("/api/payments/binance-pay/verify", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...orderAccessHeaders(order.code, query.wa) },
+      body: JSON.stringify({ code: order.code, binance_order_id: binanceOrderId, ...(query.wa ? { contact: query.wa } : {}) }),
+    }, 25_000);
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) {
+      await checkPaymentNow();
+      return { ok: true, message: String(body.message || (order.locale === "en" ? "Payment verified!" : "Pembayaran terverifikasi!")) };
+    }
+    return { ok: false, message: String(body.error || body.message || (order.locale === "en" ? "Verification failed." : "Verifikasi gagal.")) };
+  };
   const awaitingSupplier = Boolean(order && order.status === "lunas" && (
     order.supplierRunning ||
     order.automaticProgress.some(item => ["preparing", "queued", "running"].includes(item.stage)) ||
@@ -681,6 +697,7 @@ export default function LacakPesananClient() {
               onCheck={() => void checkPaymentNow()}
               contactKnown
               consent={{ busy: consentHook.busy, error: consentHook.error, stale: consentHook.stale, onApprove: (total, contact) => void consentHook.approve(total, contact) }}
+              onVerifyBinanceOrderId={verifyBinanceOrderId}
             />
           )}
 
@@ -803,11 +820,14 @@ export default function LacakPesananClient() {
                   <div className="flex justify-between gap-4"><span>{ui.lacak.created}</span><span className="text-white/75">{formatDateTime(order.createdAt)}</span></div>
                 </div>
                 <div className="mt-3 flex justify-between border-t border-white/10 pt-3">
-                  <span className="text-sm text-white/60">{pay?.kind === "crypto" ? ui.delivery.orderTotal : ui.delivery.total} • {paymentMethodLabel(pay, order.method)}</span>
+                  <span className="text-sm text-white/60">{pay?.kind === "crypto" || pay?.kind === "binance_pay" ? ui.delivery.orderTotal : ui.delivery.total} • {paymentMethodLabel(pay, order.method)}</span>
                   <span className="shrink-0 font-bold tabular-nums text-white">{formatRupiah(payableAmount)}</span>
                 </div>
                 {pay?.kind === "crypto" && pay.usdText && (
                   <div className="mt-1.5 flex justify-between text-xs text-white/55"><span>{pay.surchargeBps !== null && pay.surchargeText ? orderPanelCopy(order.locale === "en" ? "en" : "id").crypto.totalWithFee : (order.locale === "en" ? "Order value (USD)" : "Nilai pesanan (USD)")}</span><span className="tabular-nums text-white/80">{usdFor(pay.usdText, asPayLocale(order.locale))}</span></div>
+                )}
+                {pay?.kind === "binance_pay" && (pay.payAmountText || pay.usdText) && (
+                  <div className="mt-1.5 flex justify-between text-xs text-white/55"><span>{order.locale === "en" ? "Binance Pay total (USDT)" : "Total Binance Pay (USDT)"}</span><span className="tabular-nums text-white/80">{pay.payAmountText ? `${pay.payAmountText} USDT` : usdFor(pay.usdText, asPayLocale(order.locale))}</span></div>
                 )}
               </div>
 

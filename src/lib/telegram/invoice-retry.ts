@@ -227,7 +227,7 @@ export async function retryTelegramInvoiceDelivery(orderCode: string, database: 
   // create/POST/re-quote/reservation).
   const railTx = await queryFirst(
     `SELECT provider, expires_at FROM payment_transactions
-      WHERE order_code=? AND provider IN ('nowpayments','sekalipay_gateway') AND status='pending'`,
+      WHERE order_code=? AND provider IN ('nowpayments','sekalipay_gateway','binance_pay') AND status='pending'`,
     orderCode,
   );
   if (railTx) {
@@ -237,10 +237,12 @@ export async function retryTelegramInvoiceDelivery(orderCode: string, database: 
     if (!database.canSpend(6)) return false;
     // Pre-read eligibility (existing saved-view builders): a non-live view
     // (expired/review/failed/paid) sends nothing and does NOT burn an attempt.
-    const { buildNowpaymentsPaymentView, buildSekalipayGatewayPaymentView } = await import("@/lib/payments/payment-view");
+    const { buildBinancePayPaymentView, buildNowpaymentsPaymentView, buildSekalipayGatewayPaymentView } = await import("@/lib/payments/payment-view");
     const view = railTx.provider === "nowpayments"
       ? await buildNowpaymentsPaymentView(orderCode, database).catch(() => null)
-      : await buildSekalipayGatewayPaymentView(orderCode, database).catch(() => null);
+      : railTx.provider === "binance_pay"
+        ? await buildBinancePayPaymentView(orderCode, database).catch(() => null)
+        : await buildSekalipayGatewayPaymentView(orderCode, database).catch(() => null);
     if (!view || !["pending", "confirming", "fee_consent_required"].includes(String(view.state))) return false;
     const claim = await claimProviderInvoiceSend(orderCode, { allowFresh: false }, database);
     if (claim !== "claimed") return claim === "sent";
@@ -317,7 +319,7 @@ export async function retryInvoicePendingTelegramInvoices(limit = 25, database: 
 
   const pending = await queryAll(
     `SELECT o.code,pt.provider FROM orders o
-     JOIN payment_transactions pt ON pt.order_code=o.code AND pt.provider IN ('gopay','klikqris','nowpayments','sekalipay_gateway') AND pt.status='pending'
+     JOIN payment_transactions pt ON pt.order_code=o.code AND pt.provider IN ('gopay','klikqris','nowpayments','sekalipay_gateway','binance_pay') AND pt.status='pending'
      WHERE o.sales_channel='telegram' AND COALESCE(o.order_kind,'apps')!='wallet_topup' AND o.status='pending'
        AND o.telegram_invoice_sent_at IS NULL AND o.telegram_invoice_attempts < 5
        AND (pt.provider IN ('gopay','klikqris') OR COALESCE(o.updated_at,o.created_at) IS NULL
@@ -328,7 +330,7 @@ export async function retryInvoicePendingTelegramInvoices(limit = 25, database: 
   ).catch(() => [] as Record<string, unknown>[]);
   let sent = 0;
   for (const row of pending) {
-    const providerText = ["nowpayments", "sekalipay_gateway"].includes(String(row.provider));
+    const providerText = ["nowpayments", "sekalipay_gateway", "binance_pay"].includes(String(row.provider));
     // Reserve the primary send and a possible ambiguity notice before claim.
     if (!database.canSpend(providerText ? 8 : 5) || !hasTime(providerText ? 21_000 : 36_000)) break;
     try {

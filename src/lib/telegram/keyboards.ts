@@ -1218,11 +1218,18 @@ export function paymentMethodOfferKeyboard(
     }
   }
   const qrisRows: InlineKeyboardButton[][] = [];
+  const binancePayRows: InlineKeyboardButton[][] = [];
   const gatewayRows: InlineKeyboardButton[][] = [];
 
   state.methods.slice(0, 96).forEach((method, index) => {
     if (method.kind === "crypto") return;
     const data = `pm:${state.nonce}:${index}`;
+    if (method.kind === "binance_pay") {
+      const amount = formatCryptoButtonAmount(String(method.amount_text ?? "").trim(), locale);
+      const label = amount ? `💛 Binance Pay · ${amount} USDT` : "💛 Binance Pay · USDT";
+      binancePayRows.push([{ text: label.slice(0, 90), callback_data: data }]);
+      return;
+    }
     if (isQrisOfferMethod(method)) {
       const label = rpTotal ? `📱 QRIS · ${rpTotal}` : "📱 QRIS";
       const qris = brandIcon("qris");
@@ -1251,8 +1258,8 @@ export function paymentMethodOfferKeyboard(
   }
 
   const rows: InlineKeyboardButton[][] = en
-    ? [...walletRows, ...cryptoRows, ...gatewayRows, ...qrisRows]
-    : [...walletRows, ...qrisRows, ...gatewayRows, ...cryptoRows];
+    ? [...walletRows, ...binancePayRows, ...cryptoRows, ...gatewayRows, ...qrisRows]
+    : [...walletRows, ...qrisRows, ...gatewayRows, ...binancePayRows, ...cryptoRows];
 
   if (state.source?.kind === "single") {
     rows.push([

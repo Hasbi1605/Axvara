@@ -699,11 +699,12 @@ function CheckoutInner() {
   // subtotal quote yang sama (gagal-tertutup); crypto menampilkan USD server.
   const gatewaySel = quotedItems.length > 0 && isAvailableGateway(selectedOption) && selectedOption.subtotalIdr === quotedSubtotal ? selectedOption : null;
   const cryptoSel = quotedItems.length > 0 && selectedOption?.kind === "crypto" && selectedOption.available ? selectedOption : null;
-  const totalLabel = gatewaySel ? copyForLocale.totalRow : cryptoSel ? copyForLocale.usdTotal : "Total";
-  const totalText = gatewaySel ? formatRupiah(gatewaySel.totalIdr) : cryptoSel ? usdFor(cryptoSel.usdText, uiLocale) : formatRupiah(displaySubtotal);
+  const binanceSel = quotedItems.length > 0 && selectedOption?.kind === "binance_pay" && selectedOption.available ? selectedOption : null;
+  const totalLabel = gatewaySel ? copyForLocale.totalRow : (cryptoSel || binanceSel) ? copyForLocale.usdTotal : "Total";
+  const totalText = gatewaySel ? formatRupiah(gatewaySel.totalIdr) : cryptoSel ? usdFor(cryptoSel.usdText, uiLocale) : binanceSel ? usdFor(binanceSel.usdText, uiLocale) : formatRupiah(displaySubtotal);
   // Preferensi USD: angka terkonversi HANYA dari server; bila tak tersedia, jujur tetap Rupiah.
   const usdCopy = usdPreferenceCopy(uiLocale);
-  const usdPrefNote = quotedItems.length > 0 && usdPref && !cryptoSel ? (
+  const usdPrefNote = quotedItems.length > 0 && usdPref && !cryptoSel && !binanceSel ? (
     <p className="text-[11px] leading-4 text-white/50" data-testid="usd-preference-note">{usdPref.kind === "equivalent" ? usdCopy.equivalent(usdPref.text) : usdCopy.unavailable}</p>
   ) : null;
   const methodExtras = gatewaySel ? (
@@ -715,6 +716,20 @@ function CheckoutInner() {
         <span>{copyForLocale.feeRow(gatewaySel.label)}</span><span className="shrink-0 tabular-nums">{formatRupiah(gatewaySel.feeIdr)}</span>
       </div>
       <p className="text-[11px] text-white/50">{copyForLocale.gatewayFinalNote}</p>
+    </div>
+  ) : binanceSel ? (
+    <div className="space-y-1 text-[13px] text-white/60" data-testid="binance-pay-breakdown">
+      {binanceSel.baseText && (
+        <div className="flex justify-between gap-3" data-testid="binance-pay-subtotal">
+          <span>{copyForLocale.cryptoSubtotalRow}</span><span className="shrink-0 tabular-nums">{usdFor(binanceSel.baseText, uiLocale)}</span>
+        </div>
+      )}
+      {binanceSel.surchargeText && (
+        <div className="flex justify-between gap-3" data-testid="binance-pay-service-fee">
+          <span>{copyForLocale.binancePayServiceFeeRow}</span><span className="shrink-0 tabular-nums">{usdFor(binanceSel.surchargeText, uiLocale)}</span>
+        </div>
+      )}
+      <p className="text-[11px] text-white/50">{copyForLocale.binancePayUniqueNote}</p>
     </div>
   ) : cryptoSel ? (
     // Revisi owner 6 Nov: rincian crypto cukup dua baris (Subtotal USD + Biaya layanan) di atas Total;
@@ -997,7 +1012,7 @@ function CheckoutInner() {
   // Label bertahap: proses create (stok + QRIS) bisa belasan detik di
   // jaringan lambat; spinner dengan teks yang sama terlihat macet.
   const submitLabel = submitStage === 0 ? text("Membuat pesanan…", "Creating order…") : submitStage === 1 ? (isWalletMethod ? text("Memproses Saldo Belanja…", "Charging Shopping Balance…") : selectedOption && selectedOption.kind !== "qris" ? copyForLocale.stagePrepare : text("Menyiapkan QRIS…", "Preparing QRIS…")) : text("Koneksi lambat, tetap di halaman ini…", "Slow connection, please stay on this page…");
-  const ctaLabel = loading ? submitLabel : isWalletMethod ? text(`Bayar dengan Saldo · ${formatRupiah(displaySubtotal)}`, `Pay with Balance · ${formatRupiah(displaySubtotal)}`) : gatewaySel ? copyForLocale.ctaGateway(gatewaySel.totalIdr) : cryptoSel ? copyForLocale.ctaCrypto(cryptoSel.usdText) : copyForLocale.ctaQris(displaySubtotal);
+  const ctaLabel = loading ? submitLabel : isWalletMethod ? text(`Bayar dengan Saldo · ${formatRupiah(displaySubtotal)}`, `Pay with Balance · ${formatRupiah(displaySubtotal)}`) : gatewaySel ? copyForLocale.ctaGateway(gatewaySel.totalIdr) : binanceSel ? copyForLocale.ctaCrypto(binanceSel.usdText) : cryptoSel ? copyForLocale.ctaCrypto(cryptoSel.usdText) : copyForLocale.ctaQris(displaySubtotal);
 
   // --- Blok metode: SATU definisi, dirender di kolom kiri (revamp
   // 2026-09-23 ala Sekalipay: Metode ① → Data ②). Rail kanan desktop

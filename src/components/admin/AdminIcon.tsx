@@ -16,4 +16,4 @@ export function IosIcon({ name, size = 18, className, alt }: { name: IosIconName
 function Badge({ children, tone = "text-admin-muted" }: { children: React.ReactNode; tone?: string }) { return <UiBadge variant="outline" className={tone}>{children}</UiBadge>; }
 export function ChannelBadge({ channel }: { channel: string }) { return <Badge>{({ web: "Web", telegram: "Telegram", whatsapp: "WhatsApp" } as Record<string, string>)[channel] ?? channel}</Badge>; }
 export function StatusBadge({ status }: { status: string }) { return <Badge tone={status === "lunas" ? "text-admin-success" : status === "pending" ? "text-admin-warning" : status === "dibatalkan" ? "text-admin-danger" : undefined}>{status}</Badge>; }
-export function MethodBadge({ method }: { method: string }) { return <Badge>{method.replace(/^nowpayments:/, "Crypto · ").replace(/^sekalipay_gateway:/, "Gateway · ")}</Badge>; }
+export function MethodBadge({ method }: { method: string }) { return <Badge>{method === "binance_pay" ? "Binance Pay" : method.replace(/^nowpayments:/, "Crypto · ").replace(/^sekalipay_gateway:/, "Gateway · ")}</Badge>; }

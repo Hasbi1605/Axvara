@@ -448,6 +448,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_active_dana_amount
 CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_active_gopay_amount
   ON payment_transactions(payable_amount)
   WHERE provider='gopay' AND status IN ('initializing','pending');
+-- Rail Binance Pay (migrasi 0186): nominal USDT unik aktif + Order ID Binance unik anti-replay.
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_active_binance_pay_amount
+  ON payment_transactions(pay_amount_text)
+  WHERE provider='binance_pay' AND status IN ('initializing','pending') AND pay_amount_text IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_binance_order_id
+  ON payment_transactions(provider, provider_signature)
+  WHERE provider='binance_pay' AND provider_signature IS NOT NULL;
 CREATE TABLE IF NOT EXISTS dana_webhook_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event_key TEXT NOT NULL UNIQUE,
@@ -2927,7 +2934,7 @@ WHEN NEW.order_kind='wallet_topup' AND NEW.payment_status='paid' AND OLD.payment
         OR (NEW.sales_channel='web' AND a.buyer_id=NEW.buyer_user_id)
       )
       AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid'
-      AND ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider='nowpayments')))
+      AND ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider IN ('nowpayments','binance_pay'))))
     THEN RAISE(ABORT,'wallet_topup_not_verified') END;
   INSERT INTO wallet_ledger(wallet_account_id,wallet_kind,amount,balance_after,reason,reference,idempotency_key)
     SELECT w.wallet_account_id,'shopping',w.amount, w.amount+COALESCE((SELECT balance_after FROM wallet_ledger
