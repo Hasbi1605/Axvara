@@ -180,6 +180,7 @@ describe("app logos and stripping", () => {
     expect(appLogoEmojiId("ElevenReader Ultra")).toBe("5949555742582251295");
     expect(appLogoEmojiId("ElevenLabs")).toBe("5987854309558066066");
     expect(appLogoEmojiId("Gamma AI")).toBe("5988084597114543318");
+    expect(appLogoEmojiId("Replit Core")).toBe("5987820031424077863");
     // Vision+ punya logo sendiri, bukan logo Microsoft Visio.
     expect(appLogoEmojiId("Vision Plus")).toBeDefined();
     expect(appLogoEmojiId("Vision Plus")).not.toBe(appLogoEmojiId("Microsoft Visio"));

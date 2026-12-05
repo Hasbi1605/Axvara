@@ -74,6 +74,7 @@ const LOGO = {
   nordvpn: "5879826927056850883", // AppsIconsWB (statis)
   protonvpn: "5870566921732100562", // AppsIconsWB (statis)
   jetbrains: "5300808388584678952", // dev_emojis_solid (statis)
+  replit: "5987820031424077863", // AppsLog (animasi, video WEBM)
   tradingview: "5870756282545213172", // AppsIconsWB (statis)
   card: "5445353829304387411", // FinanceEmoji
   kick: "5206341617996300902", // AppLogosEmoji
@@ -169,6 +170,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/g\s*-?\s*suite|google\s*workspace/i, LOGO.google],
   [/email\s*(kampus|student|edu)|\bgmail\b/i, LOGO.gmail],
   [/jetbrains/i, LOGO.jetbrains],
+  [/replit/i, LOGO.replit],
   [/trading\s*view/i, LOGO.tradingview],
   [/canva/i, LOGO.canva],
   [/cap\s*cut/i, LOGO.capcut],
