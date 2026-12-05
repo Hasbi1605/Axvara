@@ -64,4 +64,24 @@ describe("d1-fixture strict bind check", () => {
       fx.close();
     }
   });
+
+  it("template clone isolates concurrent fixtures and supports custom schemaSql", async () => {
+    const a = createD1Fixture();
+    const b = createD1Fixture();
+    try {
+      await a.db.prepare("INSERT INTO products(id,name,slug,price,stock) VALUES(99,'Alpha','alpha',1000,1)").run();
+      expect(await a.db.prepare("SELECT name FROM products WHERE id=99").first()).toEqual({ name: "Alpha" });
+      expect(await b.db.prepare("SELECT name FROM products WHERE id=99").first()).toBeNull();
+    } finally {
+      a.close();
+      b.close();
+    }
+    const custom = createD1Fixture("CREATE TABLE products(id INT); CREATE TABLE product_variants(id INT); CREATE TABLE custom_only(v TEXT);");
+    try {
+      await custom.db.prepare("INSERT INTO custom_only(v) VALUES(?)").bind("ok").run();
+      expect(await custom.db.prepare("SELECT v FROM custom_only").first()).toEqual({ v: "ok" });
+    } finally {
+      custom.close();
+    }
+  });
 });

@@ -97,7 +97,7 @@ it("native D1: UPDATE RETURNING claims job/item and snapshots shared push in one
   try {
     const db = await runtime.getD1Database("DB");
     const tables = fixture.sql.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
-    for (const table of tables) await db.prepare(String(table.sql)).run();
+    for (let i = 0; i < tables.length; i += 50) await db.batch(tables.slice(i, i + 50).map(table => db.prepare(String(table.sql))));
     await db.batch([
       db.prepare("INSERT INTO products(id,name,slug,price) VALUES(1,'Fixture','fixture',1000)"),
       db.prepare("INSERT INTO product_variants(id,product_id,sku,label,price,fulfillment_mode) VALUES(1,1,'fixture','Fixture',1000,'shared')"),

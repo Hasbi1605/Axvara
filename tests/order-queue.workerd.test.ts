@@ -42,7 +42,7 @@ it("native queue producer + D1 origin: dry-run, lease, rollback with active mess
   try {
     const db = await runtime.getD1Database("DB");
     const tables = f.sql.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
-    for (const table of tables) await db.prepare(String(table.sql)).run();
+    for (let i = 0; i < tables.length; i += 50) await db.batch(tables.slice(i, i + 50).map(table => db.prepare(String(table.sql))));
     await db.batch([
       db.prepare("INSERT INTO products(id,name,slug,price) VALUES(1,'Fixture','fixture',10000)"),
       db.prepare("INSERT INTO orders(code,customer_name,customer_wa,items,subtotal,payment_method,status,payment_status) VALUES('AXV-20261118-NATIVE01','Fixture','6280','[]',10000,'qris','lunas','paid')"),

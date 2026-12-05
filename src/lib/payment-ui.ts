@@ -225,13 +225,24 @@ export function usdFor(amountText: string, locale: PayLocale): string {
   return formatUsdCentsText(cents.toString(), locale) ?? usd(amountText);
 }
 
-const numberLang = (locale: PayLocale) => (locale === "en" ? "en-US" : "id-ID");
+const INT_FORMATTERS: Record<PayLocale, Intl.NumberFormat> = {
+  id: new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 }),
+  en: new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }),
+};
+const FX_RATE_FORMATTERS: Record<PayLocale, Intl.NumberFormat> = {
+  id: new Intl.NumberFormat("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  en: new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+};
+const DOLLAR_INT_FORMATTERS: Record<PayLocale, Intl.NumberFormat> = {
+  id: new Intl.NumberFormat("id-ID"),
+  en: new Intl.NumberFormat("en-US"),
+};
 /** "Rp 38.000" (id) / "Rp 38,000" (en): pemisah ribuan mengikuti locale; angka bulat dari server. */
-export const rpLocale = (amount: number, locale: PayLocale) => `Rp ${new Intl.NumberFormat(numberLang(locale), { maximumFractionDigits: 0 }).format(amount)}`;
+export const rpLocale = (amount: number, locale: PayLocale) => `Rp ${(locale === "en" ? INT_FORMATTERS.en : INT_FORMATTERS.id).format(amount)}`;
 /** Teks kurs desimal dari server ("18087.80") -> "Rp 18.087,80/US$1" (id) / "Rp 18,087.80/US$1" (en). Teks tak berbentuk desimal tidak ditampilkan mentah. Hanya format. */
 export function fxRateLabel(rateText: string | null, locale: PayLocale): string | null {
   if (!rateText || !/^\d{1,9}(\.\d{1,6})?$/.test(rateText.trim())) return null;
-  return `Rp ${new Intl.NumberFormat(numberLang(locale), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(rateText))}/US$1`;
+  return `Rp ${(locale === "en" ? FX_RATE_FORMATTERS.en : FX_RATE_FORMATTERS.id).format(Number(rateText))}/US$1`;
 }
 
 export function payCopy(locale: PayLocale) {
@@ -506,7 +517,7 @@ export function paymentCancelHidden(view: PaymentView | null, orderExpired: bool
 export function formatUsdCentsText(cents: unknown, locale: PayLocale): string | null {
   if (typeof cents !== "string" || !/^\d{1,15}$/.test(cents)) return null;
   const value = BigInt(cents);
-  const dollars = new Intl.NumberFormat(locale === "en" ? "en-US" : "id-ID").format(value / BigInt(100));
+  const dollars = (locale === "en" ? DOLLAR_INT_FORMATTERS.en : DOLLAR_INT_FORMATTERS.id).format(value / BigInt(100));
   const fraction = (value % BigInt(100)).toString().padStart(2, "0");
   return `US$${dollars}${locale === "en" ? "." : ","}${fraction}`;
 }

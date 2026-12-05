@@ -89,7 +89,7 @@ it("workerd D1 + native BROADCAST_QUEUE producer: sendBatch chunks enqueue and o
     const tables = f.sql
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
       .all();
-    for (const table of tables) await db.prepare(String(table.sql)).run();
+    for (let i = 0; i < tables.length; i += 50) await db.batch(tables.slice(i, i + 50).map(table => db.prepare(String(table.sql))));
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO broadcast_dispatch_control(id) VALUES(1)"),
       db.prepare(

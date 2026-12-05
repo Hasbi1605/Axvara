@@ -41,6 +41,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            gateway/package-lock.json
+            temp-mail/package-lock.json
+
+      - name: Cache Next.js and TypeScript build info
+        uses: actions/cache@v4
+        with:
+          path: |
+            .next/cache
+            tsconfig.tsbuildinfo
+          key: next-ts-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.mjs', 'tsconfig.json', 'tsconfig.build.json', 'tailwind.config.ts') }}-${{ github.sha }}
+          restore-keys: |
+            next-ts-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.mjs', 'tsconfig.json', 'tsconfig.build.json', 'tailwind.config.ts') }}-
+            next-ts-${{ runner.os }}-
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -102,6 +117,9 @@ jobs:
         run: npm run build:pages
         env:
           NEXT_PUBLIC_PAYMENTS_MAINTENANCE: "false"
+          # Type-check already passed in the `Type-check` step above; avoid
+          # running a second full TypeScript pass inside `next build`.
+          NEXT_SKIP_TYPECHECK: "1"
 
       - name: Apply pending D1 migrations
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

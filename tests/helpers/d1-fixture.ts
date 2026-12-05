@@ -1,5 +1,9 @@
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { threadId } from "node:worker_threads";
 import type { D1, D1Statement } from "@/lib/db";
 
 type Row = Record<string, unknown>;
@@ -148,15 +152,127 @@ export function assertD1LikePatterns(query: string, params: unknown[]): void {
   }
 }
 
-export function createD1Fixture(schemaSql = fs.readFileSync("drizzle/schema.sql", "utf8")) {
-  const sql = new DatabaseSync(":memory:");
+type CachedD1Template = {
+  schemaSql: string;
+  buffer: Buffer;
+  tmpDir: string;
+  ownsTmpDir: boolean;
+};
+
+let cachedTemplate: CachedD1Template | null = null;
+let instanceSeq = 0;
+const openDbFiles = new Set<string>();
+let exitHookRegistered = false;
+
+function cleanupDbFile(filePath: string): void {
+  openDbFiles.delete(filePath);
   try {
-    sql.exec(schemaSql);
-  } catch (error) {
-    sql.close();
-    throw error;
+    fs.unlinkSync(filePath);
+  } catch {
+    // Ignore ENOENT / already cleaned up.
   }
-  sql.exec("DELETE FROM product_variants; DELETE FROM products; PRAGMA foreign_keys=ON");
+}
+
+function registerExitCleanup(): void {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.once("exit", () => {
+    for (const filePath of [...openDbFiles]) cleanupDbFile(filePath);
+    if (cachedTemplate?.ownsTmpDir) {
+      try {
+        fs.rmSync(cachedTemplate.tmpDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup on worker exit.
+      }
+    }
+  });
+}
+
+function pickFastTmpBase(): string {
+  if (process.platform === "linux") {
+    try {
+      fs.accessSync("/dev/shm", fs.constants.W_OK);
+      return "/dev/shm";
+    } catch {
+      // Fall back to os.tmpdir() when /dev/shm is unavailable.
+    }
+  }
+  return os.tmpdir();
+}
+
+function getDefaultTemplate(): CachedD1Template {
+  if (cachedTemplate) return cachedTemplate;
+  const schemaSql = fs.readFileSync("drizzle/schema.sql", "utf8");
+  const schemaHash = createHash("sha256").update(schemaSql).digest("hex").slice(0, 16);
+  const envTemplate = process.env.AXVARA_D1_TEMPLATE_DB;
+  const envTmpDir = process.env.AXVARA_D1_TMP_DIR;
+  const envHash = process.env.AXVARA_D1_SCHEMA_HASH;
+
+  if (envTemplate && envTmpDir && envHash === schemaHash && fs.existsSync(envTemplate)) {
+    cachedTemplate = {
+      schemaSql,
+      buffer: fs.readFileSync(envTemplate),
+      tmpDir: envTmpDir,
+      ownsTmpDir: false,
+    };
+    registerExitCleanup();
+    return cachedTemplate;
+  }
+
+  // Fallback when running outside Vitest globalSetup (e.g. standalone script).
+  const tmpDir = path.join(
+    pickFastTmpBase(),
+    `axvara-d1-local-${process.pid}-${threadId}-${randomBytes(4).toString("hex")}`,
+  );
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const templatePath = path.join(tmpDir, `template-${schemaHash}.sqlite`);
+  const db = new DatabaseSync(templatePath);
+  try {
+    db.exec("PRAGMA page_size=1024; PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;");
+    db.exec(schemaSql);
+    db.exec("DELETE FROM product_variants; DELETE FROM products;");
+    db.exec("VACUUM;");
+  } finally {
+    db.close();
+  }
+  const buffer = fs.readFileSync(templatePath);
+  cachedTemplate = { schemaSql, buffer, tmpDir, ownsTmpDir: true };
+  registerExitCleanup();
+  return cachedTemplate;
+}
+
+export function createD1Fixture(schemaSql?: string) {
+  let sql: Database;
+  let instancePath: string | null = null;
+  const template = getDefaultTemplate();
+
+  if (schemaSql === undefined || schemaSql === template.schemaSql) {
+    instancePath = path.join(
+      template.tmpDir,
+      `db-${process.pid}-${threadId}-${++instanceSeq}.sqlite`,
+    );
+    fs.writeFileSync(instancePath, template.buffer);
+    openDbFiles.add(instancePath);
+    sql = new DatabaseSync(instancePath);
+    try {
+      sql.exec(
+        "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON;",
+      );
+    } catch (error) {
+      sql.close();
+      cleanupDbFile(instancePath);
+      throw error;
+    }
+  } else {
+    sql = new DatabaseSync(":memory:");
+    try {
+      sql.exec(schemaSql);
+    } catch (error) {
+      sql.close();
+      throw error;
+    }
+    sql.exec("DELETE FROM product_variants; DELETE FROM products; PRAGMA foreign_keys=ON");
+  }
   const control = {
     queries: 0,
     limit: Infinity,
@@ -207,7 +323,19 @@ export function createD1Fixture(schemaSql = fs.readFileSync("drizzle/schema.sql"
     },
   };
   (globalThis as unknown as { DB?: D1 }).DB = db;
-  return { sql, db, control, close() { delete (globalThis as unknown as { DB?: D1 }).DB; sql.close(); } };
+  return {
+    sql,
+    db,
+    control,
+    close() {
+      delete (globalThis as unknown as { DB?: D1 }).DB;
+      try {
+        sql.close();
+      } finally {
+        if (instancePath) cleanupDbFile(instancePath);
+      }
+    },
+  };
 }
 
 export function insertTestOrder(sql: Database, code: string, options: {

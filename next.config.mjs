@@ -1,3 +1,8 @@
+import os from "node:os";
+
+const cpuCount = os.availableParallelism?.() ?? os.cpus().length;
+const buildCpus = cpuCount <= 2 ? Math.max(cpuCount, 1) : cpuCount - 1;
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   async headers() {
@@ -20,12 +25,39 @@ const nextConfig = {
       { protocol: "https", hostname: "picsum.photos" },
     ],
   },
-  webpack: (config, { dev }) => {
-    if (!dev) {
-      // Pages 25 MiB limit: disable webpack cache file system
-      config.cache = false;
-    }
-    return config;
+  typescript: {
+    tsconfigPath: "./tsconfig.build.json",
+    // CI runs `npx tsc --noEmit` right before `npm run build:pages`; allow
+    // skipping the duplicate type-check pass only when explicitly opted in.
+    ignoreBuildErrors: process.env.NEXT_SKIP_TYPECHECK === "1",
+  },
+  eslint: {
+    ignoreDuringBuilds: process.env.NEXT_SKIP_LINT === "1",
+  },
+  experimental: {
+    cpus: buildCpus,
+    parallelServerCompiles: true,
+    parallelServerBuildTraces: true,
+    webpackMemoryOptimizations: true,
+    optimizePackageImports: [
+      "@radix-ui/react-alert-dialog",
+      "@radix-ui/react-checkbox",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-label",
+      "@radix-ui/react-popover",
+      "@radix-ui/react-select",
+      "@radix-ui/react-separator",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-switch",
+      "@radix-ui/react-tabs",
+      "@radix-ui/react-tooltip",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+      "@dnd-kit/utilities",
+      "@tiptap/react",
+      "@tiptap/starter-kit",
+    ],
   },
 };
 

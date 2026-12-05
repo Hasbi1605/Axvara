@@ -38,9 +38,42 @@ export type AccountOrdersResponse = {
   };
 };
 
+const RP_FORMATTERS: Record<Locale, Intl.NumberFormat> = {
+  id: new Intl.NumberFormat("id-ID"),
+  en: new Intl.NumberFormat("en-US"),
+};
+const WIB_DT_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
+  id: new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }),
+  en: new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }),
+};
+const WIB_MONTH_YEAR_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
+  id: new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", month: "short", year: "numeric" }),
+  en: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", month: "short", year: "numeric" }),
+};
+const SHORT_DAY_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
+  id: new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", day: "2-digit", month: "short" }),
+  en: new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short" }),
+};
+
 export function formatRp(value: number, locale: Locale = "id"): string {
   const n = Number.isFinite(value) ? Math.round(value) : 0;
-  const abs = Math.abs(n).toLocaleString(locale === "en" ? "en-US" : "id-ID");
+  const abs = (locale === "en" ? RP_FORMATTERS.en : RP_FORMATTERS.id).format(Math.abs(n));
   return n < 0 ? `-Rp${abs}` : `Rp${abs}`;
 }
 
@@ -50,16 +83,7 @@ export function formatWibDateTime(raw: string | null | undefined, locale: Locale
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return String(raw);
   try {
-    const fmt = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "id-ID", {
-      timeZone: "Asia/Jakarta",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-    return `${fmt.format(date)} WIB`;
+    return `${(locale === "en" ? WIB_DT_FORMATTERS.en : WIB_DT_FORMATTERS.id).format(date)} WIB`;
   } catch {
     return `${raw} UTC`;
   }
@@ -71,11 +95,7 @@ export function formatWibMonthYear(raw: string | null | undefined, locale: Local
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return "";
   try {
-    return new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "id-ID", {
-      timeZone: "Asia/Jakarta",
-      month: "short",
-      year: "numeric",
-    }).format(date);
+    return (locale === "en" ? WIB_MONTH_YEAR_FORMATTERS.en : WIB_MONTH_YEAR_FORMATTERS.id).format(date);
   } catch {
     return "";
   }
@@ -85,11 +105,7 @@ export function formatShortDay(isoDay: string, locale: Locale = "id"): string {
   const date = new Date(`${isoDay}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return isoDay;
   try {
-    return new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "id-ID", {
-      timeZone: "UTC",
-      day: "2-digit",
-      month: "short",
-    }).format(date);
+    return (locale === "en" ? SHORT_DAY_FORMATTERS.en : SHORT_DAY_FORMATTERS.id).format(date);
   } catch {
     return isoDay;
   }

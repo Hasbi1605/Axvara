@@ -81,11 +81,15 @@ Setiap perubahan kode wajib memiliki cakupan test yang sesuai. Tambah atau
 perbarui test bila perilaku/kontrak berubah atau cakupan belum cukup; jangan
 mengubah assertion hanya supaya kode yang salah terlihat lulus.
 
-- Selama iterasi, jalankan test terkait setelah satu perubahan logis, misalnya `npx vitest run tests/nama.test.ts`; ini contoh path, ganti dengan test yang benar-benar ada.
-- Sebelum commit/push perubahan kode, jalankan seluruh suite `npx vitest run --run` pada tree akhir. Tidak perlu mengulang seluruh suite setiap edit kecil; ulangi bila ada perubahan kode setelah verifikasi akhir.
-- Jika memakai subagent, subagent menjalankan test fokus pada area tugasnya; agent utama menjalankan full suite pada kode final yang sudah terintegrasi, bukan setiap subagent selesai.
+- Selama iterasi, jalankan test terkait setelah satu perubahan logis: file target (`npx vitest run tests/nama.test.ts`), `npm run test:changed`, atau tier cepat (`npm run test:fast` untuk Node+D1 tanpa `.tsx`/`.workerd.`, `npm run test:ui`, `npm run test:workerd`), ditambah `npm run typecheck:build` (warm ~13 dtk) / `npm run typecheck`.
+- **Verifikasi berjenjang (hemat waktu di host ber-core rendah seperti OCI 2 vCPU):**
+  - Untuk perubahan kecil/terlokalisasi, test fokus area terdampak + `npm run test:changed` + `npm run typecheck` sudah memadai untuk loop lokal — tidak perlu menjalankan full suite 705 file atau `npm run build` di setiap edit kecil.
+  - Jalankan full suite lokal (`npx vitest run --run`) pada tree akhir untuk **perubahan lintas-area besar, refactor inti (db/auth/payments/checkout/config), atau persiapan batch rilis final** sebelum push.
+  - **Anti-kontensi CPU (host `≤2` vCPU):** hindari menjalankan full suite `vitest` atau `next build` secara paralel di dua sesi agent pada host yang sama; koordinasikan atau jalankan serial agar tidak saling mencekik CPU.
+  - **Build lokal:** jalankan `npm run build` / `npm run build:pages` hanya bila perubahan menyentuh konfigurasi/toolchain/routing/Pages atau persiapan rilis. Jika `npm run typecheck` dan `npm run lint` sudah lulus pada tree yang sama, boleh memakai `npm run build:fast` (`NEXT_SKIP_TYPECHECK=1 NEXT_SKIP_LINT=1`) untuk cek kompilasi cepat.
+- Jika memakai subagent, subagent menjalankan test fokus pada area tugasnya; agent utama menjalankan verifikasi terintegrasi (atau full suite bila masuk kriteria lintas-area/rilis) satu kali pada kode final, bukan setiap subagent selesai.
 - Gunakan kembali hasil verifikasi sukses yang terbukti masih berlaku untuk kode, test, dependency, konfigurasi dan environment yang sama; jangan mengulang hanya untuk mengganti reporter atau memperoleh output baru. Perubahan dokumentasi saja setelah suite lulus tidak mewajibkan pengulangan suite; bila mengubah input verifikasi, ulangi pemeriksaan yang terdampak.
-- Aturan penggunaan kembali hasil berlaku untuk verifikasi lokal; full suite CI tetap menjadi gerbang rilis dan tidak dilewati berdasarkan hasil lokal.
+- Aturan penggunaan kembali hasil dan verifikasi berjenjang berlaku untuk verifikasi lokal; full suite CI (`ci.yml`) tetap menjadi gerbang rilis wajib dan tidak pernah dilewati berdasarkan hasil lokal. Catat selalu cakupan verifikasi aktual dan batas bukti (mis. apakah full suite dijalankan lokal atau menunggu gerbang CI).
 - Jika ada test yang gagal akibat perubahan yang kamu buat, **perbaiki test tersebut di commit yang sama** — jangan push dengan test gagal.
 - Jika mengubah output/format fungsi (misal menghapus field, mengubah teks, rename identifier), cari semua test yang assert output lama: `grep -rn "string_lama" tests/`.
 - Jika mengubah nilai di `src/lib/site.ts` atau konstanta global lain, cari semua test yang hardcode nilai lama.
@@ -140,7 +144,7 @@ pemeriksaan yang tidak relevan boleh `N/A` dengan alasan.
 | UI/CSS/komponen web | Test terkait, route dev beserta aset CSS/JS, inspeksi desktop/mobile dan interaksi yang berubah di browser nyata. Periksa keyboard/fokus, overflow serta loading/error/empty state yang relevan. |
 | Flow checkout/admin atau autentikasi | Test handler/integrasi untuk proof, state, error dan retry yang terpengaruh; uji interaksi browser bila flow web berubah. Gunakan fixture, bukan transaksi produksi. |
 | API/DB/cron/bot/supplier tanpa perubahan web | Test logika/kontrak/integrasi yang terpengaruh; cek runtime workerd bila memakai fitur D1/Workers. Tidak wajib screenshot homepage atau browser. |
-| Konfigurasi aplikasi/toolchain/routing besar atau persiapan rilis | Validasi konfigurasi/type-check dan build yang sesuai target (`npm run build` atau `npm run build:pages`); dev server bukan pengganti bukti kompatibilitas Pages/workerd. |
+| Konfigurasi aplikasi/toolchain/routing besar atau persiapan rilis | Validasi konfigurasi/type-check (`npm run typecheck` / `typecheck:build`) dan build yang sesuai target (`npm run build`, `npm run build:fast` bila typecheck+lint sudah lulus, atau `npm run build:pages`); dev server bukan pengganti bukti kompatibilitas Pages/workerd. |
 
 ### Browser dan batas bukti
 - Tidak ada kewajiban memakai Obscura. Browser nyata seperti Chromium melalui

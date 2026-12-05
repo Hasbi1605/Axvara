@@ -6,13 +6,15 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const RUPIAH_FORMATTER = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
 export function formatRupiah(n: number): string {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(n);
+  return RUPIAH_FORMATTER.format(n);
 }
 
 /** Zona waktu operasional toko — sama dengan REVENUE_TZ_OFFSET (+7) di server. */
@@ -69,13 +71,40 @@ export function deriveNameFromEmail(email: string): string {
  * Mengembalikan `null` bila nilai kosong/tidak terbaca supaya tiap pemanggil
  * memilih fallback-nya sendiri ("—", nilai mentah, "Belum disimpan").
  */
+const DEFAULT_WIB_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
+const DEFAULT_WIB_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  ...DEFAULT_WIB_DATE_TIME_OPTIONS,
+  timeZone: WIB_TIME_ZONE,
+});
+const WIB_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
+
+function getWibDateTimeFormatter(options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  if (!options || options === DEFAULT_WIB_DATE_TIME_OPTIONS) {
+    return DEFAULT_WIB_DATE_TIME_FORMATTER;
+  }
+  const key = JSON.stringify(
+    Object.keys(options)
+      .sort()
+      .map((k) => [k, options[k as keyof Intl.DateTimeFormatOptions]]),
+  );
+  let formatter = WIB_FORMATTER_CACHE.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("id-ID", { ...options, timeZone: WIB_TIME_ZONE });
+    if (WIB_FORMATTER_CACHE.size < 32) WIB_FORMATTER_CACHE.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function formatWibDateTime(
   value: unknown,
-  options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" },
+  options: Intl.DateTimeFormatOptions = DEFAULT_WIB_DATE_TIME_OPTIONS,
 ): string | null {
   const parsed = parseExpiry(value);
   if (parsed === null) return null;
-  return new Intl.DateTimeFormat("id-ID", { ...options, timeZone: WIB_TIME_ZONE }).format(parsed);
+  return getWibDateTimeFormatter(options).format(parsed);
 }
 
 // BUG-05 fix: re-export dari security.ts (crypto-safe, 8 hex) — jangan duplikasi weak version

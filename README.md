@@ -25,10 +25,13 @@ bukan untuk menguji integrasi produksi. Jika tugas memerlukan konfigurasi
 lokal, gunakan [`.env.example`](.env.example) sebagai referensi dan jangan
 commit `.env.local` atau kredensial.
 
-Untuk menjalankan tes aplikasi secara lokal:
+Untuk menjalankan tes dan pemeriksaan lokal:
 
 ```bash
-npm test
+npm test                 # seluruh suite
+npm run test:changed     # hanya tes terdampak git diff
+npm run test:fast        # Node+D1 cepat (tanpa .tsx/.workerd.)
+npm run typecheck:build  # cek TypeScript khusus kode build
 ```
 
 Lihat [aturan verifikasi](AGENTS.md#verifikasi-wajib-berdasarkan-dampak-perubahan)

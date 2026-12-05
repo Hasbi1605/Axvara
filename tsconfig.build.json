@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./.next/cache/tsconfig.build.tsbuildinfo"
+  },
+  "exclude": [
+    "node_modules",
+    "gateway",
+    "tg-userbot",
+    "tests",
+    "mcp-worker",
+    "temp-mail",
+    "2fa",
+    "scripts"
+  ]
+}
