@@ -504,7 +504,11 @@ function CryptoPanel({ options, shared, open }: { options: CryptoOption[]; share
   const selectedOption = options.find((option) => option.id === selectedId) ?? null;
   const selectedKey = selectedOption ? selectedOption.label.trim().toUpperCase() : null;
 
-  useEffect(() => { if (!open) setExpanded(null); }, [open]);
+  const singleMultiKey = entries.length === 1 && entries[0].multi && entries[0].anyAvailable ? entries[0].key : null;
+  useEffect(() => {
+    if (!open) setExpanded(null);
+    else if (singleMultiKey) setExpanded((current) => current ?? singleMultiKey);
+  }, [open, singleMultiKey]);
   // Pilihan dipulihkan pada simbol multi-jaringan: perluas simbol itu agar pilihan tidak tersembunyi.
   const selectedEntry = entries.find((entry) => entry.key === selectedKey) ?? null;
   const restoreKey = selectedEntry?.multi ? selectedEntry.key : null;

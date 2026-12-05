@@ -239,7 +239,7 @@ describe("app logos and stripping", () => {
     const qris = offer.inline_keyboard.flat().find((b) => b.text.includes("QRIS"));
     expect(qris).toMatchObject({ text: "QRIS · Rp20.000", icon_custom_emoji_id: "6339136888674192137" });
     const coins = cryptoCoinKeyboard({ nonce: "n", methods });
-    expect(coins?.inline_keyboard[0][0]).toMatchObject({ text: "USDT", icon_custom_emoji_id: "5413589900450625318" });
+    expect(coins?.inline_keyboard[0][0]).toMatchObject({ text: "USDT · BSC", icon_custom_emoji_id: "5413589900450625318" });
     vi.stubEnv("TELEGRAM_CUSTOM_EMOJI", "off");
     expect(brandIcon("instagram")).toEqual({});
   });

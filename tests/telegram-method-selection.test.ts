@@ -257,7 +257,7 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(rows[2][0].text).toBe("📱 QRIS · Rp20.000");
       expect(rows[2][0].callback_data).toMatch(/^pm:[0-9a-f]{16}:0$/);
       expect(rows.flat().some((b) => /^BTC/.test(b.text))).toBe(false);
-      expect(message.text).toContain("Crypto: USDT, BTC, ETH, etc.");
+      expect(message.text).toContain("Crypto: USDT (BEP20, Polygon, TRC20, TON).");
       expect(message.text).toContain("QRIS: Indonesian e-wallets &amp; m-banking.");
       expect(message.text).not.toContain("• USDT");
       expect(message.text).not.toContain("• QRIS");
@@ -265,7 +265,7 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(message.text).not.toMatch(/fee unknown|Provider fee/i);
       const frozen = parsePayq1State(String(userState().pending_action))!;
       expect(frozen.methods.filter((m) => m.kind === "crypto").map((m) => m.id)).toEqual([
-        "nowpayments:btc", "nowpayments:eth", "nowpayments:trx", "nowpayments:usdtbsc", "nowpayments:usdttrc20",
+        "nowpayments:usdtbsc", "nowpayments:usdtmatic", "nowpayments:usdttrc20", "nowpayments:usdtton",
       ]);
 
       // ID locale: QRIS first, then Crypto with comma decimal.
@@ -280,7 +280,7 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(idRows[2][0].text).toBe("🪙 Crypto · 2,61 USDT");
       expect(idRows[2][0].callback_data).toMatch(/^pmc:[0-9a-f]{16}$/);
       expect(idMsg.text).toContain("QRIS: semua e-wallet &amp; m-banking.");
-      expect(idMsg.text).toContain("Crypto: USDT, BTC, ETH, dll.");
+      expect(idMsg.text).toContain("Crypto: USDT (BEP20, Polygon, TRC20, TON).");
       expect(idMsg.text).not.toContain("• QRIS");
       expect(idMsg.text).not.toContain("• USDT");
       expect(idMsg.text.indexOf("QRIS:")).toBeLessThan(idMsg.text.indexOf("Crypto:"));
@@ -301,7 +301,7 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(enRows[2][0].text).toBe("📱 QRIS · Rp20.000");
       expect(enMsg.text).toContain("💳 <b>Choose payment</b>");
       expect(enMsg.text).toContain("Product : Fixture · Variant 1 ×2");
-      expect(enMsg.text).toContain("Crypto: USDT, BTC, ETH, etc.");
+      expect(enMsg.text).toContain("Crypto: USDT (BEP20, Polygon, TRC20, TON).");
       expect(enMsg.text).toContain("QRIS: Indonesian e-wallets &amp; m-banking.");
 
       fx.sql.prepare("UPDATE telegram_users SET locale='id', pending_action=NULL WHERE user_id=?").run(String(buyer.id));
@@ -314,10 +314,10 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(idMsg.text).toContain("💳 <b>Pilih pembayaran</b>");
       expect(idMsg.text).toContain("Produk : Fixture · Variant 1 ×2");
       expect(idMsg.text).toContain("QRIS: semua e-wallet &amp; m-banking.");
-      expect(idMsg.text).toContain("Crypto: USDT, BTC, ETH, dll.");
+      expect(idMsg.text).toContain("Crypto: USDT (BEP20, Polygon, TRC20, TON).");
     });
 
-    it("opens one button per coin, keeps frozen network callbacks, and supports Back on both steps", async () => {
+    it("opens USDT networks directly, keeps frozen network callbacks + legacy :USDT callback, and supports Back", async () => {
       await enableCrypto();
       await seedCartUser();
       await click(await singlePmentry());
@@ -325,26 +325,27 @@ describe("TG R1 frozen method selection (local only)", () => {
       const rawBefore = String(userState().pending_action);
       await click(`pmc:${frozen.nonce}`);
       const rows = rowsOf(lastMessage());
-      expect(rows.map((row) => row.map((b) => b.text))).toEqual([["💵 USDT"], ["🟠 BTC"], ["🔷 ETH"], ["🔴 TRX"], ["◀️ Back"]]);
+      expect(rows.map((row) => row.map((b) => b.text))).toEqual([
+        ["USDT · BSC"], ["USDT · MATIC"], ["USDT · TRX"], ["USDT · TON"], ["◀️ Back"],
+      ]);
       const callbacks = rows.flat().flatMap((b) => (b.callback_data ? [b.callback_data] : []));
       expect(callbacks.every((d) => Buffer.byteLength(d, "utf8") <= 64)).toBe(true);
       expect(callbacks.at(-1)).toBe(`pmb:${frozen.nonce}`);
       expect(parsePayq1CryptoCallback(callbacks.at(-1)!)).toEqual({ kind: "back", nonce: frozen.nonce });
       expect(parsePayq1CryptoCallback(`pmc:${frozen.nonce}`)).toEqual({ kind: "open", nonce: frozen.nonce });
-      expect(rows[1][0].callback_data).toBe(`pm:${frozen.nonce}:${frozen.methods.findIndex((m) => m.id === "nowpayments:btc")}`);
-      expect(lastText()).toContain("🪙 <b>Choose a coin</b>");
+      expect(rows[1][0].callback_data).toBe(`pm:${frozen.nonce}:${frozen.methods.findIndex((m) => m.id === "nowpayments:usdtmatic")}`);
+      expect(lastText()).toContain("🪙 <b>USDT</b> · choose a network");
       expect(lastText()).toMatch(/Total : <b>\d\.\d{2}–\d\.\d{2} USD<\/b> \(service fee included\)/);
       expect(String(userState().pending_action)).toBe(rawBefore); // opening the menu mutates nothing
-      await click(rows[0][0].callback_data!);
+      // Legacy pmc:<nonce>:USDT callback stays compatible for already-rendered keyboards.
+      await click(`pmc:${frozen.nonce}:USDT`);
       expect(lastText()).toBe("🪙 <b>USDT</b> · choose a network");
       const networks = rowsOf(lastMessage()).flat();
-      expect(networks.map(b => b.text)).toEqual(["USDT · BSC", "USDT · TRX", "◀️ Back"]);
+      expect(networks.map(b => b.text)).toEqual(["USDT · BSC", "USDT · MATIC", "USDT · TRX", "USDT · TON", "◀️ Back"]);
       expect(networks.map(b => b.callback_data)).toEqual([
-        ...["usdtbsc", "usdttrc20"].map(ticker => `pm:${frozen.nonce}:${frozen.methods.findIndex(m => m.pay_currency === ticker)}`),
+        ...["usdtbsc", "usdtmatic", "usdttrc20", "usdtton"].map(ticker => `pm:${frozen.nonce}:${frozen.methods.findIndex(m => m.pay_currency === ticker)}`),
         `pmc:${frozen.nonce}`,
       ]);
-      await click(networks[2].callback_data!);
-      expect(lastText()).toContain("Choose a coin");
       // Back returns to the main methods screen.
       await click(`pmb:${frozen.nonce}`);
       expect(lastText()).toContain("Choose payment");
@@ -352,15 +353,15 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(String(userState().pending_action)).toBe(rawBefore);
     });
 
-    it("a coin tap behaves exactly like selecting a method: sel = that coin, Continue offered, no order/provider call", async () => {
+    it("a network tap behaves exactly like selecting a method: sel = that network, Continue offered, no order/provider call", async () => {
       await enableCrypto();
       await seedCartUser();
       await click(await singlePmentry());
       const frozen = parsePayq1State(String(userState().pending_action))!;
       await click(`pmc:${frozen.nonce}`);
-      const btc = rowsOf(lastMessage()).flat().find(button => button.text === "🟠 BTC")!;
-      await click(btc.callback_data!);
-      expect(parsePayq1State(String(userState().pending_action))!.sel).toBe("nowpayments:btc");
+      const matic = rowsOf(lastMessage()).flat().find(button => button.text === "USDT · MATIC")!;
+      await click(matic.callback_data!);
+      expect(parsePayq1State(String(userState().pending_action))!.sel).toBe("nowpayments:usdtmatic");
       expect(lastCallbacks()).toContain(`pgo:${frozen.nonce}`);
       expect(fx.sql.prepare("SELECT COUNT(*) n FROM orders").get()?.n).toBe(0);
       expect(vi.mocked(fetch)).not.toHaveBeenCalled();
@@ -386,28 +387,28 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(String(userState().pending_action)).toBe(expired);
     });
 
-    it("no AXVARA floor: a US$1.35 single order still shows coins whose provider minimum allows it; BTC is omitted", async () => {
+    it("no AXVARA floor: a US$1.35 single order still shows networks whose provider minimum allows it; TRC20 is omitted", async () => {
       await enableCrypto();
       vi.stubEnv("USD_IDR_RATE", "16000"); // 20000 IDR -> base 125 + biaya per koin (usdtbsc 10) = total 135
       await seedCartUser();
       await click(await singlePmentry());
       const state = parsePayq1State(String(userState().pending_action))!;
       const ids = state.methods.filter((m) => m.kind === "crypto").map((m) => m.id);
-      expect(ids).toEqual(["nowpayments:eth", "nowpayments:trx", "nowpayments:usdtbsc", "nowpayments:usdttrc20"]);
-      expect(ids).not.toContain("nowpayments:btc"); // ceil(1.95 x 1.15) = 2.25 > 1.47 (btc total)
+      expect(ids).toEqual(["nowpayments:usdtbsc", "nowpayments:usdtmatic", "nowpayments:usdtton"]);
+      expect(ids).not.toContain("nowpayments:usdttrc20"); // ceil(1.95 x 1.15) = 2.25 > 1.47 (trc20 total)
       expect(rowsOf(lastMessage()).flat().some((b) => b.text.startsWith("🪙 Crypto"))).toBe(true);
     });
 
-    it("per-coin minimum buffer: a coin whose provider minimum x1.15 exceeds its total is omitted, others stay", async () => {
-      await enableCrypto([{ ticker: "btc", min_usd_text: "2.40" }, { ticker: "eth", min_usd_text: "2.20" }, { ticker: "usdtbsc", min_usd_text: "0.08" }]);
+    it("per-coin minimum buffer: a network whose provider minimum x1.15 exceeds its total is omitted, others stay", async () => {
+      await enableCrypto([{ ticker: "usdttrc20", min_usd_text: "2.40" }, { ticker: "usdtmatic", min_usd_text: "2.20" }, { ticker: "usdtbsc", min_usd_text: "0.08" }]);
       await seedCartUser();
       await click(await singlePmentry());
-      // btc total 273 vs needs ceil(2.40*1.15)=276 -> omitted; eth total 270 vs needs ceil(2.53)=253 -> kept
+      // usdttrc20 total 273 vs needs ceil(2.40*1.15)=276 -> omitted; usdtmatic total 273 vs needs ceil(2.53)=253 -> kept
       const ids = parsePayq1State(String(userState().pending_action))!.methods.filter((m) => m.kind === "crypto").map((m) => m.id);
-      expect(ids).toEqual(["nowpayments:eth", "nowpayments:usdtbsc"]);
+      expect(ids).toEqual(["nowpayments:usdtbsc", "nowpayments:usdtmatic"]);
     });
 
-    it("full 28-coin catalog fits the frozen state, indexes stay two digits and every callback is <= 64 bytes", async () => {
+    it("full 4-network USDT catalog (and single-network fallback) fit the frozen state with <= 64-byte callbacks", async () => {
       const { CRYPTO_ASSETS } = await import("@/lib/payments/crypto-assets");
       await enableCrypto(CRYPTO_ASSETS.map((asset) => ({ ticker: asset.ticker, min_usd_text: "0.08" })));
       await seedCartUser();
@@ -416,27 +417,25 @@ describe("TG R1 frozen method selection (local only)", () => {
       expect(raw.startsWith("payq1:")).toBe(true);
       const state = parsePayq1State(raw)!;
       expect(state).not.toBeNull();
-      expect(state.methods.filter((m) => m.kind === "crypto")).toHaveLength(28);
-      const readButtons = async (data: string) => {
-        await click(data);
-        const rows = rowsOf(lastMessage());
-        expect(rows.every(row => row.length === 1)).toBe(true);
-        expect(rows.flat().every(b => Buffer.byteLength(b.callback_data ?? "", "utf8") <= 64)).toBe(true);
-        return rows.flat();
-      };
-      const main = await readButtons(`pmc:${state.nonce}`);
-      expect(main.map(b => b.text)).toEqual(["💵 USDT", "🔵 USDC", "🟠 BTC", "🔷 ETH", "🟡 BNB", "🔴 TRX", "💎 TON", "⚪ LTC", "➕ Others", "◀️ Back"]);
-      const others = await readButtons(main[8].callback_data!);
-      expect(others.map(b => b.text)).toEqual(["DAI", "PYUSD", "FDUSD", "USDP", "◀️ Back"]);
-      const networkPages = [];
-      for (const button of [main[0], main[1], others[2]]) networkPages.push(...await readButtons(button.callback_data!));
-      expect(networkPages).toEqual(expect.arrayContaining([
-        expect.objectContaining({ text: "USDT · TON" }),
-        expect.objectContaining({ text: "◀️ Back", callback_data: others[2].callback_data!.replace(/FDUSD$/, "others") }),
-      ]));
-      const leaves = [...main, ...others, ...networkPages].filter(b => b.callback_data?.startsWith("pm:"));
+      expect(state.methods.filter((m) => m.kind === "crypto")).toHaveLength(4);
+      await click(`pmc:${state.nonce}`);
+      const rows = rowsOf(lastMessage());
+      expect(rows.every(row => row.length === 1)).toBe(true);
+      const buttons = rows.flat();
+      expect(buttons.every(b => Buffer.byteLength(b.callback_data ?? "", "utf8") <= 64)).toBe(true);
+      expect(buttons.map(b => b.text)).toEqual(["USDT · BSC", "USDT · MATIC", "USDT · TRX", "USDT · TON", "◀️ Back"]);
+      const leaves = buttons.filter(b => b.callback_data?.startsWith("pm:"));
       expect(leaves.map(b => b.callback_data).sort()).toEqual(state.methods.flatMap((m, i) => m.kind === "crypto" ? [`pm:${state.nonce}:${i}`] : []).sort());
       expect(String(userState().pending_action)).toBe(raw);
+
+      // Even when only 1 USDT network passes minimum (e.g. tiny order), network label is still explicit.
+      await enableCrypto([{ ticker: "usdtbsc", min_usd_text: "0.08" }]);
+      fx.sql.prepare("UPDATE telegram_users SET pending_action=NULL WHERE user_id=?").run(String(buyer.id));
+      await click(await singlePmentry());
+      const singleState = parsePayq1State(String(userState().pending_action))!;
+      await click(`pmc:${singleState.nonce}`);
+      expect(rowsOf(lastMessage()).flat().map(b => b.text)).toEqual(["USDT · BSC", "◀️ Back"]);
+      expect(lastText()).toContain("🪙 <b>USDT</b> · choose a network");
     });
   });
 

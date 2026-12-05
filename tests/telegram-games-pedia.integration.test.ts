@@ -499,10 +499,12 @@ describe("Native Telegram AXVARA Games end-to-end", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = String(url);
       if (target.includes("/min-amount")) {
-        return Response.json({ min_amount: "0.0001", fiat_equivalent: "0.08", currency_from: "eth", currency_to: "usdtbsc" });
+        const q = new URL(target).searchParams;
+        return Response.json({ min_amount: "0.0001", fiat_equivalent: "0.08", currency_from: q.get("currency_from"), currency_to: q.get("currency_to") });
       }
       if (target.includes("/estimate")) {
-        return Response.json({ estimated_amount: "0.005", currency_from: "usd", currency_to: "eth" });
+        const q = new URL(target).searchParams;
+        return Response.json({ estimated_amount: "0.005", currency_from: q.get("currency_from"), currency_to: q.get("currency_to") });
       }
       if (init?.method === "POST" || target.includes("/payment")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;

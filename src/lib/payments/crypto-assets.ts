@@ -1,13 +1,21 @@
-// Katalog koin crypto yang BOLEH pernah ditawarkan AXVARA (LOCAL ONLY).
+// Katalog koin crypto yang BOLEH pernah ditawarkan AXVARA.
 // Sumber kebenaran tunggal: koin di luar peta ini tidak pernah tampil walau
 // diaktifkan di dashboard NOWPayments. Daftar aktif/minimum realtime berasal
 // dari snapshot D1 (market-snapshot.ts), bukan dari file ini.
 //
+// Keputusan owner 5 Desember 2026:
+//   NOWPayments dipangkas khusus stablecoin USDT pada 4 jaringan pilihan
+//   (BNB Smart Chain BEP20, Polygon, Tron TRC20, TON) agar menu ringkas,
+//   refresh snapshot bebas 429, dan menghindari salah ketik 8 desimal pada
+//   koin volatil bernilai tinggi (kasus AXP-20261205-9213A13F BNB 0,0011 vs 0,00110028).
+//   Invoice lama di D1 (BTC/ETH/BNB/TRX/USDC/dll.) tetap aman dibaca/direkonsiliasi
+//   lewat fallback ticker pada read path (payment-view.ts) & nowpayments.ts.
+//
 // Sengaja DIKECUALIKAN:
 //   btclightning — alamat bayar berupa invoice sekali pakai (kompatibilitas wallet).
 //   usddtrc20, tusdtrc20 — riwayat de-peg; owner menyarankan dinonaktifkan.
+//   Koin volatil (btc, eth, bnbbsc, trx, ltc, ton) & stablecoin non-USDT (usdc*, dai, pyusd, fdusd, usdp).
 //   Semua aset yang butuh memo / extra id (tidak ada di daftar kurasi ini).
-// `logo`: berkas SVG ditambahkan tugas UI berikutnya (jangan diunduh di sini).
 
 export type CryptoAssetGroup = "popular" | "stable";
 
@@ -24,38 +32,13 @@ export type CryptoAsset = {
 
 type Seed = [ticker: string, symbol: string, name: string, network: string, networkLabel: string];
 
-const POPULAR: Seed[] = [
-  ["btc", "BTC", "Bitcoin", "btc", "Bitcoin"],
-  ["eth", "ETH", "Ethereum", "eth", "Ethereum"],
-  ["bnbbsc", "BNB", "BNB", "bsc", "BNB Smart Chain"],
-  ["trx", "TRX", "TRON", "trx", "Tron"],
-  ["ltc", "LTC", "Litecoin", "ltc", "Litecoin"],
-  ["ton", "TON", "Toncoin", "ton", "TON"],
-];
+const POPULAR: Seed[] = [];
 
 const STABLE: Seed[] = [
   ["usdtbsc", "USDT", "Tether USD", "bsc", "BNB Smart Chain"],
-  ["usdttrc20", "USDT", "Tether USD", "trx", "Tron (TRC20)"],
-  ["usdterc20", "USDT", "Tether USD", "eth", "Ethereum (ERC20)"],
   ["usdtmatic", "USDT", "Tether USD", "matic", "Polygon"],
-  ["usdtarb", "USDT", "Tether USD", "arbitrum", "Arbitrum One"],
-  ["usdtop", "USDT", "Tether USD", "op", "Optimism"],
+  ["usdttrc20", "USDT", "Tether USD", "trx", "Tron (TRC20)"],
   ["usdtton", "USDT", "Tether USD", "ton", "TON"],
-  ["usdtarc20", "USDT", "Tether USD", "avaxc", "Avalanche C-Chain"],
-  ["usdtcelo", "USDT", "Tether USD", "celo", "Celo"],
-  ["usdc", "USDC", "USD Coin", "eth", "Ethereum (ERC20)"],
-  ["usdcbsc", "USDC", "USD Coin", "bsc", "BNB Smart Chain"],
-  ["usdcsol", "USDC", "USD Coin", "sol", "Solana"],
-  ["usdcmatic", "USDC", "USD Coin", "matic", "Polygon"],
-  ["usdcarb", "USDC", "USD Coin", "arbitrum", "Arbitrum One"],
-  ["usdcop", "USDC", "USD Coin", "op", "Optimism"],
-  ["usdcarc20", "USDC", "USD Coin", "avaxc", "Avalanche C-Chain"],
-  ["usdcalgo", "USDC", "USD Coin", "algo", "Algorand"],
-  ["daiarb", "DAI", "Dai", "arbitrum", "Arbitrum One"],
-  ["pyusd", "PYUSD", "PayPal USD", "eth", "Ethereum (ERC20)"],
-  ["fdusdbsc", "FDUSD", "First Digital USD", "bsc", "BNB Smart Chain"],
-  ["fdusderc20", "FDUSD", "First Digital USD", "eth", "Ethereum (ERC20)"],
-  ["usdp", "USDP", "Pax Dollar", "eth", "Ethereum (ERC20)"],
 ];
 
 function build(seeds: Seed[], group: CryptoAssetGroup, startOrder: number): CryptoAsset[] {

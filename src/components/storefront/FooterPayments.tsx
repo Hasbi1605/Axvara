@@ -19,7 +19,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: { id: string; en: string }; log
     { name: "Mandiri", src: "/payments/mandiri.svg" }, { name: "Permata", src: "/payments/permata.svg" },
   ] },
   { id: "crypto", label: { id: "Crypto", en: "Crypto" }, logos: [
-    { name: "USDT", src: "/payments/usdt.png" }, { name: "Bitcoin", src: "/payments/coins/btc.svg" }, { name: "Ethereum", src: "/payments/coins/eth.svg" },
+    { name: "USDT", src: "/payments/usdt.png" },
   ] },
 ];
 

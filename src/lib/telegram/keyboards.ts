@@ -1326,7 +1326,12 @@ export function cryptoCoinKeyboard(
   const forSymbol = (symbol: string) => coins.filter(({ asset }) => asset.symbol === symbol);
   const rows: InlineKeyboardButton[][] = [];
   let back = cb.payCryptoBack(state.nonce);
-  if (!page || page === "others") {
+  if (!page && symbols.length === 1 && (forSymbol(symbols[0]).length >= 2 || forSymbol(symbols[0])[0].asset.network.toUpperCase() !== symbols[0].toUpperCase())) {
+    // Satu simbol berjaringan (USDT): langsung tampilkan pilihan jaringan tanpa layar perantara.
+    for (const { asset, index } of forSymbol(symbols[0])) {
+      rows.push([{ text: `${asset.symbol} · ${asset.network.toUpperCase()}`, callback_data: select(index), ...brandIcon(asset.symbol) }]);
+    }
+  } else if (!page || page === "others") {
     if (page && !others.length) return null;
     const list = page ? others : [...CRYPTO_COIN_EMOJI.keys()].filter(symbol => symbols.includes(symbol));
     for (const symbol of list) {

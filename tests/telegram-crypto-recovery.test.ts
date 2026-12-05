@@ -197,28 +197,28 @@ describe("TG R2-A crypto creation + saved recovery (local only)", () => {
     expect(fx.sql.prepare("SELECT stock FROM product_variants WHERE id=1").get()?.stock).toBe(98);
   });
 
-  it("non-USDT coin (BTC) chosen from the coin sub-keyboard: one order + one POST with floating/merchant-fee body, BTC/Bitcoin copy", async () => {
+  it("non-BSC USDT network (Polygon) chosen from the network menu: one order + one POST with floating/merchant-fee body, USDT/Polygon copy", async () => {
     const fetchMock = nowpaymentsFetchImpl();
-    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "btc" });
-    expect(frozen.sel).toBe("nowpayments:btc");
+    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "usdtmatic" });
+    expect(frozen.sel).toBe("nowpayments:usdtmatic");
     await click(`pgo:${frozen.nonce}`);
     const posts = postsOf(fetchMock);
     expect(posts).toHaveLength(1);
     expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toMatchObject({
-      pay_currency: "btc", price_amount: "2.61", price_currency: "usd", is_fixed_rate: false, is_fee_paid_by_user: false,
+      pay_currency: "usdtmatic", price_amount: "2.61", price_currency: "usd", is_fixed_rate: false, is_fee_paid_by_user: false,
     });
     const code = String((lastText().match(/AXV-\d{8}-[A-Z0-9]{8}/) ?? [])[0] ?? "");
-    expect(fx.sql.prepare("SELECT payment_method FROM orders WHERE code=?").get(code)?.payment_method).toBe("nowpayments:btc");
+    expect(fx.sql.prepare("SELECT payment_method FROM orders WHERE code=?").get(code)?.payment_method).toBe("nowpayments:usdtmatic");
     expect(fx.sql.prepare("SELECT pay_currency,pay_network,fee_paid_by_user,fixed_rate,price_amount_text FROM payment_transactions WHERE order_code=?").get(code))
-      .toMatchObject({ pay_currency: "btc", pay_network: "btc", fee_paid_by_user: 0, fixed_rate: 0, price_amount_text: "2.61" });
-    expect(lastText()).toContain("Send exactly <b>1.25 BTC</b> on the <b>Bitcoin</b> network only.");
-    expect(lastText()).not.toMatch(/USDT|QRIS/);
+      .toMatchObject({ pay_currency: "usdtmatic", pay_network: "matic", fee_paid_by_user: 0, fixed_rate: 0, price_amount_text: "2.61" });
+    expect(lastText()).toContain("Send exactly <b>1.25 USDT</b> on the <b>Polygon</b> network only.");
+    expect(lastText()).not.toMatch(/BNB Smart Chain|QRIS/);
   });
 
   it("coin disabled in the dashboard between freeze and confirm: no order, no POST, honest 'choose another method'", async () => {
     const fetchMock = nowpaymentsFetchImpl();
-    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "btc" });
-    seedCryptoMarket(fx.sql, { fx: false, coins: [{ ticker: "usdtbsc", min_usd_text: "0.08" }] }); // btc gone from the fresh snapshot
+    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "usdtmatic" });
+    seedCryptoMarket(fx.sql, { fx: false, coins: [{ ticker: "usdtbsc", min_usd_text: "0.08" }] }); // usdtmatic gone from the fresh snapshot
     await click(`pgo:${frozen.nonce}`);
     expect(fx.sql.prepare("SELECT COUNT(*) n FROM orders").get()?.n).toBe(0);
     expect(postsOf(fetchMock)).toHaveLength(0);
@@ -227,8 +227,8 @@ describe("TG R2-A crypto creation + saved recovery (local only)", () => {
 
   it("provider minimum rose above the frozen total between freeze and confirm: refused without an order", async () => {
     const fetchMock = nowpaymentsFetchImpl();
-    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "btc" });
-    seedCryptoMarket(fx.sql, { fx: false, coins: [{ ticker: "btc", min_usd_text: "2.30" }] }); // needs ceil(2.65)=265 > frozen total 261
+    const frozen = await offerWithCrypto({ nowFetch: fetchMock, ticker: "usdtmatic" });
+    seedCryptoMarket(fx.sql, { fx: false, coins: [{ ticker: "usdtmatic", min_usd_text: "2.30" }] }); // needs ceil(2.65)=265 > frozen total 261
     await click(`pgo:${frozen.nonce}`);
     expect(fx.sql.prepare("SELECT COUNT(*) n FROM orders").get()?.n).toBe(0);
     expect(postsOf(fetchMock)).toHaveLength(0);

@@ -220,7 +220,7 @@ describe("TG R2 gateway create + consent (local only)", () => {
     const singleEntry = await singlePmentry();
     await click(singleEntry);
     const frozen = parsePayq1State(userRaw())!;
-    const index = frozen.methods.findIndex((m) => m.id === "nowpayments:btc");
+    const index = frozen.methods.findIndex((m) => m.id === "nowpayments:usdtmatic");
     expect(index).toBeGreaterThanOrEqual(0);
     await click(`pm:${frozen.nonce}:${index}`);
     await click(`pgo:${frozen.nonce}`);

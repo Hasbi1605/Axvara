@@ -53,7 +53,7 @@ function mockProvider(over: {
       }
       if (url.endsWith("/merchant/coins")) {
         if (over.merchant === "fail") return new Response("no", { status: 500 });
-        return Response.json({ selectedCurrencies: (over.merchant ?? ["BTC", "USDTBSC", "TRX"]).map((t) => t.toUpperCase()) });
+        return Response.json({ selectedCurrencies: (over.merchant ?? ["USDTBSC", "USDTMATIC", "USDTTRC20"]).map((t) => t.toUpperCase()) });
       }
       if (url.includes("/min-amount?")) {
         const u = new URL(url);
@@ -62,7 +62,7 @@ function mockProvider(over: {
         if (fail === "http") return new Response("no", { status: 500 });
         if (fail === "garbage") return new Response("<html>", { status: 200 });
         return Response.json({ currency_from: t, currency_to: u.searchParams.get("currency_to"), min_amount: 0.0001,
-          ...(over.minNoFiat ? {} : { fiat_equivalent: t === "btc" ? 1.95 : 0.08 }) });
+          ...(over.minNoFiat ? {} : { fiat_equivalent: t === "usdttrc20" ? 1.95 : 0.08 }) });
       }
       throw new Error(`unexpected network ${url}`);
     } finally { inflight--; }
@@ -115,15 +115,19 @@ describe("isRateWithin / create-time 2% tolerance", () => {
 });
 
 describe("crypto asset catalog", () => {
-  it("contains exactly the curated 28 coins and excludes the disabled ones", () => {
-    expect(CRYPTO_ASSETS).toHaveLength(28);
-    expect(new Set(CRYPTO_ASSETS.map((a) => a.ticker)).size).toBe(28);
-    for (const excluded of ["btclightning", "usddtrc20", "tusdtrc20"]) expect(isCuratedCryptoTicker(excluded)).toBe(false);
+  it("contains exactly the 4 curated USDT networks and excludes retired/disabled coins", () => {
+    expect(CRYPTO_ASSETS).toHaveLength(4);
+    expect(new Set(CRYPTO_ASSETS.map((a) => a.ticker)).size).toBe(4);
+    for (const excluded of ["btc", "eth", "bnbbsc", "trx", "ton", "usdcsol", "btclightning", "usddtrc20", "tusdtrc20"]) {
+      expect(isCuratedCryptoTicker(excluded)).toBe(false);
+    }
     expect(getCryptoAsset("USDTBSC")).toMatchObject({ symbol: "USDT", network: "bsc", networkLabel: "BNB Smart Chain", group: "stable", logo: "/payments/coins/usdtbsc.svg" });
-    expect(getCryptoAsset("bnbbsc")).toMatchObject({ symbol: "BNB", group: "popular" });
+    expect(getCryptoAsset("usdtmatic")).toMatchObject({ symbol: "USDT", network: "matic", networkLabel: "Polygon", group: "stable", logo: "/payments/coins/usdtmatic.svg" });
+    expect(getCryptoAsset("usdttrc20")).toMatchObject({ symbol: "USDT", network: "trx", networkLabel: "Tron (TRC20)", group: "stable", logo: "/payments/coins/usdttrc20.svg" });
+    expect(getCryptoAsset("usdtton")).toMatchObject({ symbol: "USDT", network: "ton", networkLabel: "TON", group: "stable", logo: "/payments/coins/usdtton.svg" });
     const orders = CRYPTO_ASSETS.map((a) => a.order);
     expect([...orders].sort((a, b) => a - b)).toEqual(orders);
-    expect(CRYPTO_ASSETS.filter((a) => a.group === "popular").map((a) => a.ticker)).toEqual(["btc", "eth", "bnbbsc", "trx", "ltc", "ton"]);
+    expect(CRYPTO_ASSETS.map((a) => a.ticker)).toEqual(["usdtbsc", "usdtmatic", "usdttrc20", "usdtton"]);
   });
 });
 
@@ -143,14 +147,14 @@ describe("refreshCryptoMarketSnapshot", () => {
   const access = () => createDatabaseAccess(fx.db);
 
   it("first run: writes FX + curated coins with floating min-amount form", async () => {
-    const mock = mockProvider({ merchant: ["btc", "usdtbsc", "trx", "usddtrc20", "btclightning", "tusdtrc20", "weird"] });
+    const mock = mockProvider({ merchant: ["usdttrc20", "usdtbsc", "usdtmatic", "btc", "eth", "usddtrc20", "btclightning", "weird"] });
     const result = await refreshCryptoMarketSnapshot(access());
     expect(result).toMatchObject({ status: "refreshed", fx: "updated", coins: 3 });
     const saved = row()!;
     expect(saved).toMatchObject({ fx_rate_text: "18087.70", fx_source: "nowpayments-estimate", last_error: null, lease_until: null });
     expect(Date.parse(String(saved.fx_effective_at))).toBeGreaterThan(Date.now() - 5000);
     expect(JSON.parse(String(saved.coins_json))).toEqual([
-      { ticker: "btc", min_usd_text: "1.95" }, { ticker: "trx", min_usd_text: "0.08" }, { ticker: "usdtbsc", min_usd_text: "0.08" },
+      { ticker: "usdtbsc", min_usd_text: "0.08" }, { ticker: "usdtmatic", min_usd_text: "0.08" }, { ticker: "usdttrc20", min_usd_text: "1.95" },
     ]);
     const estimates = mock.urls.filter((u) => u.includes("/estimate?"));
     expect(estimates.map((u) => new URL(u).searchParams.get("amount")).sort()).toEqual(["100", "1000000"]);
@@ -196,23 +200,22 @@ describe("refreshCryptoMarketSnapshot", () => {
   });
 
   it("partial coin failures omit only the failed coins and record the count", async () => {
-    mockProvider({ merchant: ["btc", "trx", "usdtbsc", "eth", "ltc"], minFail: (t) => (t === "btc" ? "http" : t === "trx" ? "garbage" : t === "eth" ? "http" : false) });
-    // eth missing fiat_equivalent handled below; here btc/trx/eth fail
+    mockProvider({ merchant: ["usdtbsc", "usdtmatic", "usdttrc20", "usdtton"], minFail: (t) => (t === "usdtmatic" ? "http" : t === "usdttrc20" ? "garbage" : false) });
     const result = await refreshCryptoMarketSnapshot(access());
     expect(result).toMatchObject({ status: "refreshed", coins: 2 });
-    expect(JSON.parse(String(row()!.coins_json)).map((c: { ticker: string }) => c.ticker)).toEqual(["ltc", "usdtbsc"]);
-    expect(String(row()!.last_error)).toContain("coins_min_omitted_3");
+    expect(JSON.parse(String(row()!.coins_json)).map((c: { ticker: string }) => c.ticker)).toEqual(["usdtbsc", "usdtton"]);
+    expect(String(row()!.last_error)).toContain("coins_min_omitted_2");
   });
 
   it("coin without fiat_equivalent is omitted (never guessed)", async () => {
-    mockProvider({ merchant: ["btc"], minNoFiat: true });
+    mockProvider({ merchant: ["usdtbsc"], minNoFiat: true });
     const result = await refreshCryptoMarketSnapshot(access());
     expect(result.coins).toBe("kept");
     expect(String(row()!.last_error)).toContain("coins_min_failed");
   });
 
   it("merchant/coins failure keeps previous coins, still updates FX, sets last_error", async () => {
-    const oldCoins = JSON.stringify([{ ticker: "btc", min_usd_text: "2.5" }]);
+    const oldCoins = JSON.stringify([{ ticker: "usdtbsc", min_usd_text: "0.1" }]);
     const oldAt = iso(-40 * MIN);
     seed({ fx_rate_text: "18000.00", fx_source: "nowpayments-estimate", fx_effective_at: iso(-40 * MIN), coins_json: oldCoins, coins_refreshed_at: oldAt });
     mockProvider({ merchant: "fail" });
@@ -315,7 +318,7 @@ describe("refreshCryptoMarketSnapshot", () => {
         throw new Error(`unexpected ${url}`);
       } finally { inflight--; }
     }));
-    expect(await refreshCryptoMarketSnapshot(access(), { concurrency: 6 })).toMatchObject({ status: "refreshed", fx: "updated", coins: 28 });
+    expect(await refreshCryptoMarketSnapshot(access(), { concurrency: 6 })).toMatchObject({ status: "refreshed", fx: "updated", coins: CRYPTO_ASSETS.length });
     expect(maxInflight).toBeLessThanOrEqual(2);
     expect(maxInflight).toBeGreaterThan(1);
     expect(events.slice(0, 3)).toEqual(["estimate", "estimate", "merchant"]);
@@ -340,8 +343,8 @@ describe("refreshCryptoMarketSnapshot", () => {
         if (usdCalls === 1) return new Response("rate limit", { status: 429, headers: { "Retry-After": "12" } });
         return Response.json({ currency_from: "usd", currency_to: "usdtbsc", estimated_amount: "100.2283127" });
       }
-      if (url.endsWith("/merchant/coins")) return Response.json({ selectedCurrencies: ["BTC"] });
-      return Response.json({ currency_from: "btc", currency_to: "usdtbsc", min_amount: 0.0001, fiat_equivalent: 1.95 });
+      if (url.endsWith("/merchant/coins")) return Response.json({ selectedCurrencies: ["USDTBSC"] });
+      return Response.json({ currency_from: "usdtbsc", currency_to: "usdtbsc", min_amount: 0.08, fiat_equivalent: 0.08 });
     }));
     const res = await refreshCryptoMarketSnapshot(access(), {
       force: true,
@@ -359,8 +362,8 @@ describe("refreshCryptoMarketSnapshot", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("/estimate?")) { persistentCalls++; return new Response("429", { status: 429 }); }
-      if (url.endsWith("/merchant/coins")) return Response.json({ selectedCurrencies: ["BTC"] });
-      return Response.json({ currency_from: "btc", currency_to: "usdtbsc", min_amount: 0.0001, fiat_equivalent: 1.95 });
+      if (url.endsWith("/merchant/coins")) return Response.json({ selectedCurrencies: ["USDTBSC"] });
+      return Response.json({ currency_from: "usdtbsc", currency_to: "usdtbsc", min_amount: 0.08, fiat_equivalent: 0.08 });
     }));
     const failRes = await refreshCryptoMarketSnapshot(access(), {
       force: true,
@@ -384,7 +387,7 @@ describe("refreshCryptoMarketSnapshot", () => {
   });
 
   it("429 on coins stops min-amount early, preserves previous coins, and still advances FX", async () => {
-    const oldCoins = JSON.stringify([{ ticker: "btc", min_usd_text: "2.5" }]);
+    const oldCoins = JSON.stringify([{ ticker: "usdtbsc", min_usd_text: "0.1" }]);
     const oldAt = iso(-40 * MIN);
     seed({ fx_rate_text: "18000.00", fx_source: "nowpayments-estimate", fx_effective_at: oldAt, coins_json: oldCoins, coins_refreshed_at: oldAt });
     const minCalls: string[] = [];
@@ -420,7 +423,7 @@ describe("refreshCryptoMarketSnapshot", () => {
   it("caps concurrency at 6 for min-amount calls", async () => {
     const tickers = CRYPTO_ASSETS.map((a) => a.ticker);
     const mock = mockProvider({ merchant: tickers });
-    expect(await refreshCryptoMarketSnapshot(access())).toMatchObject({ status: "refreshed", coins: 28 });
+    expect(await refreshCryptoMarketSnapshot(access())).toMatchObject({ status: "refreshed", coins: CRYPTO_ASSETS.length });
     expect(mock.maxInflight).toBeLessThanOrEqual(6);
     expect(mock.maxInflight).toBeGreaterThan(1);
   });
@@ -454,14 +457,14 @@ describe("refreshCryptoMarketSnapshot", () => {
 
 describe("getCryptoMarketSnapshot reader (D1 fresh -> env -> null)", () => {
   const d1Row = (over: Record<string, unknown> = {}) => seed({ fx_rate_text: "18087.70", fx_source: "nowpayments-estimate", fx_effective_at: iso(-5 * MIN),
-    coins_json: JSON.stringify([{ ticker: "btc", min_usd_text: "1.95" }, { ticker: "usddtrc20", min_usd_text: "1" }, { ticker: "trx", min_usd_text: "bad" }]), coins_refreshed_at: iso(-5 * MIN), ...over });
+    coins_json: JSON.stringify([{ ticker: "usdttrc20", min_usd_text: "1.95" }, { ticker: "btc", min_usd_text: "1" }, { ticker: "usdtton", min_usd_text: "bad" }]), coins_refreshed_at: iso(-5 * MIN), ...over });
 
   it("prefers a fresh D1 snapshot over the env pair", async () => {
     d1Row();
     vi.stubEnv("USD_IDR_RATE", "16000"); vi.stubEnv("USD_FX_EFFECTIVE_AT", iso(-MIN));
     const snap = await getCryptoMarketSnapshot(fx.db);
     expect(snap.fx).toMatchObject({ rateText: "18087.70", rateNum: "1808770", rateDen: "100", source: "nowpayments-estimate" });
-    expect(snap.coins).toEqual([{ ticker: "btc", minUsdText: "1.95" }]); // non-curated + invalid min dropped
+    expect(snap.coins).toEqual([{ ticker: "usdttrc20", minUsdText: "1.95" }]); // non-curated + invalid min dropped
     expect(snap.coinsStale).toBe(false);
   });
 

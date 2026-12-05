@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createD1Fixture, insertTestOrder, insertTestProduct, stubFulfillmentKey } from "./helpers/d1-fixture";
 import { createChannelOrderAtomic } from "@/lib/commerce";
+import { transitionPendingPaymentOrder } from "@/lib/db/orders-transition";
 import {
   canonicalStringify,
   claimNowpaymentsPollReconcile,
@@ -761,6 +762,112 @@ describe("NOWPayments rail (W1 local, flags default-off semantics)", () => {
     expect(await reconcileNowpaymentsPayment(A)).toBe("manual_review");
     expect(orderOf().status).toBe("pending");
     expect(txOf().status).not.toBe("paid");
+  });
+
+  it("audit Bug A: expiry transition preserves existing payment_transactions.last_error (e.g. nowpayments_partial_manual_review)", async () => {
+    const defaultFetch = globalThis.fetch;
+    await seed();
+    await createNowpaymentsInvoice(A, 89000, "usdtbsc", { payNetwork: "bsc", priceCurrency: "idr" });
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/v1/payment/")) {
+        return Response.json(statusRow(A, A_PAYMENT_ID, { payment_status: "sending", actually_paid: "0.0109" }));
+      }
+      throw new Error(`Unexpected ${String(url)}`);
+    }));
+    expect(await reconcileNowpaymentsPayment(A)).toBe("manual_review");
+    expect(txOf().last_error).toBe("nowpayments_partial_manual_review");
+
+    // Simulasi cron expiry: meneruskan lastError=null tidak boleh menghapus last_error review manual.
+    const expired = await transitionPendingPaymentOrder({
+      orderCode: A,
+      expectedTransactionStatus: "pending",
+      transactionStatus: "expired",
+      orderStatus: "kadaluarsa",
+      paymentStatus: "expired",
+      items: [{ product_id: 1, variant_id: 1, qty: 1 }],
+      lastError: null,
+    });
+    expect(expired).toBe(true);
+    expect(orderOf().status).toBe("kadaluarsa");
+    expect(txOf().status).toBe("expired");
+    expect(txOf().last_error).toBe("nowpayments_partial_manual_review");
+
+    // Jika last_error awalnya NULL dan caller mengisi alasan baru, nilai baru tetap tersimpan.
+    vi.stubGlobal("fetch", defaultFetch);
+    const B = "AXV-20261103-NP000002";
+    await seed(B);
+    await createNowpaymentsInvoice(B, 89000, "usdtbsc", { payNetwork: "bsc", priceCurrency: "idr" });
+    expect(txOf(B).last_error).toBeNull();
+    const expiredB = await transitionPendingPaymentOrder({
+      orderCode: B,
+      expectedTransactionStatus: "pending",
+      transactionStatus: "expired",
+      orderStatus: "kadaluarsa",
+      paymentStatus: "expired",
+      items: [{ product_id: 1, variant_id: 1, qty: 1 }],
+      lastError: "expiry_reason_preserved",
+    });
+    expect(expiredB).toBe(true);
+    expect(txOf(B).last_error).toBe("expiry_reason_preserved");
+  });
+
+  it("audit Bug B: follow-up reconcile on sticky manual_review refreshes provider_status_text and outcome without auto-paying", async () => {
+    await seed();
+    await createNowpaymentsInvoice(A, 89000, "usdtbsc", { payNetwork: "bsc", priceCurrency: "idr" });
+    let phase: "sending" | "partially_paid" | "finished" = "sending";
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/v1/payment/")) {
+        if (phase === "sending") {
+          return Response.json(statusRow(A, A_PAYMENT_ID, {
+            payment_status: "sending", actually_paid: "0.0109", outcome_amount: null, outcome_currency: null,
+          }));
+        }
+        if (phase === "partially_paid") {
+          return Response.json(statusRow(A, A_PAYMENT_ID, {
+            payment_status: "partially_paid", actually_paid: "0.0109", outcome_amount: "0.43980811", outcome_currency: "usdtbsc",
+          }));
+        }
+        return Response.json(statusRow(A, A_PAYMENT_ID, {
+          payment_status: "finished", actually_paid: "0.011", outcome_amount: "0.45", outcome_currency: "usdtbsc",
+        }));
+      }
+      throw new Error(`Unexpected ${String(url)}`);
+    }));
+
+    expect(await reconcileNowpaymentsPayment(A)).toBe("manual_review");
+    expect(txOf()).toMatchObject({
+      status: "pending",
+      last_error: "nowpayments_partial_manual_review",
+      provider_status_text: "sending",
+      actually_paid_text: "0.0109",
+    });
+
+    // IPN/poll lanjutan (sending -> partially_paid + outcome_amount): observasi diperbarui, tetap manual_review.
+    phase = "partially_paid";
+    expect(await reconcileNowpaymentsPayment(A)).toBe("manual_review");
+    expect(txOf()).toMatchObject({
+      status: "pending",
+      last_error: "nowpayments_partial_manual_review",
+      provider_status_text: "partially_paid",
+      actually_paid_text: "0.0109",
+      outcome_amount_text: "0.43980811",
+      outcome_currency: "usdtbsc",
+    });
+    expect(orderOf().status).toBe("pending");
+
+    // Bahkan bila provider kemudian melaporkan finished, last_error sticky tetap menahan auto-paid.
+    phase = "finished";
+    expect(await reconcileNowpaymentsPayment(A)).toBe("manual_review");
+    expect(txOf()).toMatchObject({
+      status: "pending",
+      last_error: "nowpayments_partial_manual_review",
+      provider_status_text: "finished",
+      actually_paid_text: "0.011",
+      outcome_amount_text: "0.45",
+      outcome_currency: "usdtbsc",
+    });
+    expect(orderOf().status).toBe("pending");
+    expect(fixture.sql.prepare("SELECT COUNT(*) n FROM fulfillment_jobs WHERE order_code=?").get(A)!.n).toBe(0);
   });
 
   it("IPN verifies HMAC canonical vectors: tampered/missing signature rejected, replay deduped", async () => {

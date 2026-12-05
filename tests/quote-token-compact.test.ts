@@ -60,9 +60,9 @@ describe("compact quote token (pure)", () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it("28 koin + 3 QRIS: token jauh di bawah 8000 dan verifikasi mengembalikan metode penuh identik urutan semula", async () => {
+  it("semua jaringan USDT kurasi + 3 QRIS: token jauh di bawah 8000 dan verifikasi mengembalikan metode penuh identik urutan semula", async () => {
     const crypto = cryptoMethods();
-    expect(crypto).toHaveLength(28);
+    expect(crypto).toHaveLength(CRYPTO_ASSETS.length);
     const input = { items: ITEMS, subtotal: SUBTOTAL, payment_methods: [qris(0), qris(1), qris(2), ...crypto], locale: "en" as const };
     const { token } = await createCheckoutQuoteToken(input);
     expect(token.length).toBeLessThan(3500);
@@ -76,7 +76,7 @@ describe("compact quote token (pure)", () => {
   it("token memuat satu blok crypto, bukan metode kripto penuh", async () => {
     const payload = await signedPayload([qris(0), ...cryptoMethods()]);
     expect(payload.payment_methods).toHaveLength(1);
-    expect(payload.crypto.items).toHaveLength(28);
+    expect(payload.crypto.items).toHaveLength(CRYPTO_ASSETS.length);
     expect(payload.crypto.items.map((item) => item.ticker)).toEqual(CRYPTO_ASSETS.map((a) => a.ticker));
     expect(JSON.stringify(payload.payment_methods)).not.toContain("nowpayments:");
   });
@@ -147,8 +147,9 @@ describe("compact quote token (pure)", () => {
       withBlock({ items: [] }),
       withBlock({ items: Array.from({ length: 65 }, (_, i) => ({ ticker: `x${i}`, total_cents: 1587 })) }),
       withBlock({ items: [...t, { ticker: "a".repeat(33), total_cents: 1587 }] }),
-      withBlock({ items: [...t, { ticker: "btc", total_cents: -1 }] }),
-      withBlock({ items: [...t, { ticker: "btc", total_cents: 1587, extra: true }] }),
+      withBlock({ items: [...t, { ticker: "btc", total_cents: 1599 }] }),
+      withBlock({ items: [...t, { ticker: "usdtton", total_cents: -1 }] }),
+      withBlock({ items: [...t, { ticker: "usdtton", total_cents: 1599, extra: true }] }),
       withBlock({ items: "btc" }),
       withBlock({ items: [{ ...t[0], total_cents: t[0].total_cents + 1 }] }), // total != per-coin formula
       withBlock({ items: [{ ...t[0], total_cents: Number(payload.crypto.base_cents) - 1 }] }), // below base
@@ -224,7 +225,7 @@ describe("create end-to-end dengan 28 koin", () => {
   });
   afterEach(() => { fixture.close(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-  it("quote 28 koin menghasilkan token < 8000 dan create koin terakhir sukses (201) lewat route orders", async () => {
+  it("quote semua jaringan USDT kurasi menghasilkan token < 8000 dan create koin terakhir sukses (201) lewat route orders", async () => {
     const { POST: quote } = await import("@/app/api/checkout/quote/route");
     const quoteRes = await quote(new NextRequest("http://localhost/api/checkout/quote", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -232,11 +233,11 @@ describe("create end-to-end dengan 28 koin", () => {
     }));
     const body = await quoteRes.json();
     const catalogCrypto = (body.paymentMethods as { kind: string; available: boolean }[]).filter((m) => m.kind === "crypto");
-    expect(catalogCrypto).toHaveLength(28);
+    expect(catalogCrypto).toHaveLength(CRYPTO_ASSETS.length);
     expect(catalogCrypto.every((m) => m.available)).toBe(true);
     expect(body.quoteToken.length).toBeLessThan(MAX_QUOTE_TOKEN);
     const verified = (await verifyCheckoutQuoteToken(body.quoteToken))!;
-    expect(verified.payment_methods.filter((m) => m.kind === "crypto")).toHaveLength(28);
+    expect(verified.payment_methods.filter((m) => m.kind === "crypto")).toHaveLength(CRYPTO_ASSETS.length);
 
     const last = CRYPTO_ASSETS[CRYPTO_ASSETS.length - 1];
     const { POST: orders } = await import("@/app/api/orders/route");

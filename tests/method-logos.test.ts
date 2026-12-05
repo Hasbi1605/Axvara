@@ -16,14 +16,15 @@ describe("methodLogo", () => {
   it("QRIS memakai aset existing; logo koin hanya dari katalog kurasi dan id harus cocok dengan ticker", () => {
     expect(methodLogo({ id: "qris", kind: "qris", label: "QRIS", available: true })).toEqual({ src: "/brand/qris.svg", darken: true });
     expect(methodLogo(crypto("usdtbsc"))).toEqual({ src: "/payments/coins/usdtbsc.svg" });
-    expect(methodLogo(crypto("btc"))).toEqual({ src: "/payments/coins/btc.svg" });
+    expect(methodLogo(crypto("usdtmatic"))).toEqual({ src: "/payments/coins/usdtmatic.svg" });
     expect(methodLogo(crypto("usdttrc20"))).toEqual({ src: "/payments/coins/usdttrc20.svg" });
+    expect(methodLogo(crypto("usdtton"))).toEqual({ src: "/payments/coins/usdtton.svg" });
     // semua koin kurasi punya berkas logo lokal
     for (const asset of CRYPTO_ASSETS) {
       expect(methodLogo(crypto(asset.ticker))).toEqual({ src: asset.logo });
       expect(existsSync(join(root, asset.logo)), asset.logo).toBe(true);
     }
-    for (const other of [crypto("usdtfake"), crypto("doge"), crypto("usddtrc20"), crypto("usdtbsc", "nowpayments:other"), crypto("usdt", "nowpayments:usdtbsc"), crypto("btc", "nowpayments:usdtbsc")]) expect(methodLogo(other)).toBeNull();
+    for (const other of [crypto("btc"), crypto("eth"), crypto("usdtfake"), crypto("doge"), crypto("usddtrc20"), crypto("usdtbsc", "nowpayments:other"), crypto("usdt", "nowpayments:usdtbsc"), crypto("usdtmatic", "nowpayments:usdtbsc")]) expect(methodLogo(other)).toBeNull();
   });
 
   it("aset QRIS mono putih: wajib digelapkan di pelat putih (kasus pelat kosong); logo lain tidak", () => {
@@ -54,7 +55,8 @@ describe("methodLogo", () => {
     expect(methodLogo(gateway("__proto__"))).toBeNull();
     expect(methodLogo(gateway("constructor"))).toBeNull();
     // Label merek pada opsi non-gateway tidak mengaktifkan logo gateway.
-    expect(methodLogo({ ...crypto("btc"), label: "BCA" })).toEqual({ src: "/payments/coins/btc.svg" }); // logo koin dari ticker, bukan label
+    expect(methodLogo({ ...crypto("usdtmatic"), label: "BCA" })).toEqual({ src: "/payments/coins/usdtmatic.svg" }); // logo koin dari ticker, bukan label
+    expect(methodLogo({ ...crypto("btc"), label: "BCA" })).toBeNull();
     expect(methodLogo({ ...crypto("doge"), label: "BCA" })).toBeNull();
   });
 

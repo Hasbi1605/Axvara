@@ -19,18 +19,52 @@ const norm = (t: string | null | undefined) => String(t ?? "").replace(/\s/g, " 
 const qrisM = { id: "qris", kind: "qris", label: "QRIS", sublabel: null, available: true };
 const gwM = { id: "sekalipay_gateway:BCA_VA", kind: "gateway", label: "BCA Virtual Account", sublabel: "x", available: true, group: "va", currency: "IDR", gateway: { idr_subtotal: 250_000, estimated_fee: 4000, estimated_total: 254_000 }, limits: { min: 10_000, max: null } };
 
-const MIN_TEXT: Record<string, [string, number]> = { btc: ["3.10", 50_000], ton: ["2.25", 36_000], usdcsol: ["2.30", 37_000], fdusdbsc: ["2.60", 42_000], fdusderc20: ["2.40", 38_000] };
-const coin = (ticker: string, below: Set<string>) => {
-  const a = CRYPTO_ASSETS.find((x) => x.ticker === ticker)!;
+const MULTI_SYMBOL_ASSETS: ReadonlyArray<{ ticker: string; symbol: string; network: string; networkLabel: string; group: "popular" | "stable" }> = [
+  { ticker: "btc", symbol: "BTC", network: "btc", networkLabel: "Bitcoin", group: "popular" },
+  { ticker: "eth", symbol: "ETH", network: "eth", networkLabel: "Ethereum", group: "popular" },
+  { ticker: "bnbbsc", symbol: "BNB", network: "bsc", networkLabel: "BNB Smart Chain", group: "popular" },
+  { ticker: "trx", symbol: "TRX", network: "trx", networkLabel: "Tron", group: "popular" },
+  { ticker: "ltc", symbol: "LTC", network: "ltc", networkLabel: "Litecoin", group: "popular" },
+  { ticker: "ton", symbol: "TON", network: "ton", networkLabel: "TON", group: "popular" },
+  { ticker: "usdtbsc", symbol: "USDT", network: "bsc", networkLabel: "BNB Smart Chain", group: "stable" },
+  { ticker: "usdttrc20", symbol: "USDT", network: "trx", networkLabel: "Tron (TRC20)", group: "stable" },
+  { ticker: "usdterc20", symbol: "USDT", network: "eth", networkLabel: "Ethereum (ERC20)", group: "stable" },
+  { ticker: "usdtmatic", symbol: "USDT", network: "matic", networkLabel: "Polygon", group: "stable" },
+  { ticker: "usdtarb", symbol: "USDT", network: "arbitrum", networkLabel: "Arbitrum One", group: "stable" },
+  { ticker: "usdtop", symbol: "USDT", network: "optimism", networkLabel: "Optimism", group: "stable" },
+  { ticker: "usdtton", symbol: "USDT", network: "ton", networkLabel: "TON", group: "stable" },
+  { ticker: "usdtarc20", symbol: "USDT", network: "avaxc", networkLabel: "Avalanche C-Chain", group: "stable" },
+  { ticker: "usdtcelo", symbol: "USDT", network: "celo", networkLabel: "Celo", group: "stable" },
+  { ticker: "usdc", symbol: "USDC", network: "eth", networkLabel: "Ethereum (ERC20)", group: "stable" },
+  { ticker: "usdcbsc", symbol: "USDC", network: "bsc", networkLabel: "BNB Smart Chain", group: "stable" },
+  { ticker: "usdcsol", symbol: "USDC", network: "sol", networkLabel: "Solana", group: "stable" },
+  { ticker: "usdcmatic", symbol: "USDC", network: "matic", networkLabel: "Polygon", group: "stable" },
+  { ticker: "usdcarb", symbol: "USDC", network: "arbitrum", networkLabel: "Arbitrum One", group: "stable" },
+  { ticker: "usdcop", symbol: "USDC", network: "optimism", networkLabel: "Optimism", group: "stable" },
+  { ticker: "usdcbase", symbol: "USDC", network: "base", networkLabel: "Base", group: "stable" },
+  { ticker: "usdcarc20", symbol: "USDC", network: "avaxc", networkLabel: "Avalanche C-Chain", group: "stable" },
+  { ticker: "daiarb", symbol: "DAI", network: "arbitrum", networkLabel: "Arbitrum One", group: "stable" },
+  { ticker: "pyusd", symbol: "PYUSD", network: "eth", networkLabel: "Ethereum (ERC20)", group: "stable" },
+  { ticker: "fdusdbsc", symbol: "FDUSD", network: "bsc", networkLabel: "BNB Smart Chain", group: "stable" },
+  { ticker: "fdusderc20", symbol: "FDUSD", network: "eth", networkLabel: "Ethereum (ERC20)", group: "stable" },
+  { ticker: "usdp", symbol: "USDP", network: "eth", networkLabel: "Ethereum (ERC20)", group: "stable" },
+];
+const MIN_TEXT: Record<string, [string, number]> = {
+  btc: ["3.10", 50_000], ton: ["2.25", 36_000], usdcsol: ["2.30", 37_000],
+  fdusdbsc: ["2.60", 42_000], fdusderc20: ["2.40", 38_000], usdttrc20: ["10.47", 170_000],
+};
+const coinFrom = (a: { ticker: string; symbol: string; network: string; networkLabel: string; group: "popular" | "stable" }, below: Set<string>) => {
   const common = { id: `nowpayments:${a.ticker}`, kind: "crypto", label: a.symbol, sublabel: a.networkLabel, group: a.group, currency: "USD", pay_currency: a.ticker, network: a.network, account_number: "" };
-  if (below.has(ticker)) {
-    const [text, idr] = MIN_TEXT[ticker];
+  if (below.has(a.ticker)) {
+    const [text, idr] = MIN_TEXT[a.ticker];
     return { ...common, available: false, unavailable_reason: "below_min", min_total_cents: Math.round(Number(text) * 100), min_total_text: text, min_idr_subtotal: idr };
   }
   return { ...common, available: true, amount_text: "12.48", base_cents: 1230, surcharge_cents: 18, total_cents: 1248, surcharge_bps: 150, fee_payer: "merchant", fixed_rate: false, sender_gas_extra: true, usd: { cents: "1230", rate_text: "18087.80" } };
 };
+const coin = (ticker: string, below: Set<string>) => coinFrom(MULTI_SYMBOL_ASSETS.find((x) => x.ticker === ticker)!, below);
 const DEFAULT_BELOW = new Set(["btc", "ton", "usdcsol"]);
-const allCoins = (below: Set<string> = DEFAULT_BELOW) => CRYPTO_ASSETS.map((a) => coin(a.ticker, below));
+const allCoins = (below: Set<string> = DEFAULT_BELOW) => MULTI_SYMBOL_ASSETS.map((a) => coinFrom(a, below));
+const liveCoins = (below: Set<string> = new Set()) => CRYPTO_ASSETS.map((a) => coinFrom(a, below));
 
 function Harness({ raw, locale = "id", onSelectSpy, initial = null }: { raw: unknown[]; locale?: "id" | "en"; onSelectSpy?: (id: string | null) => void; initial?: string | null }) {
   const [sel, setSel] = useState<string | null>(initial);
@@ -61,7 +95,7 @@ describe("crypto picker: header tertutup", () => {
     expect(title.className).toContain("font-semibold");
     expect(title.className).not.toMatch(/uppercase|tracking-/);
     const logos = Array.from(head.querySelectorAll("[data-coin-chips] img")).map((img) => img.getAttribute("src"));
-    expect(logos).toEqual(["/payments/coins/btc.svg", "/payments/coins/eth.svg", "/payments/coins/usdtbsc.svg", "/payments/coins/usdc.svg"]);
+    expect(logos).toEqual(["/icons/ios11/wallet-48.png", "/icons/ios11/wallet-48.png", "/payments/coins/usdtbsc.svg", "/icons/ios11/wallet-48.png"]);
     for (const span of head.querySelectorAll("[data-coin-chips] [data-coin-logo]")) expect(span.className).toContain("rounded-full");
     expect(head.querySelector("[data-coin-chips] .-space-x-1\\.5")).toBeTruthy();
   });
@@ -348,5 +382,39 @@ describe("crypto picker: animasi buka/tutup (grid 0fr -> 1fr + opacity)", () => 
     expect(closedProps(document.getElementById("pay-net-USDC")!).state).toBe("open");
     expect(expandBtn("USDT").getAttribute("aria-controls")).toBe("pay-net-USDT"); // ARIA tetap
     expect(expandBtn("USDT").getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("crypto picker: katalog 4 jaringan USDT aktual (CRYPTO_ASSETS)", () => {
+  it("header menampilkan 4 logo jaringan USDT tanpa '+N'; membuka grup langsung membuka pilihan 4 jaringan tanpa default dan menonaktifkan jaringan below_min", () => {
+    const spy = vi.fn();
+    render(<Harness raw={[qrisM, ...liveCoins(new Set(["usdttrc20"]))]} onSelectSpy={spy} />);
+    const head = headerBtn(/^Crypto/);
+    expect(norm(head.textContent)).toBe("CryptoUS$12,48 · termasuk biaya layanan crypto");
+    const logos = Array.from(head.querySelectorAll("[data-coin-chips] img")).map((img) => img.getAttribute("src"));
+    expect(logos).toEqual([
+      "/payments/coins/usdtbsc.svg",
+      "/payments/coins/usdtmatic.svg",
+      "/payments/coins/usdttrc20.svg",
+      "/payments/coins/usdtton.svg",
+    ]);
+    openGroup();
+    expect(expandBtn("USDT").getAttribute("aria-expanded")).toBe("true");
+    const group = netGroup("Jaringan USDT")!;
+    const labels = within(group).getAllByRole("radio", { hidden: true }).map((r) => norm(r.closest("label")!.textContent));
+    expect(labels).toEqual([
+      "BNB Smart Chain",
+      "Polygon",
+      "Tron (TRC20)Min. US$10,47Belanja minimal US$10,47 (± Rp 170.000) untuk koin ini",
+      "TON",
+    ]);
+    expect(checked()).toHaveLength(0);
+    expect(spy).not.toHaveBeenCalled();
+    expect(radioOf("usdttrc20")!.disabled).toBe(true);
+    fireEvent.click(radioOf("usdttrc20")!);
+    expect(spy).not.toHaveBeenCalled();
+    fireEvent.click(radioOf("usdtmatic")!);
+    expect(spy).toHaveBeenLastCalledWith("nowpayments:usdtmatic");
+    expect(checked()).toEqual([radioOf("usdtmatic")]);
   });
 });

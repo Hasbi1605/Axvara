@@ -453,17 +453,26 @@ export function pickRepresentativeCryptoMethod<
   return cryptoMethods.find((m) => isUsdtOfferMethod(m)) ?? cryptoMethods[0];
 }
 
-export function cryptoPickerMessage(methods: readonly { kind?: string; total_cents?: number }[], page?: string, opts?: TgMoneyOpts): string {
+export function cryptoPickerMessage(methods: readonly { kind?: string; label?: string; network?: string; total_cents?: number }[], page?: string, opts?: TgMoneyOpts): string {
   const en = opts?.locale === "en";
   if (page === "others") return en ? "🪙 <b>Other coins</b>" : "🪙 <b>Koin lainnya</b>";
   if (page) return `🪙 <b>${escapeHtml(page)}</b> · ${en ? "choose a network" : "pilih jaringan"}`;
-  const cents = methods.flatMap(m => m.kind === "crypto" && Number.isSafeInteger(m.total_cents) ? [m.total_cents!] : []);
+  const cryptoMethods = methods.filter(m => m.kind === "crypto");
+  const symbols = [...new Set(cryptoMethods.map(m => (m.label ?? "").trim().toUpperCase()).filter(Boolean))];
+  const singleNetSymbol = symbols.length === 1
+    && (cryptoMethods.length >= 2 || (cryptoMethods[0]?.network?.trim().toUpperCase() ?? "") !== symbols[0])
+    ? symbols[0]
+    : null;
+  const cents = cryptoMethods.flatMap(m => Number.isSafeInteger(m.total_cents) ? [m.total_cents!] : []);
   // Fees vary by coin/network; don't present a representative quote as everyone's total.
   const usd = (n: number) => (n / 100).toFixed(2);
   const min = Math.min(...cents), max = Math.max(...cents);
   const total = !cents.length ? "—" : min === max ? usd(min) : `${usd(min)}–${usd(max)}`;
+  const heading = singleNetSymbol
+    ? `🪙 <b>${escapeHtml(singleNetSymbol)}</b> · ${en ? "choose a network" : "pilih jaringan"}`
+    : en ? "🪙 <b>Choose a coin</b>" : "🪙 <b>Pilih koin</b>";
   return [
-    en ? "🪙 <b>Choose a coin</b>" : "🪙 <b>Pilih koin</b>",
+    heading,
     `Total : <b>${total} USD</b> (${en ? "service fee included" : "biaya layanan termasuk"})`,
     en ? "Send on the selected network; gas is paid by the sender." : "Kirim di jaringan yang dipilih; gas ditanggung pengirim.",
   ].join("\n");
@@ -502,7 +511,7 @@ export function paymentMethodOfferDetails(
     ? [en ? "Virtual Account &amp; e-wallet." : "Virtual Account &amp; e-wallet."]
     : [];
   const cryptoLines = hasCrypto
-    ? [en ? "Crypto: USDT, BTC, ETH, etc." : "Crypto: USDT, BTC, ETH, dll."]
+    ? ["Crypto: USDT (BEP20, Polygon, TRC20, TON)."]
     : [];
 
   return en

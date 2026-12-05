@@ -171,7 +171,7 @@ describe("TG crypto create failure: definitive vs ambiguous", () => {
     const fresh = parsePayq1State(userRaw())!;
     expect(fresh.nonce).not.toBe(frozen.nonce);
     expect(fresh.methods.some((m) => m.id === "qris")).toBe(true);
-    expect(fresh.methods.some((m) => m.id === "nowpayments:btc")).toBe(true);
+    expect(fresh.methods.some((m) => m.id === "nowpayments:usdtmatic")).toBe(true);
 
     // Tekan BARIS QRIS di keyboard offer (pm:), tanpa pgo: — langsung membuat
     // order QRIS single-item baru dan melepas draft payq1.

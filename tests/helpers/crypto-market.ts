@@ -6,11 +6,10 @@ import { resetCryptoMarketMemo } from "@/lib/payments/market-snapshot";
 type SqlLike = { prepare: (query: string) => { run: (...params: unknown[]) => unknown } };
 
 export const DEFAULT_TEST_COINS: { ticker: string; min_usd_text: string }[] = [
-  { ticker: "btc", min_usd_text: "1.95" },
-  { ticker: "eth", min_usd_text: "0.5" },
-  { ticker: "trx", min_usd_text: "0.08" },
   { ticker: "usdtbsc", min_usd_text: "0.08" },
-  { ticker: "usdttrc20", min_usd_text: "0.1" },
+  { ticker: "usdtmatic", min_usd_text: "0.15" },
+  { ticker: "usdttrc20", min_usd_text: "1.95" },
+  { ticker: "usdtton", min_usd_text: "0.15" },
 ];
 
 export function seedCryptoMarket(

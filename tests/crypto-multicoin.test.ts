@@ -115,23 +115,23 @@ describe("catalog builder (per coin)", () => {
   beforeEach(() => { vi.stubEnv("NOWPAYMENTS_OUTCOME_CURRENCY", "usdtbsc"); });
   afterEach(() => { vi.unstubAllEnvs(); });
   const coins = [
-    { ticker: "usdtbsc", minUsdText: "0.08" }, { ticker: "btc", minUsdText: "1.95" }, { ticker: "eth", minUsdText: "0.5" },
-    { ticker: "usdttrc20", minUsdText: "0.1" }, { ticker: "trx", minUsdText: "0.08" },
+    { ticker: "usdtton", minUsdText: "0.15" }, { ticker: "usdttrc20", minUsdText: "1.95" },
+    { ticker: "usdtbsc", minUsdText: "0.08" }, { ticker: "usdtmatic", minUsdText: "0.15" },
   ];
 
-  it("ordered popular then stable by curated order (not snapshot order); label/sublabel/group/logo from the curated map", () => {
+  it("ordered by curated USDT network order (not snapshot order); label/sublabel/group/logo from the curated map", () => {
     const entries = buildCryptoCatalog(250_000, FX, coins);
-    expect(entries.map((e) => e.id)).toEqual(["nowpayments:btc", "nowpayments:eth", "nowpayments:trx", "nowpayments:usdtbsc", "nowpayments:usdttrc20"]);
-    expect(entries[0]).toMatchObject({ label: "BTC", sublabel: "Bitcoin", group: "popular", logo: "/payments/coins/btc.svg", network: "btc", pay_currency: "btc", currency: "USD" });
-    expect(entries[3]).toMatchObject({ label: "USDT", sublabel: "BNB Smart Chain", group: "stable", network: "bsc" });
-    expect(entries[4]).toMatchObject({ label: "USDT", sublabel: "Tron (TRC20)", network: "trx" });
-    // Per-coin fixed fee: usdtbsc 8c, eth 17c, the rest the 20c default (base 1563 each).
+    expect(entries.map((e) => e.id)).toEqual(["nowpayments:usdtbsc", "nowpayments:usdtmatic", "nowpayments:usdttrc20", "nowpayments:usdtton"]);
+    expect(entries[0]).toMatchObject({ label: "USDT", sublabel: "BNB Smart Chain", group: "stable", logo: "/payments/coins/usdtbsc.svg", network: "bsc", pay_currency: "usdtbsc", currency: "USD" });
+    expect(entries[1]).toMatchObject({ label: "USDT", sublabel: "Polygon", group: "stable", logo: "/payments/coins/usdtmatic.svg", network: "matic" });
+    expect(entries[2]).toMatchObject({ label: "USDT", sublabel: "Tron (TRC20)", group: "stable", logo: "/payments/coins/usdttrc20.svg", network: "trx" });
+    expect(entries[3]).toMatchObject({ label: "USDT", sublabel: "TON", group: "stable", logo: "/payments/coins/usdtton.svg", network: "ton" });
+    // Per-coin fixed fee: usdtbsc 8c, the other USDT networks use the 20c default (base 1563 each).
     const expected: Record<string, { surcharge: number; total: number; text: string }> = {
-      btc: { surcharge: 36, total: 1599, text: "15.99" },
-      eth: { surcharge: 33, total: 1596, text: "15.96" },
-      trx: { surcharge: 36, total: 1599, text: "15.99" },
       usdtbsc: { surcharge: 24, total: 1587, text: "15.87" },
+      usdtmatic: { surcharge: 36, total: 1599, text: "15.99" },
       usdttrc20: { surcharge: 36, total: 1599, text: "15.99" },
+      usdtton: { surcharge: 36, total: 1599, text: "15.99" },
     };
     for (const entry of entries) {
       const ticker = entry.id.slice("nowpayments:".length);
@@ -141,9 +141,9 @@ describe("catalog builder (per coin)", () => {
     }
   });
 
-  it("coins missing from the snapshot are not shown; non-curated snapshot rows never appear", () => {
-    const entries = buildCryptoCatalog(250_000, FX, [{ ticker: "btc", minUsdText: "1.95" }, { ticker: "doge", minUsdText: "0.1" }, { ticker: "usddtrc20", minUsdText: "0.1" }, { ticker: "btclightning", minUsdText: "0.1" }]);
-    expect(entries.map((e) => e.id)).toEqual(["nowpayments:btc"]);
+  it("coins missing from the snapshot are not shown; non-curated and retired snapshot rows never appear", () => {
+    const entries = buildCryptoCatalog(250_000, FX, [{ ticker: "usdtmatic", minUsdText: "0.15" }, { ticker: "btc", minUsdText: "1.95" }, { ticker: "doge", minUsdText: "0.1" }, { ticker: "usddtrc20", minUsdText: "0.1" }, { ticker: "btclightning", minUsdText: "0.1" }]);
+    expect(entries.map((e) => e.id)).toEqual(["nowpayments:usdtmatic"]);
   });
 
   it("no AXVARA floor: totals below US$2 are available when they meet the per-coin provider minimum", () => {
@@ -156,11 +156,11 @@ describe("catalog builder (per coin)", () => {
   });
 
   it("15% buffer: a coin whose minimum x1.15 exceeds the total is below_min with the SERVER minimum; no amount fields", () => {
-    const entry = buildCryptoCatalog(250_000, FX, [{ ticker: "btc", minUsdText: "20" }])[0];
+    const entry = buildCryptoCatalog(250_000, FX, [{ ticker: "usdttrc20", minUsdText: "20" }])[0];
     // total 1599 < 2300 required
     expect(entry).toEqual({
-      id: "nowpayments:btc", kind: "crypto", label: "BTC", sublabel: "Bitcoin", group: "popular", logo: "/payments/coins/btc.svg", currency: "USD",
-      pay_currency: "btc", network: "btc", available: false, unavailable_reason: "below_min", min_total_cents: 2300, min_total_text: "23.00", min_idr_subtotal: 361_040,
+      id: "nowpayments:usdttrc20", kind: "crypto", label: "USDT", sublabel: "Tron (TRC20)", group: "stable", logo: "/payments/coins/usdttrc20.svg", currency: "USD",
+      pay_currency: "usdttrc20", network: "trx", available: false, unavailable_reason: "below_min", min_total_cents: 2300, min_total_text: "23.00", min_idr_subtotal: 361_040,
     });
     expect(entry).not.toHaveProperty("amount_text");
     expect(entry).not.toHaveProperty("usd");
@@ -168,8 +168,8 @@ describe("catalog builder (per coin)", () => {
 
   it("exactly at the buffered minimum is available (inclusive)", () => {
     // total is 1599 cents; min 13.90 x 1.15 = 15.985 => required 1599 (available); min 13.91 => ceil(1599.65) = 1600 (not)
-    expect(buildCryptoCatalog(250_000, FX, [{ ticker: "btc", minUsdText: "13.90" }])[0]).toMatchObject({ available: true, total_cents: 1599 });
-    expect(buildCryptoCatalog(250_000, FX, [{ ticker: "btc", minUsdText: "13.91" }])[0]).toMatchObject({ available: false, min_total_cents: 1600 });
+    expect(buildCryptoCatalog(250_000, FX, [{ ticker: "usdttrc20", minUsdText: "13.90" }])[0]).toMatchObject({ available: true, total_cents: 1599 });
+    expect(buildCryptoCatalog(250_000, FX, [{ ticker: "usdttrc20", minUsdText: "13.91" }])[0]).toMatchObject({ available: false, min_total_cents: 1600 });
   });
 
   it("no FX, empty coins or unconfigured outcome => no crypto at all (fail closed)", () => {
@@ -180,10 +180,11 @@ describe("catalog builder (per coin)", () => {
   });
 
   it("isCryptoTotalStillPayable re-checks the per-coin minimum x1.15 against the CURRENT snapshot coins (no floor)", () => {
-    expect(isCryptoTotalStillPayable(1599, "btc", coins)).toBe(true);
-    expect(isCryptoTotalStillPayable(1599, "btc", [{ ticker: "btc", minUsdText: "14" }])).toBe(false); // needs 1610
+    expect(isCryptoTotalStillPayable(1599, "usdttrc20", coins)).toBe(true);
+    expect(isCryptoTotalStillPayable(1599, "usdttrc20", [{ ticker: "usdttrc20", minUsdText: "14" }])).toBe(false); // needs 1610
+    expect(isCryptoTotalStillPayable(1599, "btc", [{ ticker: "btc", minUsdText: "0.1" }])).toBe(false); // retired
     expect(isCryptoTotalStillPayable(1599, "doge", [{ ticker: "doge", minUsdText: "0.1" }])).toBe(false);
-    expect(isCryptoTotalStillPayable(1599, "btc", [])).toBe(false);
+    expect(isCryptoTotalStillPayable(1599, "usdttrc20", [])).toBe(false);
     // sub-US$2 totals are payable as soon as the coin minimum is met
     expect(isCryptoTotalStillPayable(59, "usdtbsc", coins)).toBe(true);
     expect(isCryptoTotalStillPayable(9, "usdtbsc", coins)).toBe(false); // needs 10
@@ -208,8 +209,8 @@ describe("signed quote token with several tickers", () => {
   const base = (tickers: string[]) => ({ items: [{ product_id: 1, name: "Fixture", price: 250_000, qty: 1 }], subtotal: 250_000, payment_methods: methodsFor(tickers), locale: "en" as const });
   const sign = (data: object) => new SignJWT({ purpose: "checkout_quote", ...data }).setProtectedHeader({ alg: "HS256" }).setJti("multi").setExpirationTime("1h").sign(new TextEncoder().encode("fixture-secret"));
 
-  it("round-trips many curated tickers with exact amounts", async () => {
-    const tickers = ["btc", "eth", "usdtbsc", "usdttrc20", "usdcsol", "daiarb", "ton"];
+  it("round-trips all curated USDT tickers with exact amounts", async () => {
+    const tickers = ["usdtbsc", "usdtmatic", "usdttrc20", "usdtton"];
     const signed = await createCheckoutQuoteToken(base(tickers) as never);
     const verified = await verifyCheckoutQuoteToken(signed.token);
     expect(verified?.payment_methods.map((m) => m.id)).toEqual(tickers.map((t) => `nowpayments:${t}`));
@@ -260,7 +261,7 @@ describe("signed quote token with several tickers", () => {
   });
 
   it("non-crypto methods may not carry crypto policy/price fields", async () => {
-    const [m] = methodsFor(["btc"]);
+    const [m] = methodsFor(["usdtmatic"]);
     for (const extra of [{ fee_payer: "merchant" }, { total_cents: 1 }, { surcharge_bps: 150 }, { amount_text: "1.00" }, { usd: m.usd }]) {
       expect(isCanonicalMethodOption({ id: "qris", account_number: "", ...extra }, 250_000)).toBe(false);
     }
@@ -297,8 +298,8 @@ beforeEach(async () => {
   vi.stubEnv("QRIS_ACTIVE_PROVIDER", "klikqris");
   vi.stubEnv("KLIKQRIS_ENABLED", "true"); vi.stubEnv("KLIKQRIS_API_KEY", "fixture"); vi.stubEnv("KLIKQRIS_MERCHANT_ID", "123");
   seedCryptoMarket(fixture.sql, { rate: "16000.00", coins: [
-    { ticker: "btc", min_usd_text: "1.95" }, { ticker: "usdtbsc", min_usd_text: "0.08" }, { ticker: "usdttrc20", min_usd_text: "0.1" },
-    { ticker: "ton", min_usd_text: "20" },
+    { ticker: "usdtbsc", min_usd_text: "0.08" }, { ticker: "usdtmatic", min_usd_text: "1.95" }, { ticker: "usdttrc20", min_usd_text: "0.1" },
+    { ticker: "usdtton", min_usd_text: "20" },
   ] });
   const { clearRateLimitBucketsForTest } = await import("@/lib/rateLimit");
   clearRateLimitBucketsForTest();
@@ -342,17 +343,17 @@ describe("web quote catalog + token", () => {
     const body = await (await loadQuote()).json();
     const crypto = (body.paymentMethods as { id: string; kind: string; available: boolean }[]).filter((m) => m.kind === "crypto");
     expect(crypto.map((m) => [m.id, m.available])).toEqual([
-      ["nowpayments:btc", true], ["nowpayments:ton", false], ["nowpayments:usdtbsc", true], ["nowpayments:usdttrc20", true],
+      ["nowpayments:usdtbsc", true], ["nowpayments:usdtmatic", true], ["nowpayments:usdttrc20", true], ["nowpayments:usdtton", false],
     ]);
-    const ton = crypto.find((m) => m.id === "nowpayments:ton") as unknown as Record<string, unknown>;
-    expect(ton).toMatchObject({ unavailable_reason: "below_min", min_total_cents: 2300, min_total_text: "23.00", min_idr_subtotal: 361_040, label: "TON", sublabel: "TON", group: "popular" });
+    const ton = crypto.find((m) => m.id === "nowpayments:usdtton") as unknown as Record<string, unknown>;
+    expect(ton).toMatchObject({ unavailable_reason: "below_min", min_total_cents: 2300, min_total_text: "23.00", min_idr_subtotal: 361_040, label: "USDT", sublabel: "TON", group: "stable" });
     expect(ton).not.toHaveProperty("amount_text");
     expect(ton).not.toHaveProperty("usd");
-    const btc = crypto[0] as unknown as Record<string, unknown>;
-    expect(btc).toMatchObject({ label: "BTC", sublabel: "Bitcoin", group: "popular", logo: "/payments/coins/btc.svg", amount_text: "15.99", base_cents: 1563, surcharge_cents: 36, total_cents: 1599, surcharge_bps: 100, fee_payer: "merchant", fixed_rate: false, sender_gas_extra: true });
+    const matic = crypto[1] as unknown as Record<string, unknown>;
+    expect(matic).toMatchObject({ label: "USDT", sublabel: "Polygon", group: "stable", logo: "/payments/coins/usdtmatic.svg", amount_text: "15.99", base_cents: 1563, surcharge_cents: 36, total_cents: 1599, surcharge_bps: 100, fee_payer: "merchant", fixed_rate: false, sender_gas_extra: true });
     const verified = (await verifyCheckoutQuoteToken(body.quoteToken))!;
-    expect(verified.payment_methods.map((m) => m.id).filter((id) => id === "qris" || id.startsWith("nowpayments:"))).toEqual(["qris", "nowpayments:btc", "nowpayments:usdtbsc", "nowpayments:usdttrc20"]);
-    expect(JSON.stringify(verified.payment_methods)).not.toMatch(/below_min|nowpayments:ton|min_total/);
+    expect(verified.payment_methods.map((m) => m.id).filter((id) => id === "qris" || id.startsWith("nowpayments:"))).toEqual(["qris", "nowpayments:usdtbsc", "nowpayments:usdtmatic", "nowpayments:usdttrc20"]);
+    expect(JSON.stringify(verified.payment_methods)).not.toMatch(/below_min|nowpayments:usdtton|min_total/);
   });
 
   it("stale coin snapshot (>2h), unconfigured provider or missing FX => no crypto entries at all; QRIS remains", async () => {
@@ -365,12 +366,12 @@ describe("web quote catalog + token", () => {
     expect((await buildMethodCatalog(250_000)).some((m) => m.kind === "crypto")).toBe(false);
     expect((await buildMethodCatalog(250_000)).some((m) => m.id === "qris")).toBe(true);
     vi.stubEnv("NOWPAYMENTS_ENABLED", "true");
-    expect((await buildMethodCatalog(250_000)).filter((m) => m.kind === "crypto")).toHaveLength(5); // default test coins
+    expect((await buildMethodCatalog(250_000)).filter((m) => m.kind === "crypto")).toHaveLength(4); // default test coins
   });
 
   it("buildMethodOptions (Telegram/token view) never includes unavailable coins; makes zero provider calls", async () => {
     const options = await buildMethodOptions(250_000);
-    expect(options.filter((m) => m.kind === "crypto").map((m) => m.id)).toEqual(["nowpayments:btc", "nowpayments:usdtbsc", "nowpayments:usdttrc20"]);
+    expect(options.filter((m) => m.kind === "crypto").map((m) => m.id)).toEqual(["nowpayments:usdtbsc", "nowpayments:usdtmatic", "nowpayments:usdttrc20"]);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 
@@ -382,31 +383,31 @@ describe("web quote catalog + token", () => {
     const crypto = (body.paymentMethods as { kind: string; available: boolean; id: string; amount_text?: string; min_total_text?: string }[]).filter((m) => m.kind === "crypto");
     expect(crypto.length).toBeGreaterThan(0);
     expect(crypto.find((m) => m.id === "nowpayments:usdtbsc")).toMatchObject({ available: true, amount_text: "1.35" });
-    expect(crypto.find((m) => m.id === "nowpayments:btc")).toMatchObject({ available: false, min_total_text: "2.25" });
-    expect(crypto.find((m) => m.id === "nowpayments:ton")).toMatchObject({ available: false, min_total_text: "23.00" });
+    expect(crypto.find((m) => m.id === "nowpayments:usdtmatic")).toMatchObject({ available: false, min_total_text: "2.25" });
+    expect(crypto.find((m) => m.id === "nowpayments:usdtton")).toMatchObject({ available: false, min_total_text: "23.00" });
     const verified = (await verifyCheckoutQuoteToken(body.quoteToken))!;
     expect(verified.payment_methods.filter((m) => m.kind === "crypto").map((m) => m.id)).toEqual(["nowpayments:usdtbsc", "nowpayments:usdttrc20"]);
   });
 });
 
-describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
-  it("BTC: POST body is floating + merchant fee at the TOTAL USD price, saved ticker/network are BTC's, view uses curated copy", async () => {
+describe("web create (non-BSC USDT network, snapshot gate, memo guard)", () => {
+  it("USDT Polygon: POST body is floating + merchant fee at the TOTAL USD price, saved ticker/network are Polygon's, view uses curated copy", async () => {
     const quote = await (await loadQuote()).json();
-    const res = await createOrder(quote.quoteToken, "nowpayments:btc");
+    const res = await createOrder(quote.quoteToken, "nowpayments:usdtmatic");
     expect(res.status).toBe(201);
     expect(postBodies).toHaveLength(1);
-    expect(postBodies[0]).toMatchObject({ pay_currency: "btc", price_amount: "15.99", price_currency: "usd", is_fixed_rate: false, is_fee_paid_by_user: false });
+    expect(postBodies[0]).toMatchObject({ pay_currency: "usdtmatic", price_amount: "15.99", price_currency: "usd", is_fixed_rate: false, is_fee_paid_by_user: false });
     const order = await res.json();
-    expect(fixture.sql.prepare("SELECT payment_method FROM orders WHERE code=?").get(order.code)?.payment_method).toBe("nowpayments:btc");
+    expect(fixture.sql.prepare("SELECT payment_method FROM orders WHERE code=?").get(order.code)?.payment_method).toBe("nowpayments:usdtmatic");
     expect(fixture.sql.prepare("SELECT pay_currency,pay_network,fee_paid_by_user,fixed_rate,price_amount_text,crypto_base_usd_cents,crypto_surcharge_usd_cents,crypto_surcharge_bps FROM payment_transactions WHERE order_code=?").get(order.code))
-      .toEqual({ pay_currency: "btc", pay_network: "btc", fee_paid_by_user: 0, fixed_rate: 0, price_amount_text: "15.99", crypto_base_usd_cents: 1563, crypto_surcharge_usd_cents: 36, crypto_surcharge_bps: 100 });
-    expect(order.payment).toMatchObject({ label: "BTC", sublabel: "Bitcoin", symbol: "BTC", network_label: "Bitcoin", logo: "/payments/coins/btc.svg", amount_text: "15.99", base_amount_text: "15.63", surcharge_amount_text: "0.36", surcharge_bps: 100, pay_currency: "btc", fee_payer: "merchant", fixed_rate: false });
-    expect(order.payment.crypto_amount_text).toBe("0.00021 BTC");
+      .toEqual({ pay_currency: "usdtmatic", pay_network: "matic", fee_paid_by_user: 0, fixed_rate: 0, price_amount_text: "15.99", crypto_base_usd_cents: 1563, crypto_surcharge_usd_cents: 36, crypto_surcharge_bps: 100 });
+    expect(order.payment).toMatchObject({ label: "USDT", sublabel: "Polygon", symbol: "USDT", network_label: "Polygon", logo: "/payments/coins/usdtmatic.svg", amount_text: "15.99", base_amount_text: "15.63", surcharge_amount_text: "0.36", surcharge_bps: 100, pay_currency: "usdtmatic", fee_payer: "merchant", fixed_rate: false });
+    expect(order.payment.crypto_amount_text).toBe("0.00021 USDT");
   });
 
-  it("a sub-US$2 order (US$0.59) is created with the coin whose provider minimum allows it; BTC stays below_min", async () => {
+  it("a sub-US$2 order (US$0.59) is created with the coin whose provider minimum allows it; higher-min network stays below_min", async () => {
     fixture.sql.exec("UPDATE product_variants SET price=8000"); // 8000 IDR @16000 => base 50c + biaya per koin (9c) = 59c
-    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "usdtbsc", min_usd_text: "0.08" }, { ticker: "btc", min_usd_text: "1.95" }] });
+    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "usdtbsc", min_usd_text: "0.08" }, { ticker: "usdttrc20", min_usd_text: "1.95" }] });
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = String(url);
       const q = new URL(target).searchParams;
@@ -428,7 +429,7 @@ describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
     const quote = await (await loadQuote()).json();
     const usdt = (quote.paymentMethods as { id: string; available: boolean; amount_text?: string; total_cents?: number }[]).find((m) => m.id === "nowpayments:usdtbsc");
     expect(usdt).toMatchObject({ available: true, amount_text: "0.59", total_cents: 59 });
-    expect((quote.paymentMethods as { id: string; available: boolean }[]).find((m) => m.id === "nowpayments:btc")).toMatchObject({ available: false });
+    expect((quote.paymentMethods as { id: string; available: boolean }[]).find((m) => m.id === "nowpayments:usdttrc20")).toMatchObject({ available: false });
     const res = await createOrder(quote.quoteToken, "nowpayments:usdtbsc");
     expect(res.status).toBe(201);
     expect(postBodies[0]).toMatchObject({ pay_currency: "usdtbsc", price_amount: "0.59", price_currency: "usd", is_fixed_rate: false, is_fee_paid_by_user: false });
@@ -442,14 +443,14 @@ describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
     expect(postBodies[0]).toMatchObject({ pay_currency: "usdttrc20" });
     expect(fixture.sql.prepare("SELECT pay_currency,pay_network FROM payment_transactions").get()).toEqual({ pay_currency: "usdttrc20", pay_network: "trx" });
     const quote2 = await (await loadQuote()).json();
-    expect((await createOrder(quote2.quoteToken, "nowpayments:btc")).status).toBe(201);
-    expect(postBodies[1]).toMatchObject({ pay_currency: "btc" });
+    expect((await createOrder(quote2.quoteToken, "nowpayments:usdtmatic")).status).toBe(201);
+    expect(postBodies[1]).toMatchObject({ pay_currency: "usdtmatic" });
   });
 
   it("ticker removed from the fresh snapshot after the quote => 409 quote_stale, no order, no POST", async () => {
     const quote = await (await loadQuote()).json();
     seedCryptoMarket(fixture.sql, { coins: [{ ticker: "usdtbsc", min_usd_text: "0.08" }] });
-    const res = await createOrder(quote.quoteToken, "nowpayments:btc");
+    const res = await createOrder(quote.quoteToken, "nowpayments:usdtmatic");
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "quote_stale" });
     expect(postBodies).toHaveLength(0);
@@ -458,18 +459,18 @@ describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
 
   it("provider minimum rose above the signed total => 409 quote_stale; stale snapshot (>2h) => 409; other coins unaffected", async () => {
     const quote = await (await loadQuote()).json();
-    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "btc", min_usd_text: "14" }, { ticker: "usdtbsc", min_usd_text: "0.08" }] }); // btc needs 1610 > 1599
-    expect((await createOrder(quote.quoteToken, "nowpayments:btc")).status).toBe(409);
+    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "usdtmatic", min_usd_text: "14" }, { ticker: "usdtbsc", min_usd_text: "0.08" }] }); // usdtmatic needs 1610 > 1599
+    expect((await createOrder(quote.quoteToken, "nowpayments:usdtmatic")).status).toBe(409);
     seedCryptoMarket(fixture.sql, { coinsAgeMs: 3 * 3600_000 });
     expect((await createOrder(quote.quoteToken, "nowpayments:usdtbsc")).status).toBe(409);
     expect(postBodies).toHaveLength(0);
-    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "btc", min_usd_text: "14" }, { ticker: "usdtbsc", min_usd_text: "0.08" }] });
+    seedCryptoMarket(fixture.sql, { coins: [{ ticker: "usdtmatic", min_usd_text: "14" }, { ticker: "usdtbsc", min_usd_text: "0.08" }] });
     expect((await createOrder(quote.quoteToken, "nowpayments:usdtbsc")).status).toBe(201);
   });
 
-  it("a coin that was below_min in the quote (never signed) or a non-curated ticker cannot be created", async () => {
+  it("a coin that was below_min in the quote (never signed) or a non-curated/retired ticker cannot be created", async () => {
     const quote = await (await loadQuote()).json();
-    for (const method of ["nowpayments:ton", "nowpayments:doge", "nowpayments:USDTBSC", "nowpayments:usddtrc20", "nowpayments:"]) {
+    for (const method of ["nowpayments:usdtton", "nowpayments:btc", "nowpayments:doge", "nowpayments:USDTBSC", "nowpayments:usddtrc20", "nowpayments:"]) {
       const res = await createOrder(quote.quoteToken, method);
       expect([409, 400, 503], method).toContain(res.status);
     }
@@ -480,7 +481,7 @@ describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
   it("memo guard: a non-empty payin_extra_id fails closed — no address stored/shown, tx failed, order cancelled, stock restored, generic 503", async () => {
     extraId = "987654321";
     const quote = await (await loadQuote()).json();
-    const res = await createOrder(quote.quoteToken, "nowpayments:btc");
+    const res = await createOrder(quote.quoteToken, "nowpayments:usdtmatic");
     expect(res.status).toBe(503);
     const text = JSON.stringify(await res.json());
     expect(text).not.toContain("bc1qfixtureaddress");
@@ -498,7 +499,7 @@ describe("web create (non-USDT coin, snapshot gate, memo guard)", () => {
   it("whitespace-only or empty payin_extra_id is not a memo", async () => {
     extraId = "  ";
     const quote = await (await loadQuote()).json();
-    expect((await createOrder(quote.quoteToken, "nowpayments:btc")).status).toBe(201);
+    expect((await createOrder(quote.quoteToken, "nowpayments:usdtmatic")).status).toBe(201);
   });
 });
 
@@ -579,14 +580,18 @@ describe("reconcile: 0/0 rows and legacy 1/1 rows", () => {
     expect(fixture.sql.prepare("SELECT status FROM orders WHERE code=?").get(C)?.status).toBe("lunas");
   });
 
-  it("legacy 1/1 view keeps buyer-fee metadata without the new breakdown; new rows expose merchant fee + breakdown", async () => {
+  it("legacy 1/1 view keeps buyer-fee metadata without the new breakdown; new rows expose merchant fee + breakdown; retired BTC fallback stays readable", async () => {
     await seedOrder(A); saveTx(A, { fee: 1, fixed: 1 }, "usdtbsc", "bsc");
     const { buildNowpaymentsPaymentView } = await import("@/lib/payments/payment-view");
     expect(await buildNowpaymentsPaymentView(A)).toMatchObject({ label: "USDT", sublabel: "BNB Smart Chain", fee_payer: "buyer", fixed_rate: true, base_amount_text: null, surcharge_amount_text: null, surcharge_bps: null });
     const B = "AXV-20261105-MMMMMMM2";
-    await seedOrder(B); saveTx(B, { fee: 0, fixed: 0 });
+    await seedOrder(B); saveTx(B, { fee: 0, fixed: 0 }, "usdtmatic", "matic");
     fixture.sql.prepare("UPDATE payment_transactions SET crypto_base_usd_cents=1563,crypto_surcharge_usd_cents=24,crypto_surcharge_bps=150 WHERE order_code=?").run(B);
-    expect(await buildNowpaymentsPaymentView(B)).toMatchObject({ label: "BTC", sublabel: "Bitcoin", network_label: "Bitcoin", fee_payer: "merchant", fixed_rate: false, base_amount_text: "15.63", surcharge_amount_text: "0.24", surcharge_bps: 150, amount_text: "15.87" });
+    expect(await buildNowpaymentsPaymentView(B)).toMatchObject({ label: "USDT", sublabel: "Polygon", network_label: "Polygon", fee_payer: "merchant", fixed_rate: false, base_amount_text: "15.63", surcharge_amount_text: "0.24", surcharge_bps: 150, amount_text: "15.87" });
+    const C = "AXV-20261105-MMMMMMM3";
+    await seedOrder(C); saveTx(C, { fee: 0, fixed: 0 }, "btc", "btc");
+    fixture.sql.prepare("UPDATE payment_transactions SET crypto_base_usd_cents=1563,crypto_surcharge_usd_cents=24,crypto_surcharge_bps=150 WHERE order_code=?").run(C);
+    expect(await buildNowpaymentsPaymentView(C)).toMatchObject({ label: "BTC", sublabel: "btc", network_label: null, logo: null, fee_payer: "merchant", fixed_rate: false, base_amount_text: "15.63", surcharge_amount_text: "0.24", surcharge_bps: 150, amount_text: "15.87" });
   });
 
   it("a saved legacy (150 bps) invoice keeps its stored fee amounts and still reconciles; current constants are never applied to it", async () => {
@@ -621,19 +626,19 @@ describe("migration 0102 matches schema.sql", () => {
 describe("create adapter guards (no network)", () => {
   const expected = {
     cents: "1563", priceText: "15.99", surchargeBps: 100, surchargeCents: "36", totalCents: "1599", rateText: "16000", rateNum: "16000", rateDen: "1",
-    effectiveAt: new Date(Date.now() - 60_000).toISOString(), idrSubtotal: 250000, payCurrency: "btc", network: "btc",
+    effectiveAt: new Date(Date.now() - 60_000).toISOString(), idrSubtotal: 250000, payCurrency: "usdtmatic", network: "matic",
   };
   async function seedOrder(code: string) {
     await createChannelOrderAtomic({
       orderCode: code, lines: [{ productId: 1, variantId: 1, qty: 1, fulfillmentMode: "manual", stock: 100 }],
       items: [{ product_id: 1, variant_id: 1, qty: 1, price: 250000, name: "Fixture" }], variantSnapshot: "{}", subtotal: 250000,
-      primaryVariantId: 1, customerName: "Fixture", salesChannel: "web", paymentMethod: "nowpayments:btc", paymentAccount: "NOWPayments", fulfillmentStatus: "not_required",
+      primaryVariantId: 1, customerName: "Fixture", salesChannel: "web", paymentMethod: "nowpayments:usdtmatic", paymentAccount: "NOWPayments", fulfillmentStatus: "not_required",
     });
     fixture.sql.prepare("UPDATE orders SET expires_at=? WHERE code=?").run(new Date(Date.now() + 15 * 60_000).toISOString(), code);
   }
-  const create = async (over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}, ticker = "btc") => {
+  const create = async (over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}, ticker = "usdtmatic") => {
     const { createNowpaymentsInvoice } = await import("@/lib/payments/nowpayments");
-    return createNowpaymentsInvoice(A, 250000, ticker, { payNetwork: "btc", priceCurrency: "usd", feePayer: "merchant", fixedRate: false, expectedUsd: { ...expected, ...over }, ...opts } as never);
+    return createNowpaymentsInvoice(A, 250000, ticker, { payNetwork: "matic", priceCurrency: "usd", feePayer: "merchant", fixedRate: false, expectedUsd: { ...expected, ...over }, ...opts } as never);
   };
 
   it.each([
@@ -645,8 +650,9 @@ describe("create adapter guards (no network)", () => {
     expect(postBodies).toHaveLength(0);
   });
 
-  it("refuses non-curated tickers and the legacy buyer/fixed policy", async () => {
+  it("refuses non-curated/retired tickers and the legacy buyer/fixed policy", async () => {
     await seedOrder(A);
+    await expect(create({ payCurrency: "btc", network: "btc" }, { payNetwork: "btc" }, "btc")).rejects.toThrow("nowpayments_invoice_mismatch");
     await expect(create({ payCurrency: "doge", network: "doge" }, { payNetwork: "doge" }, "doge")).rejects.toThrow("nowpayments_invoice_mismatch");
     await expect(create({}, { feePayer: "buyer", fixedRate: true })).rejects.toThrow("nowpayments_policy_required");
     expect(postBodies).toHaveLength(0);
@@ -658,7 +664,7 @@ describe("create adapter guards (no network)", () => {
     const tiny = { cents: "63", priceText: "0.84", surchargeBps: 100, surchargeCents: "21", totalCents: "84", idrSubtotal: 10_000 };
     const { createNowpaymentsInvoice } = await import("@/lib/payments/nowpayments");
     // fixture /min-amount reports fiat_equivalent 1.95 > 0.84 => provider preflight rejects; NOT a floor error
-    await expect(createNowpaymentsInvoice(A, 10_000, "btc", { payNetwork: "btc", priceCurrency: "usd", feePayer: "merchant", fixedRate: false, expectedUsd: { ...expected, ...tiny } } as never)).rejects.toThrow("nowpayments_preflight_invalid");
+    await expect(createNowpaymentsInvoice(A, 10_000, "usdtmatic", { payNetwork: "matic", priceCurrency: "usd", feePayer: "merchant", fixedRate: false, expectedUsd: { ...expected, ...tiny } } as never)).rejects.toThrow("nowpayments_preflight_invalid");
     expect(postBodies).toHaveLength(0);
   });
 
@@ -670,7 +676,7 @@ describe("create adapter guards (no network)", () => {
       if (target.includes("/estimate?")) return Response.json({ estimated_amount: "0.0002", currency_from: "usd", currency_to: q.get("currency_to") });
       if (target.includes("/min-amount?")) {
         expect(target).not.toMatch(/is_fixed_rate|is_fee_paid_by_user/);
-        return Response.json({ min_amount: "0.00001", currency_from: "btc", currency_to: "usdtbsc", fiat_equivalent: "25.00" });
+        return Response.json({ min_amount: "0.00001", currency_from: "usdtmatic", currency_to: "usdtbsc", fiat_equivalent: "25.00" });
       }
       throw new Error(`Unexpected POST ${target}`);
     }));

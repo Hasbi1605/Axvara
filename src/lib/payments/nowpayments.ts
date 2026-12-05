@@ -621,7 +621,26 @@ export async function reconcileNowpaymentsPayment(orderCode: string): Promise<st
     await execRun("UPDATE payment_transactions SET last_error=CASE WHEN last_error IS NULL OR last_error='nowpayments_finalize_failed_manual_review' THEN 'nowpayments_policy_manual_review' ELSE last_error END,updated_at=datetime('now') WHERE order_code=? AND provider='nowpayments' AND status!='paid'", orderCode);
     return "manual_review";
   }
-  if (tx.last_error && tx.last_error !== "nowpayments_finalize_failed_manual_review") return "manual_review";
+  if (tx.last_error && tx.last_error !== "nowpayments_finalize_failed_manual_review") {
+    // Tetap catat observasi status/nominal terbaru dari provider (mis. sending → partially_paid)
+    // tanpa menimpa last_error maupun mengubah status/melunasi order manual_review.
+    const obsActuallyPaid = asText(status.actually_paid ?? status.actuallyPaid);
+    const obsOutcome = asText(status.outcome_amount ?? status.outcomeAmount);
+    const obsOutcomeCurrency = asText(status.outcome_currency ?? status.outcomeCurrency);
+    const obsRawStatus = asText(status.payment_status ?? status.paymentStatus)?.toLowerCase() ?? null;
+    const safeObsStatus = obsRawStatus && /^[a-z_]{1,32}$/.test(obsRawStatus) ? obsRawStatus : null;
+    await execRun(
+      `UPDATE payment_transactions SET actually_paid_text=CASE WHEN ? IS NOT NULL THEN ? ELSE actually_paid_text END,
+        outcome_amount_text=CASE WHEN ? IS NOT NULL THEN ? ELSE outcome_amount_text END,
+        outcome_currency=CASE WHEN ? IS NOT NULL THEN ? ELSE outcome_currency END,
+        provider_status_text=CASE WHEN ? IS NOT NULL THEN ? ELSE provider_status_text END,
+        last_reconciled_at=datetime('now'),last_checked_at=datetime('now'),updated_at=datetime('now')
+       WHERE order_code=? AND provider='nowpayments' AND status!='paid'`,
+      obsActuallyPaid, obsActuallyPaid, obsOutcome, obsOutcome, obsOutcomeCurrency, obsOutcomeCurrency,
+      safeObsStatus, safeObsStatus, orderCode,
+    );
+    return "manual_review";
+  }
   const savedPriceAmount = asText(tx.price_amount_text);
   const savedPriceCurrency = asText(tx.price_currency)?.toLowerCase();
   const savedRequested = Number(tx.requested_amount);

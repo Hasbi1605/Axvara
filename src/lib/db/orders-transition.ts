@@ -250,7 +250,7 @@ export async function transitionPendingPaymentOrder(input: {
       ).bind(input.orderCode),
       d1.prepare(
         `UPDATE payment_transactions
-         SET status=?, last_error=?, updated_at=datetime('now')
+         SET status=?, last_error=COALESCE(last_error, ?), updated_at=datetime('now')
          WHERE order_code=? AND status=?`,
       ).bind(
         input.transactionStatus,
