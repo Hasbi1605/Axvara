@@ -10,7 +10,6 @@ import { PreferenceControls } from "@/components/storefront/PreferenceControls";
 import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { pediaCopy } from "@/lib/pedia/copy";
-import { SITE } from "@/lib/site";
 import { pediaRoutePath } from "@/lib/pedia/route-path";
 
 export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabled?: boolean } = {}) {
@@ -39,28 +38,33 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
 
   return (
     <header className="ax-glass-strong sticky top-0 z-50 border-b border-white/10">
-      <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
-        <Link prefetch={false} href="/pedia" className="flex min-w-0 shrink items-center gap-2 sm:gap-3" aria-label={t.homeAria}>
-          {/* 2026-10-08 (owner): mark SVG trace dari logo Muse (mirip 91% IoU
-             vs PNG, kanvas padat tanpa padding transparan → tampil penuh
-             sebesar mark pusat). File: public/brand/pedia-mark.svg.
-             currentColor tak turun ke <img>, jadi svg difilter putih via CSS
-             (brightness(0) invert(1)) — ganti warna cukup ubah filter. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/pedia-mark.svg" alt="" width={36} height={32} className="h-[32px] w-[36px] shrink-0 brightness-0 invert" />
-          {/* 2026-10-08 (owner): lockup "AXVARA PEDIA" tanpa pemisah, disamakan
-             dengan navbar pusat: font-display 22px tracking 0.16em.
-             2026-10-12 (owner): mobile juga "AXVARA PEDIA" penuh 1:1 Market
-             (kecil 15px + truncate agar muat di layar sempit). */}
-          <span className="hidden whitespace-nowrap font-display text-[22px] font-[300] leading-none tracking-[0.16em] text-white md:inline">
-            AXVARA PEDIA
-          </span>
-          <span className={`${buyerAccountEnabled ? "max-[429px]:hidden" : "max-[343px]:hidden"} max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden`}>
-            AXVARA PEDIA
-          </span>
-        </Link>
+      <div className="mx-auto flex h-[64px] max-w-[1280px] items-center gap-2 px-3 sm:gap-3 sm:px-6 lg:gap-4 lg:px-8">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
+          <Link prefetch={false} href="/pedia" className="flex min-w-0 shrink items-center gap-2 sm:gap-2.5 xl:gap-3" aria-label={t.homeAria}>
+            {/* 2026-10-08 (owner): mark SVG trace dari logo Muse (mirip 91% IoU
+               vs PNG, kanvas padat tanpa padding transparan → tampil penuh
+               sebesar mark pusat). File: public/brand/pedia-mark.svg.
+               currentColor tak turun ke <img>, jadi svg difilter putih via CSS
+               (brightness(0) invert(1)) — ganti warna cukup ubah filter. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/pedia-mark.svg" alt="" width={36} height={32} className="h-[32px] w-[36px] shrink-0 brightness-0 invert" />
+            {/* 2026-10-08 (owner): lockup "AXVARA PEDIA" tanpa pemisah, disamakan
+               dengan navbar pusat: font-display 22px tracking 0.16em.
+               2026-10-12 (owner): mobile juga "AXVARA PEDIA" penuh 1:1 Market
+               (kecil 15px + truncate agar muat di layar sempit). */}
+            <span className="hidden whitespace-nowrap font-display text-[18px] xl:text-[22px] font-[300] leading-none tracking-[0.12em] xl:tracking-[0.16em] text-white md:inline">
+              AXVARA PEDIA
+            </span>
+            <span className={`${buyerAccountEnabled ? "max-[429px]:hidden" : "max-[343px]:hidden"} max-w-[130px] truncate whitespace-nowrap font-display text-[15px] font-[300] leading-none tracking-[0.12em] text-white md:hidden`}>
+              AXVARA PEDIA
+            </span>
+          </Link>
+          <span aria-hidden="true" className="hidden lg:block h-4 w-px bg-white/[0.14] mx-0.5 shrink-0" />
+          {/* Urutan 1:1 Market: ServicesMenu di zona brand/ekosistem kiri, tombol search sesudahnya. */}
+          <ServicesMenu active="pedia" />
+        </div>
         {/* Field cari ala navbar Market 1:1 — pill rounded-full + ikon kiri + tombol clear. */}
-        <div className="hidden lg:flex min-w-0 flex-1 max-w-[520px] mx-2">
+        <div className="hidden lg:flex min-w-0 flex-1 max-w-[440px] mx-auto">
           <form className="relative w-full" onSubmit={submitSearch} onKeyDown={(event) => { if (event.key === "Escape" && q) { event.preventDefault(); setQ(""); event.currentTarget.querySelector("input")?.focus(); } }}>
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60">
               <IosIcon name="search" size={16} tint="white" />
@@ -73,21 +77,18 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
             )}
           </form>
         </div>
-        <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
-          {/* Urutan 1:1 Market: ServicesMenu dulu, tombol search sesudahnya. */}
-          <ServicesMenu active="pedia" />
-          <button ref={mobileToggle} type="button" onClick={() => setMobileSearch((v) => !v)} className="lg:hidden shrink-0 w-11 h-11 rounded-full ax-glass flex items-center justify-center text-white/70" aria-label={t.searchToggle} aria-expanded={mobileSearch}>
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <button ref={mobileToggle} type="button" onClick={() => setMobileSearch((v) => !v)} className="lg:hidden shrink-0 w-11 h-11 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-white/75 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF]" aria-label={t.searchToggle} aria-expanded={mobileSearch}>
             {mobileSearch ? <X className="w-4 h-4" /> : <IosIcon name="search" size={16} tint="white" />}
           </button>
-          <nav aria-label={t.navAria} className="hidden items-center gap-1 text-sm text-white/70 xl:flex">
-            <Link prefetch={false} href="/pedia/layanan" className="rounded-full px-3 py-2 transition hover:bg-white/10 hover:text-white">{t.navCatalog}</Link>
-            <Link prefetch={false} href="/pedia/lacak" aria-current={path === "/pedia/lacak" ? "page" : undefined} className="rounded-full px-3 py-2 transition hover:bg-white/10 hover:text-white">{t.navTrack}</Link>
-            <a href={SITE.webUrl + "/artikel"} className="rounded-full px-3 py-2 transition hover:bg-white/10 hover:text-white">{t.navArticles}</a>
+          <nav aria-label={t.navAria} className="hidden items-center text-sm text-white/70 md:flex">
+            <Link prefetch={false} href="/pedia/lacak" aria-current={path === "/pedia/lacak" ? "page" : undefined} className="whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 transition hover:bg-white/[0.08] hover:text-white">{t.navTrack}</Link>
           </nav>
           {/* 2026-11-07 (owner): switcher bahasa + mata uang yang sama dengan Market,
               cookie axv_locale / axv_currency. Hanya tampilan; quote & pesanan tetap.
               Urutan 1:1 Market: setelah nav; Pedia tanpa keranjang. */}
           <PreferenceControls />
+          {buyerAccountEnabled && <span aria-hidden="true" className="hidden md:block h-4 w-px bg-white/[0.14] mx-0.5 lg:mx-1 shrink-0" />}
           <AccountNavMenu enabled={buyerAccountEnabled} />
         </div>
       </div>

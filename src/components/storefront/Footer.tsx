@@ -163,6 +163,7 @@ export function Footer({ pediaLayout = false, gamesLayout = false }: { pediaLayo
               <li><Link prefetch={false} href={pedia("/refill")} className="text-white/60 transition hover:text-white">{t.footerRefillPedia}</Link></li>
               <li><Link prefetch={false} href={pedia("/ketentuan")} className="text-white/60 transition hover:text-white">{t.footerTermsPedia}</Link></li>
               <li><Link prefetch={false} href={shop("/garansi-replace")} className="text-white/60 transition hover:text-white">{t.footerTermsMarket}</Link></li>
+              <li><Link prefetch={false} href={shop("/artikel")} className="text-white/60 transition hover:text-white">{t.navArticles}</Link></li>
             </ul>
           </nav>
 

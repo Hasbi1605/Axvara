@@ -97,9 +97,9 @@ describe("Pedia bahasa + mata uang", () => {
     expect(nav.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(trigger.closest("nav")).toBeNull();
     expect(screen.getAllByRole("button", { name: /Language and currency/ })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: "Catalog" }).getAttribute("href")).toBe("/pedia/layanan");
     expect(screen.getByRole("link", { name: "Track order" }).getAttribute("href")).toBe("/pedia/lacak");
-    expect(screen.getByRole("link", { name: "Articles" }).getAttribute("href")).toMatch(/\/artikel$/);
+    expect(screen.queryByRole("link", { name: "Catalog" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Articles" })).toBeNull();
   });
 
   it("beranda EN: judul, navigasi, dan switcher bahasa/mata uang yang sama dengan Market tampil", async () => {

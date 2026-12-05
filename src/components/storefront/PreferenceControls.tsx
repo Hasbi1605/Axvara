@@ -95,16 +95,16 @@ export function PreferenceControls() {
         aria-controls={open ? panelId : undefined}
         aria-label={accessibleName}
         onClick={() => setOpen((value) => !value)}
-        className={`flex h-11 w-11 items-center justify-center gap-1 rounded-full transition hover:bg-white/10 sm:w-14 ${FOCUS}`}
+        className={`flex h-11 w-11 items-center justify-center gap-1 rounded-full transition hover:bg-white/[0.08] sm:w-12 ${FOCUS}`}
       >
         {localeOption ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={localeOption.flag} alt="" aria-hidden width={24} height={24} data-flag className="h-6 w-6 rounded-full object-cover ring-1 ring-white/20" draggable={false} />
+          <img src={localeOption.flag} alt="" aria-hidden width={20} height={20} data-flag className="h-5 w-5 rounded-full object-cover ring-1 ring-white/20" draggable={false} />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src="/icons/ios11/globe-48.png" alt="" aria-hidden width={24} height={24} data-globe className="h-6 w-6 object-contain brightness-0 invert opacity-80" draggable={false} />
+          <img src="/icons/ios11/globe-48.png" alt="" aria-hidden width={20} height={20} data-globe className="h-5 w-5 object-contain brightness-0 invert opacity-80" draggable={false} />
         )}
-        <ChevronDown aria-hidden className={`hidden h-3 w-3 text-white/70 transition-transform motion-reduce:transition-none sm:block ${open ? "rotate-180" : ""}`} />
+        <ChevronDown aria-hidden className={`hidden h-3 w-3 text-white/60 transition-transform motion-reduce:transition-none sm:block ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div

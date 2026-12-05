@@ -72,16 +72,18 @@ describe("Pedia platform-first storefront", () => {
     expect(layer(navbar)).toBeGreaterThan(layer(rope));
     expect(layer(rope)).toBeLessThan(40); // Navigation overlays stay above the decoration too.
   });
-  it("orders top navigation like Market and links to the shared articles", () => {
+  it("orders top navigation like Market (3-zone: Layanan kiri, Lacak Pesanan kanan)", () => {
     navigation.path = "/pedia/lacak";
     render(<PediaNavbar />);
     const nav = screen.getByRole("navigation", { name: "Navigasi Pedia" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Katalog", "Lacak Pesanan", "Artikel"]);
-    expect(links[2].getAttribute("href")).toBe(SITE.webUrl + "/artikel");
-    expect(links[1].getAttribute("aria-current")).toBe("page");
+    expect(links.map((link) => link.textContent)).toEqual(["Lacak Pesanan"]);
+    expect(links[0].getAttribute("href")).toBe("/pedia/lacak");
+    expect(links[0].getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("button", { name: /Layanan AXVARA/ }).compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(nav).queryByRole("link", { name: "Bantuan" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Katalog" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Artikel" })).toBeNull();
   });
   it("keeps the X platform accessible without inventing availability", () => {
     render(<PediaHomeClient products={[product, { ...tiktok, platform: "x", slug: "views-x", name: "Views X" }]} />);

@@ -54,4 +54,27 @@ describe("Navbar preferensi", () => {
     expect(screen.getByRole("button", { name: "AXVARA services" }).textContent).toContain("Services");
     expect(screen.queryByRole("button", { name: "Layanan AXVARA" })).toBeNull();
   });
+
+  it("hierarki 3-zona Market: Layanan (ghost, kiri sebelum search) -> Search -> Lacak Pesanan (md+) + preferensi + Masuk ringan + Keranjang", () => {
+    render(<Navbar buyerAccountEnabled />);
+    const services = screen.getByRole("button", { name: "Layanan AXVARA" });
+    const searchForm = screen.getByRole("search");
+    const nav = screen.getByRole("navigation", { name: "Navigasi Market" });
+    const signIn = screen.getByRole("link", { name: "Masuk atau daftar akun" });
+    const cart = screen.getByRole("button", { name: "Keranjang" });
+
+    expect(services.compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(searchForm.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(nav.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(signIn.compareDocumentPosition(cart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(services.className).toContain("rounded-full");
+    expect(services.className).not.toContain("rounded-xl");
+    expect(signIn.className).not.toContain("ax-glass");
+
+    expect(nav.className).toContain("md:flex");
+    const links = Array.from(nav.querySelectorAll("a"));
+    expect(links.map((a) => a.textContent)).toEqual(["Lacak Pesanan"]);
+    expect(links[0].getAttribute("href")).toBe("/lacak-pesanan");
+  });
 });

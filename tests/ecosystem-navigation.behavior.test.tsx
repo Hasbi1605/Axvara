@@ -167,6 +167,7 @@ describe("shared footer", () => {
       "Ketentuan Pedia": `${SITE.pediaUrl}/ketentuan`,
       "Refill Pedia": `${SITE.pediaUrl}/refill`,
       "Ketentuan Market": `${SITE.webUrl}/garansi-replace`,
+      Artikel: `${SITE.webUrl}/artikel`,
       "WhatsApp AXVARA": "https://axvara.tech/wa?pesan=Halo%20AXVARA",
       "Grup WA": WA_GROUP_HREF,
       "Bot Order Telegram Market": TG_BOT_HREF,
@@ -200,7 +201,7 @@ describe("shared footer", () => {
     render(<Footer />);
     const services = screen.getByRole("navigation", { name: "Layanan AXVARA" });
     expect(within(services).getAllByRole("link").map((link) => link.textContent)).toEqual(AXVARA_SERVICES.map((service) => service.name));
-    expect(within(screen.getByRole("navigation", { name: "Bantuan AXVARA" })).getAllByRole("link")).toHaveLength(10);
+    expect(within(screen.getByRole("navigation", { name: "Bantuan AXVARA" })).getAllByRole("link")).toHaveLength(11);
     expect(screen.queryByText("Tools")).toBeNull();
     expect(screen.queryByRole("link", { name: "Semua produk" })).toBeNull();
     expect(screen.queryByRole("link", { name: "AI & teknologi" })).toBeNull();

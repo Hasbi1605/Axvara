@@ -110,10 +110,10 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
         href={loginHref}
         crossHost={crossHost}
         ariaLabel={en ? "Sign in or create account" : "Masuk atau daftar akun"}
-        className={`h-11 w-11 sm:w-auto sm:px-3.5 rounded-full ax-glass border border-white/15 hover:border-white/30 hover:bg-white/10 text-white/90 hover:text-white flex shrink-0 items-center justify-center gap-1.5 text-sm font-medium transition ${FOCUS}`}
+        className={`flex h-11 w-11 md:h-10 md:w-auto md:px-3 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm font-medium text-white/85 transition hover:bg-white/[0.08] hover:text-white ${FOCUS}`}
       >
-        <UserRound className="h-4 w-4 shrink-0" aria-hidden />
-        <span className="hidden sm:inline whitespace-nowrap">{en ? "Sign in" : "Masuk"}</span>
+        <UserRound className="h-4 w-4 shrink-0 text-white/75" aria-hidden />
+        <span className="hidden md:inline whitespace-nowrap">{en ? "Sign in" : "Masuk"}</span>
       </PortalLink>
     );
   }
@@ -136,9 +136,9 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
         aria-controls={open ? panelId : undefined}
         aria-label={en ? `Account menu, balance ${balanceText}` : `Menu akun, saldo ${balanceText}`}
         onClick={() => setOpen((value) => !value)}
-        className={`flex h-11 items-center gap-2 rounded-full ax-glass border border-white/15 px-1.5 sm:pl-1.5 sm:pr-3 text-white transition hover:border-white/30 hover:bg-white/10 ${FOCUS}`}
+        className={`flex h-11 md:h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-1.5 md:pl-1.5 md:pr-2.5 text-white transition hover:border-white/20 hover:bg-white/[0.09] ${FOCUS}`}
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/12 text-xs font-semibold tracking-tight text-white ring-1 ring-white/15">
+        <span className="flex h-8 w-8 md:h-7 md:w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/12 text-xs font-semibold tracking-tight text-white ring-1 ring-white/15">
           {session.user.avatarUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -153,13 +153,13 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
             session.user.initials
           )}
         </span>
-        <span className="hidden sm:flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-white/95 whitespace-nowrap">
+        <span className="hidden md:flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-white/95 whitespace-nowrap">
           <Wallet className="h-3.5 w-3.5 text-[#00E5FF]" aria-hidden />
           <span>{balanceText}</span>
         </span>
         <ChevronDown
           aria-hidden
-          className={`hidden sm:block h-3.5 w-3.5 text-white/65 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+          className={`hidden md:block h-3.5 w-3.5 text-white/60 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
         />
       </button>
 

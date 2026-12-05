@@ -1,5 +1,12 @@
 # DESIGN.md — AXVARA Design System
 
+## Hierarki Navbar 3-Zona Storefront (Market, Pedia, Games) — 5 Desember 2026 (lokal)
+
+- **Tata letak 1 baris ramping (`64px`, `max-w-[1280px]`) terbagi 3 zona tegas** pada `Navbar`, `PediaNavbar`, dan `GamesNavbar` untuk menghilangkan kesan sesak dan persaingan kontainer kotak setelah penambahan kontrol bahasa/mata uang serta menu akun:
+  - **Zona 1 (Kiri — Brand & Ekosistem):** Logo + wordmark (`18px`/`tracking-[0.1em]` hingga `xl:text-[22px]`/`xl:tracking-[0.16em]`), pemisah hairline vertikal `bg-white/[0.14]` (`lg:block`), dan `ServicesMenu` (**`Layanan ⌄`**) yang dilepas dari kotak `rounded-xl border` menjadi pemicu *ghost pill* (`rounded-full hover:bg-white/[0.08]`, status aktif tersorot halus) dengan panel dropdown rata kiri (`sm:left-0 sm:right-auto`).
+  - **Zona 2 (Tengah — Pencarian lega):** Kolom pencarian `flex-1 max-w-[440px] mx-auto` (`h-10`, muncul `lg:flex`) dengan placeholder padat (`"Cari ChatGPT Plus, Canva, AI..."` / `"Cari Followers IG, Likes TikTok..."`) agar bebas pemotongan di `1024px–1440px` baik untuk tamu maupun member dengan pill saldo.
+  - **Zona 3 (Kanan — Navigasi ringkas + Utilitas `|` Akun + CTA Primer):** Tautan redundan **`Katalog`** dan konten sekunder **`Artikel`** dipangkas dari top bar Market & Pedia (tautan `/artikel` dipastikan hadir di kolom Bantuan `Footer` bersama `HelpSheet` mobile), menyisakan **`Lacak Pesanan`** yang kini tampil mulai `md:flex` (menutup celah `768px–1279px`; di `GamesNavbar` ditambah `Bantuan` mulai `xl:inline-flex`). `PreferenceControls` memakai bendera bulat `20px` lebih tenang (`sm:w-12`), diikuti pemisah hairline `bg-white/[0.14]` (`md:block`), lalu `AccountNavMenu` (*ghost* ringan tanpa `ax-glass` bagi tamu dan pill datar tenang `bg-white/[0.05] border-white/10` bagi member, teks/saldo tampil mulai `md:` agar `640px` tetap lega) dan tombol **`Keranjang`** sebagai satu-satunya CTA Cyan `#00E5FF` solid (`md:h-10` sejajar kolom cari; tetap `h-11 w-11` di sentuh mobile).
+
 ## Halaman masuk dan daftar — 4 Desember 2026 (lokal)
 
 - Untuk `/masuk` dan `/daftar`, poster katalog menggantikan orbit dan tiga kartu langkah pada desain 3 Desember. Maskot berwarna asli berdiri dengan bayangan kontak di bawah kaki. Dinding katalog memakai lima baris ikon Apps dan Pedia serta sampul Games yang memudar di tepi. Baris ganjil bergerak ke kiri bawah dan baris genap ke kanan atas, dengan laju berbeda dan tanpa jeda di sambungan. Animasi bisa dijeda dengan keyboard dan statis pada ponsel atau saat pengguna memilih *reduced motion*.

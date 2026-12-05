@@ -44,7 +44,7 @@ const ID = {
   // Navbar + bottom nav
   searchAria: "Cari produk Market",
   searchSubmit: "Jalankan pencarian",
-  searchPlaceholder: "Cari AI Gateway, ChatGPT Plus, Canva Pro...",
+  searchPlaceholder: "Cari ChatGPT Plus, Canva, AI...",
   searchPlaceholderShort: "Cari produk...",
   searchClear: "Hapus pencarian",
   searchToggle: "Cari produk",
@@ -230,7 +230,7 @@ export type CatalogCopy = typeof ID;
 const EN: CatalogCopy = {
   searchAria: "Search Market products",
   searchSubmit: "Run search",
-  searchPlaceholder: "Search AI Gateway, ChatGPT Plus, Canva Pro...",
+  searchPlaceholder: "Search ChatGPT Plus, Canva, AI...",
   searchPlaceholderShort: "Search products...",
   searchClear: "Clear search",
   searchToggle: "Search products",
