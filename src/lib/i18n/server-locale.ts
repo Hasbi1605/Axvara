@@ -16,8 +16,8 @@ export async function requestLocale(): Promise<Locale> {
 
 export async function requestConsoleTheme(): Promise<ConsoleTheme> {
   try {
-    return consoleThemeFromCookieHeader((await cookies()).toString()) ?? "light";
+    return consoleThemeFromCookieHeader((await cookies()).toString()) ?? "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }

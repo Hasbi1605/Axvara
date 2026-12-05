@@ -32,7 +32,7 @@ export function ConsolePreferences({
   children,
   className = "",
   initialLocale = "id",
-  initialTheme = "light",
+  initialTheme = "dark",
 }: {
   children: ReactNode;
   className?: string;

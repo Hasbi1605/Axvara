@@ -54,6 +54,13 @@
   display: inline-flex; align-items: center; gap: 7px; margin-top: 2px;
   font-size: 12.5px; font-weight: 500; color: var(--ink); opacity: 0.68;
 }
+.skeletonRetryBtn {
+  margin-top: 4px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--card-border); background: var(--social); color: var(--ink);
+  font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s, opacity .15s;
+}
+.skeletonRetryBtn:hover { border-color: var(--ink); }
+.skeletonRetryBtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .skeletonSpinner {
   width: 14px; height: 14px; border-radius: 999px;
   border: 2px solid var(--skel-cta); border-top-color: #147269;

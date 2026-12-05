@@ -8,7 +8,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 export default function AuthLayoutClient({
   children,
   initialLocale,
-  initialTheme = "light",
+  initialTheme = "dark",
 }: {
   children: ReactNode;
   initialLocale: Locale;

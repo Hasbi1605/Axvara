@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import Link from "next/link";
 import { Collapse } from "@/components/ui/Collapse";
 import { ChevronDown, Wallet } from "lucide-react";
 import { isAvailableGateway, payCopy, type CryptoOption, type GatewayOption, type PayLocale, type PayOption, type QrisOption } from "@/lib/payment-ui";
@@ -109,15 +108,10 @@ export function WalletPaymentCard({
             {en ? "Instant checkout with zero fee" : "Bayar instan tanpa biaya admin"}
           </span>
         </span>
-        {wallet.crossHost ? (
-          <a href={wallet.loginHref} className={actionClass}>
-            {en ? "Sign in" : "Masuk"}
-          </a>
-        ) : (
-          <Link prefetch={false} href={wallet.loginHref} className={actionClass}>
-            {en ? "Sign in" : "Masuk"}
-          </Link>
-        )}
+        {/* Full document navigation so `/masuk` receives its Clerk-enabled CSP header. */}
+        <a href={wallet.loginHref} className={actionClass}>
+          {en ? "Sign in" : "Masuk"}
+        </a>
       </div>
     );
   }

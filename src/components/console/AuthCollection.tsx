@@ -43,7 +43,7 @@ export default function AuthCollection() {
                       {art.map(src => (
                         <span key={src} className={s.tile}>
                           <Image unoptimized src={src} width={100} height={name === "Games" ? 150 : 100} alt=""
-                            className={lightMarks.has(src) ? s.lightMark : undefined} loading="lazy" decoding="async" />
+                            className={lightMarks.has(src) ? s.lightMark : undefined} loading="lazy" decoding="async" fetchPriority="low" />
                         </span>
                       ))}
                     </div>

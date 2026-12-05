@@ -213,6 +213,10 @@ describe("buyer Clerk config, redirects & scoped middleware security", () => {
     expect(daftarCsp).toContain("https://*.protect.clerk.com");
     expect(daftarCsp).not.toContain("https://*.protect.clerk.com:*");
     expect(daftarCsp).toContain("https://img.clerk.com");
+    expect(daftarRes.headers.get("Link")).toContain(
+      "<https://funky-kitten-4401.clerk.accounts.dev>; rel=preconnect; crossorigin",
+    );
+    expect(homeRes.headers.get("Link")).toBeNull();
   });
 });
 

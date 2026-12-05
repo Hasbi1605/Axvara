@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
 import DualAuthView, { AuthRouteFallback } from "@/components/console/DualAuthView";
 import authFormStyles from "@/components/console/AuthForm.module.css";
@@ -216,13 +216,35 @@ describe("console security & clerk session view", () => {
         }),
       }),
     );
-    const props = component.mock.calls.at(-1)?.[0] as { fallback?: React.ReactElement };
+    const props = component.mock.calls.at(-1)?.[0] as { fallback?: React.ReactElement; appearance?: { variables?: { colorBackground?: string } } };
+    expect(props.appearance?.variables?.colorBackground).toBe("#191A1C");
     const { container } = render(props.fallback!);
     const skeleton = container.querySelector("[data-auth-skeleton]");
     expect(skeleton?.getAttribute("aria-busy")).toBe("true");
     expect(skeleton?.textContent).toContain(expectedLabel);
     const routeFallback = wrap(<AuthRouteFallback mode={mode} />);
     expect(routeFallback.container.querySelector("[data-auth-skeleton]")?.textContent).toContain(expectedLabel);
+  });
+
+  it("reveals a reload button in the auth skeleton if Clerk has not loaded after 8s", () => {
+    vi.useFakeTimers();
+    try {
+      authState.clerkEnabled = true;
+      wrap(<DualAuthView mode="masuk" />);
+      const beforeProps = clerkComponents.signIn.mock.calls.at(-1)?.[0] as { fallback?: React.ReactElement };
+      const beforeRender = render(beforeProps.fallback!);
+      expect(beforeRender.queryByRole("button", { name: "Muat ulang form" })).toBeNull();
+      beforeRender.unmount();
+
+      act(() => {
+        vi.advanceTimersByTime(8100);
+      });
+      const afterProps = clerkComponents.signIn.mock.calls.at(-1)?.[0] as { fallback?: React.ReactElement };
+      const afterRender = render(afterProps.fallback!);
+      expect(afterRender.getByRole("button", { name: "Muat ulang form" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders DualAuthView with AXVARA mascot showcase, referral pill, and sanitized fallback without leaking env names", () => {

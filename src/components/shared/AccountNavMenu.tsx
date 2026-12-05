@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ChevronDown,
@@ -29,6 +28,9 @@ type AccountNavMenuProps = {
   locale?: "id" | "en";
 };
 
+// Always use a native document navigation (`<a>`) when crossing from storefront
+// routes into the buyer auth/console CSP zone (`/masuk`, `/daftar`, `/akun*`) so
+// the browser loads the Clerk-enabled CSP header and SSR script tags cleanly.
 function PortalLink({
   href,
   crossHost,
@@ -44,17 +46,11 @@ function PortalLink({
   ariaLabel?: string;
   children: React.ReactNode;
 }) {
-  if (crossHost) {
-    return (
-      <a href={buildBuyerPortalHref(href)} className={className} onClick={onClick} aria-label={ariaLabel}>
-        {children}
-      </a>
-    );
-  }
+  const targetHref = crossHost ? buildBuyerPortalHref(href) : href;
   return (
-    <Link prefetch={false} href={href} className={className} onClick={onClick} aria-label={ariaLabel}>
+    <a href={targetHref} className={className} onClick={onClick} aria-label={ariaLabel}>
       {children}
-    </Link>
+    </a>
   );
 }
 

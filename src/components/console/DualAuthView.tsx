@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Gift, ShieldCheck } from "lucide-react";
@@ -11,7 +11,17 @@ import { useBuyerAuth } from "./ClerkRuntimeContext";
 import { PreferenceControls, useConsolePreferences } from "./ConsolePreferences";
 import { safeBuyerRedirectPath, sanitizeReferralCode } from "@/lib/buyer-account/config";
 
-function AuthCardSkeleton({ isDaftar, label }: { isDaftar: boolean; label: string }) {
+function AuthCardSkeleton({
+  isDaftar,
+  label,
+  retryLabel,
+  onRetry,
+}: {
+  isDaftar: boolean;
+  label: string;
+  retryLabel?: string;
+  onRetry?: () => void;
+}) {
   return (
     <div
       role="status"
@@ -47,6 +57,11 @@ function AuthCardSkeleton({ isDaftar, label }: { isDaftar: boolean; label: strin
             <span className={styles.skeletonSpinner} aria-hidden />
             <span>{label}</span>
           </p>
+          {retryLabel && onRetry ? (
+            <button type="button" onClick={onRetry} className={styles.skeletonRetryBtn}>
+              {retryLabel}
+            </button>
+          ) : null}
         </div>
 
         <div className={`${styles.shimmer} h-11 w-full rounded-[10px]`} aria-hidden />
@@ -127,6 +142,36 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
 
   const isDaftar = mode === "daftar";
   const isDark = theme === "dark";
+  const [slowLoad, setSlowLoad] = useState(false);
+
+  // Defense-in-depth: if a browser ever enters `/masuk` or `/daftar` via soft
+  // navigation under a stale non-Clerk CSP (blocking clerk.browser.js), reload
+  // the document once so it receives the Clerk-enabled CSP header immediately.
+  useEffect(() => {
+    if (!clerkEnabled) return;
+    const CSP_RELOAD_KEY = "axv_clerk_csp_reload";
+    const onCspViolation = (event: SecurityPolicyViolationEvent) => {
+      const blocked = String(event.blockedURI || "").toLowerCase();
+      if (!blocked.includes("clerk")) return;
+      try {
+        const marker = `${window.location.pathname}${window.location.search}`;
+        if (sessionStorage.getItem(CSP_RELOAD_KEY) === marker) return;
+        sessionStorage.setItem(CSP_RELOAD_KEY, marker);
+      } catch {
+        return;
+      }
+      window.location.reload();
+    };
+    window.addEventListener("securitypolicyviolation", onCspViolation);
+    const timer = window.setTimeout(() => {
+      const clerkRuntime = (window as unknown as { Clerk?: { loaded?: boolean } }).Clerk;
+      if (!clerkRuntime?.loaded) setSlowLoad(true);
+    }, 8000);
+    return () => {
+      window.removeEventListener("securitypolicyviolation", onCspViolation);
+      window.clearTimeout(timer);
+    };
+  }, [clerkEnabled]);
 
   const redirectTarget = useMemo(() => {
     const raw = searchParams.get("redirect_url") ?? searchParams.get("next");
@@ -271,7 +316,14 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
             const loadingLabel = isDaftar
               ? t("Menyiapkan form daftar…", "Loading sign-up form…")
               : t("Menyiapkan form masuk…", "Loading sign-in form…");
-            const authFallback = <AuthCardSkeleton isDaftar={isDaftar} label={loadingLabel} />;
+            const authFallback = (
+              <AuthCardSkeleton
+                isDaftar={isDaftar}
+                label={loadingLabel}
+                retryLabel={slowLoad ? t("Muat ulang form", "Reload form") : undefined}
+                onRetry={slowLoad ? () => window.location.reload() : undefined}
+              />
+            );
             return (
               <Suspense fallback={authFallback}>
                 {isDaftar ? (

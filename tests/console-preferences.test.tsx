@@ -7,12 +7,15 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   document.cookie = "axv_locale=; Max-Age=0; Path=/";
+  document.cookie = "axv_console_theme=; Max-Age=0; Path=/";
 });
 
-it("restores the selected theme and flag-based language on returning to the console", () => {
+it("defaults to dark mode and restores selected light/dark theme and flag-based language", () => {
   const controls = <ConsolePreferences><PreferenceControls /></ConsolePreferences>;
   const page = render(controls);
-  fireEvent.click(screen.getByRole("button", { name: "Aktifkan mode gelap" }));
+  expect(page.container.firstElementChild?.getAttribute("data-theme")).toBe("dark");
+  fireEvent.click(screen.getByRole("button", { name: "Aktifkan mode terang" }));
+  expect(page.container.firstElementChild?.getAttribute("data-theme")).toBe("light");
   const langBtn = screen.getByRole("button", { name: /^Bahasa:/ });
   expect(langBtn.querySelector("img")?.getAttribute("src")).toBe("/flags/id.svg");
   fireEvent.click(langBtn);
@@ -23,7 +26,7 @@ it("restores the selected theme and flag-based language on returning to the cons
 
   const nextPage = render(controls);
   expect(nextPage.container.firstElementChild?.getAttribute("lang")).toBe("en");
-  expect(nextPage.container.firstElementChild?.getAttribute("data-theme")).toBe("dark");
-  fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
   expect(nextPage.container.firstElementChild?.getAttribute("data-theme")).toBe("light");
+  fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
+  expect(nextPage.container.firstElementChild?.getAttribute("data-theme")).toBe("dark");
 });

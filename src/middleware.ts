@@ -306,6 +306,9 @@ function securityHeaders(res: Response, req: NextRequest) {
       : `default-src 'self'; script-src 'self' 'unsafe-inline'${devScriptEval} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://images.unsplash.com https://picsum.photos data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; ${YOUTUBE_FRAME} frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
 
   if (!res.headers.has("Content-Security-Policy")) res.headers.set("Content-Security-Policy", csp);
+  if (isBuyerClerkRoute && clerkOrigin) {
+    res.headers.append("Link", `<${clerkOrigin}>; rel=preconnect; crossorigin`);
+  }
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");

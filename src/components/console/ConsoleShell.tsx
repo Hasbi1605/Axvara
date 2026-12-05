@@ -293,7 +293,7 @@ function MobileNav() {
 export default function ConsoleShell({
   children,
   initialLocale,
-  initialTheme = "light",
+  initialTheme = "dark",
 }: {
   children: ReactNode;
   initialLocale?: Locale;
