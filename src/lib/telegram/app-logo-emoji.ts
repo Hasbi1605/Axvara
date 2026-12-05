@@ -75,6 +75,26 @@ const LOGO = {
   protonvpn: "5870566921732100562", // AppsIconsWB (statis)
   jetbrains: "5300808388584678952", // dev_emojis_solid (statis)
   replit: "5987820031424077863", // AppsLog (animasi, video WEBM)
+  // Produk baru 5 Des 2026 — seluruhnya bergerak (animasi video WEBM / TGS).
+  // Pack milik owner (9 ubin 3D berputar dari aset web AXVARA):
+  //   https://t.me/addemoji/axvara_apps_anim_by_Axvara_bot
+  aiapikey: "6097957505588013068", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  windsurf: "6100238837596824470", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  airtable: "6098413811503474615", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  pdf2go: "6097986818739808626", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  autodesk: "6098054206776681820", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  warp: "6100319677471270679", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  openrouter: "6098246415153112827", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  upcloud: "6100416997135229575", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  dramaallinone: "6098052991300936533", // axvara_apps_anim_by_Axvara_bot (animasi 3D, video WEBM)
+  framer: "6132084014346937681", // namlc1Emoji #67 (animasi, video WEBM)
+  mobbin: "6131674493510231476", // namlc1Emoji #76 (animasi, video WEBM)
+  n8n: "6133957427541843855", // namlc1Emoji #77 (animasi spark node, video WEBM)
+  railway: "6131830684290916405", // namlc1Emoji #81 (animasi, video WEBM)
+  manus: "5987593901395942862", // AppsLog #9 (animasi, video WEBM)
+  runway: "5987894776739928612", // AppsLog #12 (animasi, video WEBM)
+  lovable: "5987885456660897622", // AppsLog #18 (animasi, video WEBM)
+  deepl: "5307859990445320397", // app_set #123 (animasi TGS)
   tradingview: "5870756282545213172", // AppsIconsWB (statis)
   card: "5445353829304387411", // FinanceEmoji
   kick: "5206341617996300902", // AppLogosEmoji
@@ -151,11 +171,15 @@ const LOGO = {
 } as const;
 
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [
-  // AI — Grok di atas Cursor ("Grok + Cursor Premium"), Reader di atas Labs.
+  // AI — AI API Key di atas ChatGPT/Claude ("AI API Key (Claude, GPT & DeepSeek)"),
+  // Grok di atas Cursor ("Grok + Cursor Premium"), Reader di atas Labs.
+  [/ai\s*api\s*key/i, LOGO.aiapikey],
   [/chat\s*gpt|openai|\bgpt\b|codex|sora/i, LOGO.chatgpt],
   [/claude|anthropic/i, LOGO.claude],
   [/gemini|google\s*ai/i, LOGO.gemini],
   [/grok/i, LOGO.grok],
+  [/\bmanus\b/i, LOGO.manus],
+  [/\bdevin\b|\bwindsurf\b/i, LOGO.windsurf],
   [/\bmuse\b/i, LOGO.muse],
   [/eleven\s*reader/i, LOGO.elevenreader],
   [/eleven\s*labs?/i, LOGO.elevenlabs],
@@ -171,6 +195,12 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/email\s*(kampus|student|edu)|\bgmail\b/i, LOGO.gmail],
   [/jetbrains/i, LOGO.jetbrains],
   [/replit/i, LOGO.replit],
+  [/\blovable\b/i, LOGO.lovable],
+  [/\bn8n\b/i, LOGO.n8n],
+  [/open\s*router/i, LOGO.openrouter],
+  [/\brailway\b/i, LOGO.railway],
+  [/\bwarp\b/i, LOGO.warp],
+  [/up\s*cloud/i, LOGO.upcloud],
   [/trading\s*view/i, LOGO.tradingview],
   [/canva/i, LOGO.canva],
   [/cap\s*cut/i, LOGO.capcut],
@@ -196,6 +226,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/vision\s*(\+|plus)/i, LOGO.visionplus],
   [/fizzo/i, LOGO.fizzo],
   [/drakor/i, LOGO.drakor],
+  [/drama\s*all\s*in\s*one/i, LOGO.dramaallinone],
   [/drama\s*box/i, LOGO.dramabox],
   [/get\s*contact/i, LOGO.getcontact],
   // Produktivitas — Microsoft dibedakan per produk
@@ -211,6 +242,9 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/microsoft\s*365|\bm365\b|\bms\s*365\b/i, LOGO.m365],
   [/microsoft|\bvisio\b/i, LOGO.microsoft],
   [/grammarly/i, LOGO.grammarly],
+  [/\bdeepl\b/i, LOGO.deepl],
+  [/\bairtable\b/i, LOGO.airtable],
+  [/pdf\s*2\s*go/i, LOGO.pdf2go],
   [/ilove\s*pdf|i\s*love\s*pdf/i, LOGO.ilovepdf],
   [/cam\s*scanner/i, LOGO.camscanner],
   [/wattpad/i, LOGO.wattpad],
@@ -239,6 +273,10 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bwink\b/i, LOGO.wink],
   [/ibis\s*paint/i, LOGO.ibispaint],
   [/beauty\s*plus/i, LOGO.beautyplus],
+  [/autodesk/i, LOGO.autodesk],
+  [/\bframer\b/i, LOGO.framer],
+  [/\bmobbin\b/i, LOGO.mobbin],
+  [/\brunway\b/i, LOGO.runway],
   // VPN
   [/\bhma\b|hide\s*my\s*ass/i, LOGO.hma],
   [/surf\s*shark/i, LOGO.surfshark],

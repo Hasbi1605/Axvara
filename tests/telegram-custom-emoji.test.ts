@@ -181,6 +181,27 @@ describe("app logos and stripping", () => {
     expect(appLogoEmojiId("ElevenLabs")).toBe("5987854309558066066");
     expect(appLogoEmojiId("Gamma AI")).toBe("5988084597114543318");
     expect(appLogoEmojiId("Replit Core")).toBe("5987820031424077863");
+    // Produk baru 5 Des 2026 (seluruhnya animasi WEBM/TGS) + AI API Key terpisah dari ChatGPT/Claude.
+    expect(appLogoEmojiId("AI API Key (Claude, GPT & DeepSeek)")).toBe("6097957505588013068");
+    expect(appLogoEmojiId("Airtable")).toBe("6098413811503474615");
+    expect(appLogoEmojiId("Autodesk Admin")).toBe("6098054206776681820");
+    expect(appLogoEmojiId("Framer Pro")).toBe("6132084014346937681");
+    expect(appLogoEmojiId("Mobbin")).toBe("6131674493510231476");
+    expect(appLogoEmojiId("Runway Pro")).toBe("5987894776739928612");
+    expect(appLogoEmojiId("Lovable Pro")).toBe("5987885456660897622");
+    expect(appLogoEmojiId("Manus Pro")).toBe("5987593901395942862");
+    expect(appLogoEmojiId("n8n Starter")).toBe("6133957427541843855");
+    expect(appLogoEmojiId("OpenRouter Credit")).toBe("6098246415153112827");
+    expect(appLogoEmojiId("Railway Hobby")).toBe("6131830684290916405");
+    expect(appLogoEmojiId("Warp Build")).toBe("6100319677471270679");
+    expect(appLogoEmojiId("PDF2Go Premium")).toBe("6097986818739808626");
+    expect(appLogoEmojiId("Deepl")).toBe("5307859990445320397");
+    expect(appLogoEmojiId("Devin AI Windsurf")).toBe("6100238837596824470");
+    expect(appLogoEmojiId("Upcloud")).toBe("6100416997135229575");
+    expect(appLogoEmojiId("Drama All In One")).toBe("6098052991300936533");
+    expect(appLogoEmojiId("Drama All In One")).not.toBe(appLogoEmojiId("Dramabox"));
+    expect(appLogoEmojiId("AI API Key (Claude, GPT & DeepSeek)")).not.toBe(appLogoEmojiId("ChatGPT Plus"));
+    expect(appLogoEmojiId("Claude API Credit")).toBe("5321196473784773037");
     // Vision+ punya logo sendiri, bukan logo Microsoft Visio.
     expect(appLogoEmojiId("Vision Plus")).toBeDefined();
     expect(appLogoEmojiId("Vision Plus")).not.toBe(appLogoEmojiId("Microsoft Visio"));
