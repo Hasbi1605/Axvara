@@ -4,7 +4,7 @@ const SUPPLIER_DURATION_RE =
   /\b(?:durasi|masa[ \t]+aktif|duration|validity)\b[ \t]*(?:[:\-—–][ \t]*)*(\d+(?:[ \t]*[-–—][ \t]*\d+)?)[ \t]*(hari|days?|minggu|weeks?|bulan|months?|tahun|years?)\b/i;
 
 const LABEL_HAS_DURATION_RE =
-  /\b\d+(?:\s*[-–]\s*\d+)?\s*(?:hari|bulan|tahun|minggu|days?|months?|years?|weeks?)\b/i;
+  /\b(?:\d+(?:\s*[-–]\s*\d+)?\s*(?:hari|bulan|tahun|minggu|days?|months?|years?|weeks?)|lifetime|selamanya|permanen)\b/i;
 
 const UNIT_ID_MAP: Record<string, string> = {
   hari: "Hari",

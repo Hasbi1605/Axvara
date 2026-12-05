@@ -108,7 +108,12 @@ export async function syncJaspayCatalog(
     result.durationMs = Date.now() - started;
     return result;
   }
-  const { normalizeJaspayCatalog, jaspayVariantId, jaspayMirrorStock } = await import("../jaspay");
+  const {
+    normalizeJaspayCatalog,
+    jaspayVariantId,
+    jaspayMirrorStock,
+    formatJaspayInitialLabel,
+  } = await import("../jaspay");
   const products = normalizeJaspayCatalog(raw);
   result.total = products.length;
   const cachedRules = (await db
@@ -183,8 +188,12 @@ export async function syncJaspayCatalog(
         const markupPercent = existing?.markup_percent != null ? Number(existing.markup_percent) : defaultMarkupPercent();
         const markupFixed = existing?.markup_fixed != null ? Number(existing.markup_fixed) : defaultMarkupFixed();
         const sellPrice = calculateSellPrice(pkg.price, markupPercent, markupFixed);
-        const packageDuration = product.duration || /(?:^|[|])duration=(\d+)(?:[|]|$)/.exec(pkg.packageId)?.[1]?.concat(" Hari") || /(\d+)\s*hari/i.exec(pkg.packageName)?.[0] || null;
+        const packageDuration = product.duration
+          || /(?:^|[|])duration=(\d+)(?:[|]|$)/.exec(pkg.packageId)?.[1]?.concat(" Hari")
+          || /(\d+)\s*hari/i.exec(pkg.packageName)?.[1]?.concat(" Hari")
+          || null;
         const duration = parseWrDuration(packageDuration);
+        const displayLabel = formatJaspayInitialLabel(pkg.packageName) || pkg.packageName;
         if (!existing) {
           if (product.maxQuantity == null) {
             // Cap invalid/missing: varian baru TIDAK dibuat (fail-closed;
@@ -210,13 +219,16 @@ export async function syncJaspayCatalog(
               `INSERT INTO product_variants (product_id, sku, label, duration_value, duration_unit, duration_label,
                  warranty_type, warranty_value, warranty_unit, warranty_label,
                  price, stock, fulfillment_mode, is_active, sort_order,
-                 wr_variant_id, wr_auto_managed, created_at, updated_at) WITH archive_candidate(product_id, sku, label, duration_value, duration_unit, duration_label,
+                 wr_variant_id, wr_auto_managed, created_at, updated_at)
+               WITH archive_candidate(product_id, sku, label, duration_value, duration_unit, duration_label,
                  warranty_type, warranty_value, warranty_unit, warranty_label,
                  price, stock, fulfillment_mode, is_active, sort_order,
-                 wr_variant_id, wr_auto_managed, created_at, updated_at) AS (VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?)) SELECT * FROM archive_candidate WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=archive_candidate.product_id AND archive_parent.archived_at IS NULL)`,
+                 wr_variant_id, wr_auto_managed, created_at, updated_at)
+               AS (VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?))
+               SELECT * FROM archive_candidate WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=archive_candidate.product_id AND archive_parent.archived_at IS NULL)`,
               axvaraProductId,
               sku,
-              pkg.packageName,
+              displayLabel,
               duration.value,
               duration.unit,
               duration.label || null,
@@ -342,20 +354,22 @@ export async function syncJaspayCatalog(
           );
           const axId = existing.axvara_variant_id != null ? Number(existing.axvara_variant_id) : 0;
           if (axId > 0) {
+            const prevFormattedName = previousSupplierName ? formatJaspayInitialLabel(previousSupplierName) : null;
             const updateRes = await db.execRun(
               `UPDATE product_variants SET
-                 label=CASE WHEN label IS NULL OR label='' OR label IS ? THEN ? ELSE label END,
+                 label=CASE WHEN label IS NULL OR label='' OR label IS ? OR label IS ? THEN ? ELSE label END,
                  price=?, stock=?,
                  compare_price=CASE WHEN compare_price <= ? THEN NULL ELSE compare_price END,
                  duration_value=?, duration_unit=?, duration_label=?,
                  updated_at=datetime('now')
                WHERE EXISTS(SELECT 1 FROM products archive_parent WHERE archive_parent.id=product_variants.product_id AND archive_parent.archived_at IS NULL) AND id=?
                  AND NOT EXISTS(SELECT 1 FROM wr_variants mg WHERE mg.wr_variant_id=? AND (mg.markup_percent IS NOT ? OR mg.markup_fixed IS NOT ?))
-                 AND (((label IS NULL OR label='' OR label IS ?) AND label IS NOT ?)
+                 AND (((label IS NULL OR label='' OR label IS ? OR label IS ?) AND label IS NOT ?)
                       OR price IS NOT ? OR stock IS NOT ? OR duration_value IS NOT ?
                       OR duration_unit IS NOT ? OR duration_label IS NOT ?)`,
               previousSupplierName,
-              pkg.packageName,
+              prevFormattedName,
+              displayLabel,
               sellPrice,
               stock,
               sellPrice,
@@ -367,7 +381,8 @@ export async function syncJaspayCatalog(
               storedMarkupPercent,
               storedMarkupFixed,
               previousSupplierName,
-              pkg.packageName,
+              prevFormattedName,
+              displayLabel,
               sellPrice,
               stock,
               duration.value,

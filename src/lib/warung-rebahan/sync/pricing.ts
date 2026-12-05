@@ -37,7 +37,7 @@ export function generateProductSlug(name: string): string {
   return slug || "produk-wr";
 }
 
-/** "7 Hari" → {7,day}; "1 Bulan" → {1,month}; "Lifetime" → lifetime. */
+/** "7 Hari" → {7,day}; "1 Bulan" → {1,month}; "Lifetime" / "Lifetime Hari" → lifetime. */
 export function parseWrDuration(wrDuration: string | null | undefined): {
   value: number | null;
   unit: "day" | "month" | "year" | "lifetime" | "custom" | null;
@@ -47,7 +47,11 @@ export function parseWrDuration(wrDuration: string | null | undefined): {
   if (!label) return { value: null, unit: null, label: "" };
   const lowered = label.toLowerCase();
   if (lowered.includes("lifetime") || lowered.includes("selamanya")) {
-    return { value: null, unit: "lifetime", label };
+    const normalized = lowered.includes("selamanya") && !lowered.includes("lifetime") ? "Selamanya" : "Lifetime";
+    return { value: null, unit: "lifetime", label: normalized };
+  }
+  if (/^random(?:\s+(?:hari|days?))?$/i.test(label)) {
+    return { value: null, unit: null, label: "" };
   }
   const match = lowered.match(/(\d+)\s*(hari|day|minggu|week|bulan|month|tahun|year)/);
   if (!match) return { value: null, unit: "custom", label };

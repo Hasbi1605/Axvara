@@ -413,7 +413,12 @@ export async function getActiveVariant(variantId: number): Promise<VariantSummar
 // ---- Format helpers ----
 
 export function formatDuration(v: Partial<Pick<VariantSummary, "duration_label" | "duration_value" | "duration_unit">>): string {
-  if (v.duration_label) return v.duration_label;
+  if (v.duration_label) {
+    const raw = String(v.duration_label).trim();
+    if (/^random(?:\s+(?:hari|days?))?$/i.test(raw)) return "";
+    if (/^lifetime\s+(?:hari|days?)$/i.test(raw)) return "Lifetime";
+    return raw;
+  }
   if (!v.duration_value || !v.duration_unit) return "";
   const unitMap: Record<string, string> = { day: "Hari", month: "Bulan", year: "Tahun", lifetime: "Selamanya", custom: "" };
   if (v.duration_unit === "lifetime") return "Selamanya";
@@ -455,7 +460,7 @@ export function variantLabelDuration(v: VariantLabelInput): string | null {
   const kind = supplierVariantOf(v);
   let duration = "";
   if (kind === "wr") {
-    duration = formatDuration(v).trim();
+    duration = labelContainsDuration(label) ? "" : formatDuration(v).trim();
   } else if (kind === "sk" && !labelContainsDuration(label)) {
     const hasAdminDuration =
       (v.duration_label != null && String(v.duration_label).trim() !== "")

@@ -218,3 +218,73 @@ export function normalizeJaspayCatalog(apiProducts: unknown): JaspayNormalizedPr
 export function jaspayMirrorStock(productAvailable: boolean, packageAvailable: boolean): number {
   return productAvailable && packageAvailable ? -1 : 0;
 }
+
+const JASPAY_DURATION_UNIT_MAP: Record<string, string> = {
+  hari: "Hari",
+  day: "Hari",
+  days: "Hari",
+  minggu: "Minggu",
+  week: "Minggu",
+  weeks: "Minggu",
+  bulan: "Bulan",
+  month: "Bulan",
+  months: "Bulan",
+  tahun: "Tahun",
+  year: "Tahun",
+  years: "Tahun",
+};
+
+function normalizeJaspayDurationToken(token: string): string | null {
+  const m = /^(\d+(?:\s*[-–]\s*\d+)?)\s*(hari|days?|minggu|weeks?|bulan|months?|tahun|years?)$/i.exec(token.trim());
+  if (!m) return null;
+  const unit = JASPAY_DURATION_UNIT_MAP[m[2].toLowerCase()];
+  if (!unit) return null;
+  return `${m[1].replace(/\s+/g, "")} ${unit}`;
+}
+
+/**
+ * Bersihkan nama paket mentah Jaspay menjadi label awal pembeli yang rapi
+ * (mis. "VIP · Email · None · 7 hari" -> "VIP - 7 Hari",
+ * "Akun baru · 14 hari · Backfree" -> "Akun Baru - 14 Hari (Garansi Backfree)").
+ * Nama mentah tetap disimpan di `wr_variants.wr_variant_name` untuk korelasi/guard.
+ */
+export function formatJaspayInitialLabel(packageName: string): string {
+  const raw = String(packageName ?? "").replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  if (!/[·•]/.test(raw)) {
+    return normalizeJaspayDurationToken(raw) ?? raw;
+  }
+  const tokens = raw.split(/\s*[·•]\s*/).map((part) => part.trim()).filter(Boolean);
+  const descriptors: string[] = [];
+  let duration: string | null = null;
+  let warrantySuffix: string | null = null;
+
+  for (const token of tokens) {
+    const lowered = token.toLowerCase();
+    if (lowered === "none" || lowered === "email" || /^(?:no|tanpa)\s*garansi$|^nogar$/i.test(lowered)) {
+      continue;
+    }
+    if (lowered === "backfree") {
+      warrantySuffix = "(Garansi Backfree)";
+      continue;
+    }
+    if (/^garansi\b/i.test(lowered)) {
+      warrantySuffix = `(${token.charAt(0).toUpperCase()}${token.slice(1)})`;
+      continue;
+    }
+    const dur = normalizeJaspayDurationToken(token);
+    if (dur && !duration) {
+      duration = dur;
+      continue;
+    }
+    if (lowered === "akun baru") descriptors.push("Akun Baru");
+    else if (lowered === "akun sendiri") descriptors.push("Akun Sendiri");
+    else descriptors.push(token);
+  }
+
+  let base = descriptors.join(" ");
+  if (base && duration) base = `${base} - ${duration}`;
+  else if (!base && duration) base = duration;
+  if (!base) return raw;
+  return warrantySuffix ? `${base} ${warrantySuffix}` : base;
+}
