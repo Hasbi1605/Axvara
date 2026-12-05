@@ -71,6 +71,7 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
   const closeRef = useRef<HTMLButtonElement>(null);
   const agreeRef = useRef<HTMLInputElement>(null);
   const readPanelRef = useRef<HTMLDivElement>(null);
+  const soldOutDetailsRef = useRef<HTMLDetailsElement>(null);
 
   // Escape, focus trap, scroll lock, dan restore fokus — sebelumnya modal ini
   // tidak punya satu pun sehingga pengguna keyboard terjebak di latar.
@@ -91,7 +92,7 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
     const purchasable = (v: VariantOption): boolean => { const eff = effOf(v); return eff !== 0 && (eff === -1 || eff >= minOf(v)); };
     const rawBuyable = (v: VariantOption): boolean => v.stock !== 0 && (v.stock === -1 || v.stock >= minOf(v));
     const initialFor = (list: VariantOption[]): number | null => {
-      const fromPage = list.find((v) => v.id === initialVariantId && purchasable(v));
+      const fromPage = list.find((v) => v.id === initialVariantId && (mode === "select" || purchasable(v)));
       if (fromPage) return fromPage.id;
       if (mode === "select" || list.length === 0) return null;
       return (list.find(purchasable) || list.find((v) => rawBuyable(v)) || list[0]).id;
@@ -140,7 +141,11 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
   // Daftar panjang: tampilkan varian terpilih tanpa pembeli harus menggulir.
   useEffect(() => {
     if (loading || selectedId == null) return;
+    if (soldOutDetailsRef.current && soldOutPool.some((v) => v.id === selectedId)) {
+      soldOutDetailsRef.current.open = true;
+    }
     document.getElementById(`quick-variant-${selectedId}`)?.scrollIntoView?.({ block: "nearest" });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, selectedId]);
 
   const variantMinQtyOf = (v: VariantOption): number => Math.max(1, Number(v.min_qty ?? 1) || 1);
@@ -190,6 +195,7 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
   const currentPrice = selected ? selected.price : (product.minPrice ?? product.price);
   const currentCompare = selected ? selected.compare_price : product.comparePrice;
   const isOutOfStock = selected ? effOf(selected) === 0 || isBelowMinimum(selected) : false;
+  const selectedBelowMin = selected ? effOf(selected) !== 0 && isBelowMinimum(selected) : false;
   // Minimum pembelian varian terpilih (migrasi 0034): stepper dibuka di min.
   const selectedMinQty = selected ? Math.max(1, Number(selected.min_qty ?? 1) || 1) : 1;
   const selectedMaxQty = selected
@@ -435,13 +441,12 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                         role="radio"
                         aria-checked={active}
                         aria-label={ariaLabel}
-                        disabled={outStock}
                         onClick={() => pick(v.id)}
-                        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${
-                          outStock
-                            ? "opacity-35 bg-white/[0.02] border-white/5 cursor-not-allowed"
-                            : active
+                        className={`flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${
+                          active
                             ? "border-[#00E5FF] bg-[#00E5FF]/10 text-white"
+                            : outStock
+                            ? "opacity-70 bg-white/[0.02] border-white/10 text-white/70 hover:border-white/25 hover:opacity-100"
                             : "border-white/10 bg-white/[0.04] text-white/75 hover:border-white/20 hover:text-white"
                         }`}
                       >
@@ -469,13 +474,12 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                       role="radio"
                       aria-checked={active}
                       aria-label={ariaLabel}
-                      disabled={outStock}
                       onClick={() => pick(v.id)}
-                      className={`flex flex-col items-start p-3 sm:p-3.5 rounded-xl border text-left transition relative ${
-                        outStock
-                          ? "opacity-35 bg-white/[0.02] border-white/5 cursor-not-allowed"
-                          : active
+                      className={`flex cursor-pointer flex-col items-start p-3 sm:p-3.5 rounded-xl border text-left transition relative ${
+                        active
                           ? "border-[#00E5FF] bg-[#00E5FF]/10 text-white shadow-[0_0_15px_rgba(0,229,255,0.15)]"
+                          : outStock
+                          ? "opacity-70 bg-white/[0.02] border-white/10 text-white/70 hover:border-white/25 hover:opacity-100"
                           : "border-white/10 bg-white/[0.04] text-white/70 hover:border-white/20 hover:text-white"
                       }`}
                     >
@@ -525,6 +529,7 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
               )}
               {visibleSoldOut.length > 0 && (
                 <details
+                  ref={soldOutDetailsRef}
                   data-testid="soldout-variants-disclosure"
                   open={searchable && Boolean(needle) && visibleVariants.length === 0 ? true : undefined}
                   className="ax-soldout-disclosure group mt-2.5 border-t border-white/[0.08] pt-2"
@@ -549,29 +554,41 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                     {visibleSoldOut.map((v) => {
                       const eff = effOf(v);
                       const belowMin = eff !== 0 && isBelowMinimum(v);
+                      const active = v.id === selectedId;
+                      const ariaLabel = t.variantAria(formatVariantLabel(v, displayLocale), prices.text(v.price), belowMin ? "below" : "out", Number(v.min_qty ?? 1));
                       return (
-                        <li
-                          key={v.id}
-                          className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 opacity-65"
-                        >
-                          <div className="min-w-0">
-                            <span className="block break-words text-xs font-medium text-white/80">
-                              {formatVariantLabel(v, displayLocale)}
-                            </span>
-                            {v.warranty_type && v.warranty_type !== "none" && catalogWarranty(v, prices.locale) && (
-                              <span className="mt-0.5 block text-[11px] text-white/45">
-                                {catalogWarranty(v, prices.locale)}
+                        <li key={v.id}>
+                          <button
+                            id={`quick-variant-${v.id}`}
+                            type="button"
+                            aria-pressed={active}
+                            aria-label={ariaLabel}
+                            onClick={() => pick(v.id)}
+                            className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
+                              active
+                                ? "border-[#00E5FF] bg-[#00E5FF]/10 opacity-100"
+                                : "border-white/[0.07] bg-white/[0.02] opacity-75 hover:border-white/20 hover:bg-white/[0.05] hover:opacity-100"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="block break-words text-xs font-medium text-white/90">
+                                {formatVariantLabel(v, displayLocale)}
                               </span>
-                            )}
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <span className="block text-xs font-semibold tabular-nums text-white/65">
-                              <Price idr={v.price} prices={prices} />
-                            </span>
-                            <span className="mt-0.5 block text-[10px] font-semibold text-red-400/90">
-                              {belowMin ? t.stockBelowMin : t.outShort}
-                            </span>
-                          </div>
+                              {v.warranty_type && v.warranty_type !== "none" && catalogWarranty(v, prices.locale) && (
+                                <span className="mt-0.5 block text-[11px] text-white/45">
+                                  {catalogWarranty(v, prices.locale)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <span className="block text-xs font-semibold tabular-nums text-white/75">
+                                <Price idr={v.price} prices={prices} />
+                              </span>
+                              <span className="mt-0.5 block text-[10px] font-semibold text-red-400/90">
+                                {belowMin ? t.stockBelowMin : t.outShort}
+                              </span>
+                            </div>
+                          </button>
                         </li>
                       );
                     })}
@@ -661,17 +678,32 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                   {t.modalReviewTitle}
                 </p>
                 {selected && (
-                  <span className="truncate text-[11px] font-medium text-[#00E5FF]/85 max-w-[60%]">
-                    {formatVariantLabel(selected, displayLocale)}
+                  <span className="inline-flex min-w-0 max-w-[65%] items-center gap-1.5">
+                    <span className="truncate text-[11px] font-medium text-[#00E5FF]/85">
+                      {formatVariantLabel(selected, displayLocale)}
+                    </span>
+                    {isOutOfStock && (
+                      <span className="shrink-0 rounded-full border border-red-400/30 bg-red-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-red-300">
+                        {selectedBelowMin ? t.stockBelowMin : t.outShort}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
               {selected && (
                 <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs lg:hidden">
                   <span className="truncate font-semibold text-white">
-                    {formatVariantLabel(selected, displayLocale)} · {safeModalQty}×
+                    {isOutOfStock
+                      ? formatVariantLabel(selected, displayLocale)
+                      : `${formatVariantLabel(selected, displayLocale)} · ${safeModalQty}×`}
                   </span>
-                  <span className="shrink-0 font-semibold text-[#00E5FF]">{prices.text(modalTotal)}</span>
+                  {isOutOfStock ? (
+                    <span className="shrink-0 rounded-full border border-red-400/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-300">
+                      {selectedBelowMin ? t.stockBelowMin : t.outShort}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 font-semibold text-[#00E5FF]">{prices.text(modalTotal)}</span>
+                  )}
                 </div>
               )}
               <div
@@ -740,19 +772,21 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
             {mobileStep === "pick" && (
               <button
                 type="button"
-                disabled={!selected || isOutOfStock || loading}
+                disabled={!selected || loading}
                 onClick={() => {
                   setAgreeError(false);
                   setMobileStep("review");
                   requestAnimationFrame(() => readPanelRef.current?.scrollTo?.({ top: 0 }));
                 }}
                 className={`lg:hidden w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] ${
-                  mode === "checkout"
+                  isOutOfStock
+                    ? "border border-white/15 bg-white/10 text-white hover:bg-white/15"
+                    : mode === "checkout"
                     ? "bg-[#00E5FF] text-[#080C1E] hover:bg-[#00D0E8] shadow-[0_4px_16px_rgba(0,229,255,0.3)]"
                     : "bg-white text-[#080C1E] hover:bg-white/90"
                 } disabled:opacity-40 disabled:cursor-not-allowed`}
               >
-                {t.modalNextReview(prices.text(modalTotal))} →
+                {isOutOfStock ? `${t.modalViewDetails} →` : `${t.modalNextReview(prices.text(modalTotal))} →`}
               </button>
             )}
 
@@ -792,7 +826,9 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                 disabled={!selected || isOutOfStock || loading || navigating}
                 onClick={handleConfirm}
                 className={`w-full h-11 sm:h-12 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] ${
-                  mode === "checkout"
+                  isOutOfStock
+                    ? "border border-white/10 bg-white/[0.06] text-white/55"
+                    : mode === "checkout"
                     ? "bg-[#00E5FF] text-[#080C1E] hover:bg-[#00D0E8] shadow-[0_4px_16px_rgba(0,229,255,0.3)]"
                     : "bg-white text-[#080C1E] hover:bg-white/90"
                 } disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -801,6 +837,8 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                   <>
                     <InlineSpinner tone="dark" /> {t.openingCheckout}
                   </>
+                ) : isOutOfStock ? (
+                  t.soldOut
                 ) : mode === "checkout" ? (
                   <>
                     <IosIcon name="lightning-bolt" size={14} tint="black" /> {t.buyTotal(prices.text(modalTotal))}

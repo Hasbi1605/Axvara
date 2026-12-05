@@ -1,12 +1,18 @@
 .page {
   --paper: var(--cx-canvas, #f4f2ee); --ink: #202426; --rule: #cdd1d1;
   --social: #edf2f4; --focus: #226e80;
+  --card-bg: #ffffff; --card-border: #e4e1da; --card-footer: #faf9f6;
+  --card-shadow: 0 14px 34px -18px rgba(30, 27, 20, 0.16);
+  --skel-base: #ece9e2; --skel-hi: #f7f5f0; --skel-cta: #d9d5cc;
   display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   min-height: 100dvh; padding: 12px; background: var(--paper); color: var(--ink);
 }
 :global(.console-root[data-theme="dark"]) .page {
   --paper: var(--cx-canvas, #121315); --ink: #f3f4f4; --rule: #50585c;
   --social: #2b343a; --focus: #98d9e4;
+  --card-bg: #191a1c; --card-border: #2f3136; --card-footer: #151618;
+  --card-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.7);
+  --skel-base: #25272b; --skel-hi: #303338; --skel-cta: #3a3d44;
 }
 .form .social { min-height: 44px; border-radius: 10px; background: var(--social); color: var(--ink); border: 1px solid #77858d; box-shadow: none; transition: border-color .15s; }
 .form .social:hover:not(:disabled) { border-color: var(--ink); }
@@ -16,6 +22,85 @@
 .form .social:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .form .dividerLine { background-color: var(--rule); }
 .form .credit { width: 100%; border-top: 1px solid var(--rule); }
+.form :global(.cl-logoBox) { height: 34px; background: transparent; border: 0; box-shadow: none; }
+.form :global(.cl-logoImage) { width: 34px; height: 34px; object-fit: contain; background: transparent; }
+:global(.console-root[data-theme="dark"]) .form :global(.cl-logoImage) { filter: brightness(0) invert(1); }
+
+/* Skeleton halus ber-shimmer + progress bar saat ClerkJS memuat form login/daftar */
+.skeletonCard {
+  position: relative; width: 100%; overflow: hidden; border-radius: 16px;
+  border: 1px solid var(--card-border); background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+.skeletonProgressTrack {
+  position: relative; width: 100%; height: 2.5px; overflow: hidden;
+  background: var(--skel-base);
+}
+.skeletonProgressBar {
+  position: absolute; inset-block: 0; width: 42%; border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #147269 45%, #226e80 55%, transparent);
+  animation: authProgressSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+:global(.console-root[data-theme="dark"]) .skeletonProgressBar {
+  background: linear-gradient(90deg, transparent, #e6c08e 45%, #f2d4aa 55%, transparent);
+}
+.skeletonBody { padding: 24px 28px 26px; display: flex; flex-direction: column; gap: 18px; }
+.skeletonHeader { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 4px; }
+.skeletonPrism {
+  width: 34px; height: 31px; color: var(--ink); opacity: 0.78;
+  animation: prismPulse 1.8s ease-in-out infinite;
+}
+.skeletonStatus {
+  display: inline-flex; align-items: center; gap: 7px; margin-top: 2px;
+  font-size: 12.5px; font-weight: 500; color: var(--ink); opacity: 0.68;
+}
+.skeletonSpinner {
+  width: 14px; height: 14px; border-radius: 999px;
+  border: 2px solid var(--skel-cta); border-top-color: #147269;
+  animation: authSpin 0.75s linear infinite;
+}
+:global(.console-root[data-theme="dark"]) .skeletonSpinner {
+  border-color: #35383f; border-top-color: #e6c08e;
+}
+.shimmer {
+  position: relative; overflow: hidden; border-radius: 8px;
+  background: linear-gradient(90deg, var(--skel-base) 25%, var(--skel-hi) 50%, var(--skel-base) 75%);
+  background-size: 220% 100%;
+  animation: authShimmer 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.shimmerCta {
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--skel-cta) 25%, var(--skel-hi) 50%, var(--skel-cta) 75%);
+  background-size: 220% 100%;
+  animation: authShimmer 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.skeletonDivider { display: flex; align-items: center; gap: 12px; }
+.skeletonRule { flex: 1; height: 1px; background: var(--rule); opacity: 0.65; }
+.skeletonFooter {
+  border-top: 1px solid var(--card-border); background: var(--card-footer);
+  padding: 16px 24px; display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+
+@keyframes authShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@keyframes authProgressSweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(350%); }
+}
+@keyframes authSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes prismPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.985); }
+  50% { opacity: 0.92; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeletonProgressBar, .skeletonSpinner, .skeletonPrism, .shimmer, .shimmerCta { animation: none; }
+}
 @media (max-width: 899px) {
   .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; padding: 8px; }
+  .skeletonBody { padding: 22px 20px 24px; }
 }

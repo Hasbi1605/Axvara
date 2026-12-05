@@ -235,12 +235,15 @@ export function activationStepCount(groups: ActivationGroup[]): number {
 export function VariantIdentity({
   label,
   sharedLabel,
+  statusLabel,
   onChoose,
 }: {
   /** Label lengkap varian terpilih; null = belum memilih. */
   label: string | null;
   /** Dipakai saat belum memilih tetapi seluruh varian memang berbagi salinan yang sama. */
   sharedLabel?: string | null;
+  /** Badge status opsional saat menginspeksi varian stok habis / stok < min. */
+  statusLabel?: string | null;
   /** Membuka panel pilih varian. Tanpa ini (varian tunggal/salinan sama) tombol tidak tampil. */
   onChoose?: () => void;
 }) {
@@ -250,7 +253,14 @@ export function VariantIdentity({
       <div className="min-w-0 flex-1" aria-live="polite" aria-atomic="true">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-white/55">{label || sharedLabel ? (en ? "Variant details" : "Detail untuk varian") : (en ? "No variant selected" : "Belum ada varian dipilih")}</p>
         {label ? (
-          <p className="mt-0.5 break-words text-sm font-semibold text-[#00E5FF]">{label}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 break-words text-sm font-semibold text-[#00E5FF]">
+            <span>{label}</span>
+            {statusLabel && (
+              <span className="rounded-full border border-red-400/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-red-300">
+                {statusLabel}
+              </span>
+            )}
+          </p>
         ) : sharedLabel ? (
           <p className="mt-0.5 break-words text-sm font-semibold text-white">{sharedLabel}</p>
         ) : (

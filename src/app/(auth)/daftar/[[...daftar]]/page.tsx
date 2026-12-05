@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import DualAuthView from "@/components/console/DualAuthView";
+import DualAuthView, { AuthRouteFallback } from "@/components/console/DualAuthView";
 import { requestLocale } from "@/lib/i18n/server-locale";
 
 export const runtime = "edge";
@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function DaftarPage() {
   return (
-    <Suspense>
+    <Suspense fallback={<AuthRouteFallback mode="daftar" />}>
       <DualAuthView mode="daftar" />
     </Suspense>
   );

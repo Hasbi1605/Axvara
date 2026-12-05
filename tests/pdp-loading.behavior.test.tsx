@@ -7,8 +7,9 @@
 //   membawa ke checkout TANPA varian → buntu);
 // - varian gagal dimuat: ada Coba lagi, dan Beli membuka modal, bukan checkout.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Product } from "@/lib/products";
+import { resolveVariantCopy } from "@/lib/product-copy/resolve";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -163,8 +164,12 @@ describe("PDP loading", () => {
     expect(pending.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
   });
 
-  it("Opsi B Hybrid PDP: melipat varian habis secara default tertutup saat ada varian siap beli, dan tampil terbuka tanpa lipatan bila semua habis", () => {
+  it("Opsi B Hybrid PDP: melipat varian habis secara default tertutup saat ada varian siap beli, tetapi tetap bisa diklik untuk melihat S&K, cara aktivasi, dan deskripsi sambil tombol beli nonaktif", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ products: [] }) })));
+    const readyVariant = {
+      ...variants[0],
+      copy: resolveVariantCopy("S&K khusus varian 1 Bulan tersedia", "Aktivasi 1 Bulan via email"),
+    };
     const soldOutVariant = {
       ...variants[0],
       id: 99,
@@ -175,22 +180,57 @@ describe("PDP loading", () => {
       warranty_type: "full",
       warranty_value: 30,
       warranty_unit: "day",
+      copy: resolveVariantCopy("S&K khusus varian habis Plus Full Garansi", "Aktivasi Plus Full Garansi lewat tautan invite"),
     };
-    const mixed = { ...catalog, product: { ...catalog.product, variants: [variants[0], soldOutVariant] } };
+    const secondSoldOutVariant = {
+      ...soldOutVariant,
+      id: 100,
+      label: "Plus 3 Bulan (Private)",
+      price: 340_000,
+      copy: resolveVariantCopy("S&K khusus varian habis 3 Bulan Private", "Aktivasi 3 Bulan Private dengan OTP"),
+    };
+    const mixed = { ...catalog, product: { ...catalog.product, variants: [readyVariant, soldOutVariant] } };
     const first = render(<ProductDetailClient slug="netflix-premium" initialProducts={[product]} initialCatalog={mixed as never} />);
     const disclosure = screen.getByTestId("soldout-variants-disclosure") as HTMLDetailsElement;
     expect(disclosure.open).toBe(false);
     expect(disclosure.textContent).toContain("Lihat 1 paket sedang habis");
     expect(disclosure.textContent).toContain("Plus 1 Bulan (Full Garansi)");
     expect(disclosure.textContent).toContain("HABIS");
-    expect(disclosure.querySelectorAll("ul button")).toHaveLength(0);
+    const soldOutBtn = within(disclosure).getByRole("button", { name: /Plus 1 Bulan \(Full Garansi\)/ }) as HTMLButtonElement;
+    expect(soldOutBtn.disabled).toBe(false);
+    fireEvent.click(soldOutBtn);
+    expect(soldOutBtn.getAttribute("aria-pressed")).toBe("true");
+    const detailsCard = screen.getByTestId("pdp-variant-details");
+    expect(detailsCard.textContent).toContain("Plus 1 Bulan (Full Garansi)");
+    expect(detailsCard.textContent).toContain("HABIS");
+    expect(detailsCard.textContent).toContain("S&K khusus varian habis Plus Full Garansi");
+    expect(detailsCard.textContent).toContain("Aktivasi Plus Full Garansi lewat tautan invite");
+    expect(screen.getAllByText("Streaming premium.").length).toBeGreaterThan(0);
+    // Saat menginspeksi varian habis, stepper & tombol beli tidak bisa dipakai.
+    expect(screen.queryByRole("button", { name: /Beli Langsung/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Tambah ke Keranjang/ })).toBeNull();
+    expect(screen.queryByLabelText(/Jumlah pembelian/)).toBeNull();
+    expect(screen.getAllByText("Stok Habis").length).toBeGreaterThan(0);
+    // Klik kembali varian tersedia → tombol beli kembali aktif.
+    fireEvent.click(screen.getByRole("button", { name: /1 Bulan.*Sisa 5/ }));
+    expect((screen.getByRole("button", { name: /Beli Langsung/ }) as HTMLButtonElement).disabled).toBe(false);
     first.unmount();
 
-    // Semua habis → fallback tampil terbuka tanpa lipatan ganda.
-    const allOut = { ...catalog, product: { ...catalog.product, variants: [soldOutVariant] } };
+    // Semua habis → fallback tampil terbuka tanpa lipatan ganda, tetap bisa diklik untuk baca S&K tiap varian.
+    const allOut = { ...catalog, product: { ...catalog.product, variants: [soldOutVariant, secondSoldOutVariant] } };
     render(<ProductDetailClient slug="netflix-premium" initialProducts={[product]} initialCatalog={allOut as never} />);
     expect(screen.queryByTestId("soldout-variants-disclosure")).toBeNull();
-    const outBtn = screen.getByRole("button", { name: /Plus 1 Bulan \(Full Garansi\)/ }) as HTMLButtonElement;
-    expect(outBtn.disabled).toBe(true);
+    const outBtn1 = screen.getByRole("button", { name: /Plus 1 Bulan \(Full Garansi\)/ }) as HTMLButtonElement;
+    const outBtn2 = screen.getByRole("button", { name: /Plus 3 Bulan \(Private\)/ }) as HTMLButtonElement;
+    expect(outBtn1.disabled).toBe(false);
+    expect(outBtn2.disabled).toBe(false);
+    fireEvent.click(outBtn1);
+    expect(screen.getByTestId("pdp-variant-details").textContent).toContain("S&K khusus varian habis Plus Full Garansi");
+    expect(screen.getByTestId("pdp-variant-details").textContent).toContain("Aktivasi Plus Full Garansi lewat tautan invite");
+    fireEvent.click(outBtn2);
+    expect(screen.getByTestId("pdp-variant-details").textContent).toContain("S&K khusus varian habis 3 Bulan Private");
+    expect(screen.getByTestId("pdp-variant-details").textContent).toContain("Aktivasi 3 Bulan Private dengan OTP");
+    expect(screen.queryByRole("button", { name: /Beli Langsung/ })).toBeNull();
+    expect(screen.getByText("Stok Habis")).toBeTruthy();
   });
 });

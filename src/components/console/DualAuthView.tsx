@@ -11,6 +11,115 @@ import { useBuyerAuth } from "./ClerkRuntimeContext";
 import { PreferenceControls, useConsolePreferences } from "./ConsolePreferences";
 import { safeBuyerRedirectPath, sanitizeReferralCode } from "@/lib/buyer-account/config";
 
+function AuthCardSkeleton({ isDaftar, label }: { isDaftar: boolean; label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label={label}
+      data-auth-skeleton
+      className={styles.skeletonCard}
+    >
+      <div className={styles.skeletonProgressTrack} aria-hidden>
+        <div className={styles.skeletonProgressBar} />
+      </div>
+      <div className={styles.skeletonBody}>
+        <div className={styles.skeletonHeader}>
+          <svg
+            viewBox="0 0 120 110"
+            className={styles.skeletonPrism}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d="M60 4 L6.5 104 L113.5 104 Z" />
+            <path d="M60 4 L60 49.5" />
+            <path d="M60 49.5 L35.8 78.5 L84.2 78.5 Z" />
+            <path d="M35.8 78.5 L84.2 78.5" />
+            <path d="M35.8 78.5 L6.5 104" />
+            <path d="M84.2 78.5 L113.5 104" />
+          </svg>
+          <p className={styles.skeletonStatus}>
+            <span className={styles.skeletonSpinner} aria-hidden />
+            <span>{label}</span>
+          </p>
+        </div>
+
+        <div className={`${styles.shimmer} h-11 w-full rounded-[10px]`} aria-hidden />
+
+        <div className={styles.skeletonDivider} aria-hidden>
+          <span className={styles.skeletonRule} />
+          <span className={`${styles.shimmer} h-3 w-6 rounded-full`} />
+          <span className={styles.skeletonRule} />
+        </div>
+
+        <div className="flex flex-col gap-2" aria-hidden>
+          <span className={`${styles.shimmer} block h-3 w-24`} />
+          <span className={`${styles.shimmer} block h-10 w-full rounded-[10px]`} />
+          {isDaftar && (
+            <>
+              <span className={`${styles.shimmer} mt-2 block h-3 w-20`} />
+              <span className={`${styles.shimmer} block h-10 w-full rounded-[10px]`} />
+            </>
+          )}
+        </div>
+
+        <div className={`${styles.shimmerCta} h-10 w-full`} aria-hidden />
+      </div>
+
+      <div className={styles.skeletonFooter} aria-hidden>
+        <span className={`${styles.shimmer} block h-3 w-44`} />
+        <span className={`${styles.shimmer} block h-3 w-28`} />
+      </div>
+    </div>
+  );
+}
+
+export function AuthRouteFallback({ mode }: { mode: "masuk" | "daftar" }) {
+  const { t } = useConsolePreferences();
+  const isDaftar = mode === "daftar";
+  const label = isDaftar
+    ? t("Menyiapkan form daftar…", "Loading sign-up form…")
+    : t("Menyiapkan form masuk…", "Loading sign-in form…");
+  return (
+    <div className={styles.page}>
+      <AuthCollection />
+      <section className="cx-auth-canvas flex min-w-0 flex-col justify-between px-4 py-4 sm:px-8 sm:py-6">
+        <header className="flex items-center justify-between gap-3">
+          <Link
+            href="/"
+            className="inline-flex h-[38px] items-center gap-1.5 rounded-[9px] border border-stone-200 bg-white px-3 text-[13px] font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
+          >
+            <ArrowLeft size={14} strokeWidth={1.6} aria-hidden />
+            {t("Kembali ke toko", "Back to store")}
+          </Link>
+          <PreferenceControls />
+        </header>
+        <main className={`${styles.form} mx-auto my-auto flex w-full max-w-[416px] flex-col py-6`}>
+          <div className="mb-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-800">
+              {isDaftar
+                ? t("BUAT AKUN BARU", "GET STARTED")
+                : t("SELAMAT DATANG KEMBALI", "WELCOME BACK")}
+            </p>
+            <h1 className="mt-1 font-display text-[26px] font-semibold leading-tight tracking-tight text-stone-900 sm:text-[28px]">
+              {isDaftar
+                ? t("Buat akun AXVARA", "Create your AXVARA account")
+                : t("Masuk ke dashboard", "Sign in to your account")}
+            </h1>
+          </div>
+          <AuthCardSkeleton isDaftar={isDaftar} label={label} />
+        </main>
+        <div />
+      </section>
+    </div>
+  );
+}
+
 export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
   const { theme, t } = useConsolePreferences();
   const { clerkEnabled } = useBuyerAuth();
@@ -158,33 +267,35 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
             </div>
           )}
 
-          {clerkEnabled ? (
-            <Suspense
-              fallback={
-                <div className="rounded-2xl border border-stone-200 bg-white p-7 text-center text-[13px] text-stone-500">
-                  {t("Menyiapkan panel autentikasi aman…", "Loading secure sign-in…")}
-                </div>
-              }
-            >
-              {isDaftar ? (
-                <SignUp
-                  path="/daftar"
-                  routing="path"
-                  signInUrl={redirectTarget === "/akun" ? "/masuk" : `/masuk?redirect_url=${encodeURIComponent(redirectTarget)}`}
-                  forceRedirectUrl={redirectTarget}
-                  appearance={clerkAppearance}
-                />
-              ) : (
-                <SignIn
-                  path="/masuk"
-                  routing="path"
-                  signUpUrl={redirectTarget === "/akun" ? "/daftar" : `/daftar?redirect_url=${encodeURIComponent(redirectTarget)}`}
-                  forceRedirectUrl={redirectTarget}
-                  appearance={clerkAppearance}
-                />
-              )}
-            </Suspense>
-          ) : (
+          {clerkEnabled ? (() => {
+            const loadingLabel = isDaftar
+              ? t("Menyiapkan form daftar…", "Loading sign-up form…")
+              : t("Menyiapkan form masuk…", "Loading sign-in form…");
+            const authFallback = <AuthCardSkeleton isDaftar={isDaftar} label={loadingLabel} />;
+            return (
+              <Suspense fallback={authFallback}>
+                {isDaftar ? (
+                  <SignUp
+                    path="/daftar"
+                    routing="path"
+                    signInUrl={redirectTarget === "/akun" ? "/masuk" : `/masuk?redirect_url=${encodeURIComponent(redirectTarget)}`}
+                    forceRedirectUrl={redirectTarget}
+                    appearance={clerkAppearance}
+                    fallback={authFallback}
+                  />
+                ) : (
+                  <SignIn
+                    path="/masuk"
+                    routing="path"
+                    signUpUrl={redirectTarget === "/akun" ? "/daftar" : `/daftar?redirect_url=${encodeURIComponent(redirectTarget)}`}
+                    forceRedirectUrl={redirectTarget}
+                    appearance={clerkAppearance}
+                    fallback={authFallback}
+                  />
+                )}
+              </Suspense>
+            );
+          })() : (
             <div
               role="region"
               aria-label={t("Layanan autentikasi belum siap", "Authentication service not configured")}

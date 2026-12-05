@@ -112,14 +112,51 @@ describe("QuickVariantModal — kontrak aksesibilitas", () => {
     expect(first.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("ketika semua varian habis, varian habis tetap tampil disabled tanpa lipatan ganda", async () => {
+  it("ketika semua varian habis, varian habis tetap bisa diklik untuk melihat S&K/aktivasi/deskripsi sementara tombol beli tetap disabled", async () => {
     vi.stubGlobal("fetch", mockCatalog({
-      product: { variants: [{ id: 13, label: "Habis", price: 99_000, compare_price: null, stock: 0, is_active: 1, warranty_type: "none" }] },
+      product: {
+        description: "Deskripsi utama produk habis.",
+        variants: [
+          {
+            id: 13,
+            label: "Habis Satu",
+            price: 99_000,
+            compare_price: null,
+            stock: 0,
+            is_active: 1,
+            warranty_type: "none",
+            copy: { source: "admin", sections: [{ kind: "aturan", items: ["Aturan varian habis satu."] }], activation: [{ title: null, steps: ["Langkah aktivasi satu."] }], notes: [] },
+          },
+          {
+            id: 14,
+            label: "Habis Dua",
+            price: 129_000,
+            compare_price: null,
+            stock: 0,
+            is_active: 1,
+            warranty_type: "none",
+            copy: { source: "admin", sections: [{ kind: "aturan", items: ["Aturan varian habis dua."] }], activation: [{ title: null, steps: ["Langkah aktivasi dua."] }], notes: [] },
+          },
+        ],
+      },
     }));
     render(<QuickVariantModal product={product} mode="cart" onClose={vi.fn()} />);
-    const sold = await screen.findByRole("radio", { name: /stok habis/ });
-    expect((sold as HTMLButtonElement).disabled).toBe(true);
+    const sold1 = await screen.findByRole("radio", { name: /Habis Satu.*stok habis/ }) as HTMLButtonElement;
+    const sold2 = screen.getByRole("radio", { name: /Habis Dua.*stok habis/ }) as HTMLButtonElement;
+    expect(sold1.disabled).toBe(false);
+    expect(sold2.disabled).toBe(false);
     expect(screen.queryByTestId("soldout-variants-disclosure")).toBeNull();
+    const copyPanel = screen.getByTestId("quick-modal-copy");
+    expect(copyPanel.textContent).toContain("Deskripsi utama produk habis.");
+    expect(copyPanel.textContent).toContain("Aturan varian habis satu.");
+    fireEvent.click(sold2);
+    expect(sold2.getAttribute("aria-checked")).toBe("true");
+    expect(copyPanel.textContent).toContain("Aturan varian habis dua.");
+    expect(copyPanel.textContent).toContain("Langkah aktivasi dua.");
+    const confirmBtn = screen.getByRole("button", { name: "Stok Habis" }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+    fireEvent.click(confirmBtn);
+    expect(useCart.getState().items).toHaveLength(0);
   });
 });
 
@@ -235,7 +272,8 @@ describe("QuickVariantModal — alur pemilihan varian", () => {
     expect(disclosure.textContent).toContain(notice);
     firstRender.unmount();
 
-    // Bila hanya ada varian di bawah min, tetap tampil disabled + aksesibel tanpa lipatan.
+    // Bila hanya ada varian di bawah min, tetap bisa diklik untuk melihat info,
+    // tetapi tombol konfirmasi tetap nonaktif + label aksesibel terjaga tanpa lipatan.
     vi.stubGlobal("fetch", mockCatalog({
       product: { variants: [
         { id: 31, label: "Kecil", price: 10_000, stock: 3, is_active: 1, warranty_type: "none", min_qty: 50 },
@@ -243,10 +281,12 @@ describe("QuickVariantModal — alur pemilihan varian", () => {
     }));
     render(<DisplayPreferencesProvider><QuickVariantModal product={product} mode="cart" onClose={vi.fn()} /></DisplayPreferencesProvider>);
     const kecil = await screen.findByRole("radio", { name: /Kecil/ }) as HTMLButtonElement;
-    expect(kecil.disabled).toBe(true);
+    expect(kecil.disabled).toBe(false);
     await waitFor(() => expect(kecil.getAttribute("aria-label")).toMatch(aria));
-    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.getAllByText(notice).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("soldout-variants-disclosure")).toBeNull();
+    const soldOutCta = screen.getByRole("button", { name: locale === "en" ? "Out of stock" : "Stok Habis" }) as HTMLButtonElement;
+    expect(soldOutCta.disabled).toBe(true);
   });
 
   it("kegagalan fetch varian menampilkan pesan error, bukan modal kosong senyap", async () => {
@@ -363,6 +403,62 @@ describe("QuickVariantModal — alur pemilihan varian", () => {
     const backBtn = screen.getByRole("button", { name: /Ubah/ });
     fireEvent.click(backBtn);
     expect(screen.getByRole("button", { name: /Lanjut · Rp\s+25\.000/ })).toBeTruthy();
+  });
+
+  it("varian habis dalam lipatan tetap bisa diklik untuk baca S&K/aktivasi/deskripsi (desktop + langkah mobile) tanpa bisa checkout", async () => {
+    const richProduct = { ...product, description: "Deskripsi umum layanan." } as Product;
+    vi.stubGlobal("fetch", mockCatalog({
+      product: {
+        description: richProduct.description,
+        variants: [
+          {
+            id: 71,
+            label: "Tersedia 1 Bulan",
+            price: 30_000,
+            stock: 5,
+            is_active: 1,
+            warranty_type: "none",
+            copy: { source: "admin", sections: [{ kind: "aturan", items: ["Aturan varian tersedia."] }], activation: [], notes: [] },
+          },
+          {
+            id: 72,
+            label: "VIP 6 Bulan",
+            price: 150_000,
+            stock: 0,
+            is_active: 1,
+            warranty_type: "full",
+            warranty_value: 30,
+            warranty_unit: "day",
+            copy: {
+              source: "admin",
+              sections: [{ kind: "aturan", items: ["Wajib akun baru untuk VIP 6 Bulan."] }],
+              activation: [{ title: null, steps: ["Kirim email untuk aktivasi VIP."] }],
+              notes: [],
+            },
+          },
+        ],
+      },
+    }));
+    render(<QuickVariantModal product={richProduct} mode="checkout" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Tersedia 1 Bulan/ })).toBeTruthy());
+    const disclosure = screen.getByTestId("soldout-variants-disclosure") as HTMLDetailsElement;
+    const vipBtn = disclosure.querySelector("ul button") as HTMLButtonElement;
+    expect(vipBtn).toBeTruthy();
+    fireEvent.click(vipBtn);
+    expect(vipBtn.getAttribute("aria-pressed")).toBe("true");
+    const copyPanel = screen.getByTestId("quick-modal-copy");
+    expect(copyPanel.textContent).toContain("Deskripsi umum layanan.");
+    expect(copyPanel.textContent).toContain("Wajib akun baru untuk VIP 6 Bulan.");
+    expect(copyPanel.textContent).toContain("Kirim email untuk aktivasi VIP.");
+    // Mobile: tombol lanjut berubah menjadi "Lihat S&K & Deskripsi" dan aktif.
+    const viewDetailsBtn = screen.getByRole("button", { name: /Lihat S&K & Deskripsi/ }) as HTMLButtonElement;
+    expect(viewDetailsBtn.disabled).toBe(false);
+    fireEvent.click(viewDetailsBtn);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    const disabledCta = screen.getByRole("button", { name: "Stok Habis" }) as HTMLButtonElement;
+    expect(disabledCta.disabled).toBe(true);
+    fireEvent.click(disabledCta);
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("locale EN memakai descriptionEn, copy_en, dan label bahasa Inggris", async () => {

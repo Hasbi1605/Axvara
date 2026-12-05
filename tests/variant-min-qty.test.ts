@@ -151,18 +151,22 @@ describe("variant min_qty — bot & storefront", () => {
     expect(checkout).not.toContain("isBelowMinimumIssue");
   });
 
-  it("web: varian stok di bawah min diperlakukan tak tersedia (bukan dead-end checkout)", () => {
-    // Temuan review: varian stok 3/min 50 bisa dipilih lalu pasti gagal di
-    // quote (qty>=min → insufficient_stock, qty<min → below_minimum).
-    // Definisi "tak bisa dibeli": stock !== -1 && stock < min.
+  it("web: varian stok di bawah min tetap bisa diklik untuk info S&K, tetapi tak bisa dibeli (bukan dead-end checkout)", () => {
+    // Temuan review: varian stok 3/min 50 pasti gagal di quote (qty>=min →
+    // insufficient_stock, qty<min → below_minimum). Definisi "tak bisa dibeli":
+    // stock !== -1 && stock < min. Pembaruan 2026-12-05: varian habis/< min
+    // tetap dapat diklik untuk membaca S&K, cara aktivasi, dan deskripsi,
+    // sementara stepper + tombol beli/keranjang wajib terkunci nonaktif.
     const pdp = read("src/app/(shop)/produk/[slug]/product-detail-client.tsx");
     expect(pdp).toContain("isBelowMinimum");
     expect(pdp).toContain("t.belowMinLabel");
-    expect(pdp).toContain("disabled={!isPurchasable(v)}");
+    expect(pdp).toContain("selectedVariantOutOfStock");
+    expect(pdp).toContain("variantOutOfStock = allVariantsOutOfStock || selectedVariantOutOfStock");
     const modal = read("src/components/storefront/QuickVariantModal.tsx");
     expect(modal).toContain("isBelowMinimum");
     expect(modal).toContain("t.stockBelowMin");
-    expect(modal).toContain("disabled={outStock}");
+    expect(modal).toContain("if (!selected || isOutOfStock) return;");
+    expect(modal).toContain("disabled={!selected || isOutOfStock || loading || navigating}");
     expect(catalogCopy("id").belowMinLabel).toBe("STOK < MIN");
     expect(catalogCopy("en").belowMinLabel).toBe("STOCK < MIN");
     expect(catalogCopy("id").stockBelowMin).toBe("Stok < min");

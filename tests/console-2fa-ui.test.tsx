@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
-import DualAuthView from "@/components/console/DualAuthView";
+import DualAuthView, { AuthRouteFallback } from "@/components/console/DualAuthView";
 import authFormStyles from "@/components/console/AuthForm.module.css";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
 import type { AuthAdapter } from "@/lib/console/auth-adapter";
@@ -202,19 +202,27 @@ describe("console security & clerk session view", () => {
   });
 
   it.each([
-    ["masuk", clerkComponents.signIn],
-    ["daftar", clerkComponents.signUp],
-  ] as const)("applies the AXVARA divider style to Clerk on /%s", (mode, component) => {
+    ["masuk", clerkComponents.signIn, "Menyiapkan form masuk…"],
+    ["daftar", clerkComponents.signUp, "Menyiapkan form daftar…"],
+  ] as const)("applies the AXVARA divider style and shimmer skeleton fallback to Clerk on /%s", (mode, component, expectedLabel) => {
     authState.clerkEnabled = true;
     wrap(<DualAuthView mode={mode} />);
     expect(component).toHaveBeenCalledWith(
       expect.objectContaining({
         forceRedirectUrl: "/akun",
+        fallback: expect.anything(),
         appearance: expect.objectContaining({
           elements: expect.objectContaining({ dividerLine: authFormStyles.dividerLine }),
         }),
       }),
     );
+    const props = component.mock.calls.at(-1)?.[0] as { fallback?: React.ReactElement };
+    const { container } = render(props.fallback!);
+    const skeleton = container.querySelector("[data-auth-skeleton]");
+    expect(skeleton?.getAttribute("aria-busy")).toBe("true");
+    expect(skeleton?.textContent).toContain(expectedLabel);
+    const routeFallback = wrap(<AuthRouteFallback mode={mode} />);
+    expect(routeFallback.container.querySelector("[data-auth-skeleton]")?.textContent).toContain(expectedLabel);
   });
 
   it("renders DualAuthView with AXVARA mascot showcase, referral pill, and sanitized fallback without leaking env names", () => {

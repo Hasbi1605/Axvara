@@ -176,6 +176,7 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
   const currentCategorySlug = product?.categorySlug;
   const slugRef = useRef(slug);
   slugRef.current = slug;
+  const buyableIdsRef = useRef<Set<number>>(new Set());
 
   useCatalogRevisionWatcher({
     scope: "market",
@@ -209,8 +210,20 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
       setCatalogDetail(nextDetail);
       setVariantsEnabled(catalogData.variantsEnabled === true);
       // Jangan mengganti SKU yang sudah dipilih pembeli diam-diam saat stok
-      // berubah. Pilihan yang tak lagi tampil harus dipilih ulang.
-      setSelectedVariantId((prev) => prev ?? soleBuyableVariantId(nextDetail));
+      // berubah. Jika varian yang sebelumnya siap beli baru saja habis saat
+      // masih ada varian tersedia lain, lepaskan pilihan agar pembeli memilih
+      // ulang; jika pembeli memang sedang menginspeksi varian habis, pertahankan.
+      setSelectedVariantId((prev) => {
+        if (prev == null) return soleBuyableVariantId(nextDetail);
+        const nextActive = nextDetail.variants.filter((v) => v.is_active);
+        const stillActive = nextActive.find((v) => v.id === prev);
+        if (!stillActive) return soleBuyableVariantId(nextDetail);
+        const nextBuyable = nextActive.filter(isPurchasable);
+        if (nextBuyable.length > 0 && !isPurchasable(stillActive) && buyableIdsRef.current.has(prev)) {
+          return null;
+        }
+        return prev;
+      });
     },
   });
 
@@ -271,12 +284,15 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
 
   const activeVariants = (catalogDetail?.variants ?? []).filter((v) => v.is_active);
   const buyableVariants = activeVariants.filter(isPurchasable);
-  // Opsi B Hybrid (2026-11-25): varian habis tetap aktif di D1 untuk restok
-  // otomatis; saat masih ada varian siap beli, varian habis dilipat default
-  // tertutup (<details>) di bawah daftar utama. Fallback penuh saat semua habis.
+  buyableIdsRef.current = new Set(buyableVariants.map((v) => v.id));
+  // Opsi B Hybrid (2026-11-25) + inspeksi varian habis (2026-12-05): varian
+  // habis tetap aktif di D1 dan tetap dapat diklik untuk membaca S&K, cara
+  // aktivasi, dan deskripsinya, sementara tombol beli/keranjang tetap nonaktif.
+  // Saat masih ada varian siap beli, varian habis dilipat default tertutup
+  // (<details>) di bawah daftar utama. Fallback penuh saat semua habis.
   const displayVariants = buyableVariants.length ? buyableVariants : activeVariants;
   const soldOutVariants = buyableVariants.length ? activeVariants.filter((v) => !isPurchasable(v)) : [];
-  const selectedVariant = displayVariants.find((v) => v.id === selectedVariantId) ?? null;
+  const selectedVariant = activeVariants.find((v) => v.id === selectedVariantId) ?? null;
   const priceVariant = selectedVariant;
   const priceBase = priceVariant?.price ?? product?.price ?? 0;
   const priceMin = Math.max(1, Number(priceVariant?.min_qty ?? 1) || 1);
@@ -384,9 +400,9 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
   const effectiveUnit = bulkUnitEstimate(displayPrice, selectedTiers, safePdpQty);
   const lineTotal = effectiveUnit * safePdpQty;
   const lineSavings = (displayPrice - effectiveUnit) * safePdpQty;
-  const variantOutOfStock = variantsEnabled && activeVariants.length > 0
-    ? buyableVariants.length === 0
-    : selectedVariant ? !isPurchasable(selectedVariant) : false;
+  const selectedVariantOutOfStock = selectedVariant ? !isPurchasable(selectedVariant) : false;
+  const allVariantsOutOfStock = variantsEnabled && activeVariants.length > 0 && buyableVariants.length === 0;
+  const variantOutOfStock = allVariantsOutOfStock || selectedVariantOutOfStock;
   const needsVariantSelection = variantsEnabled && !selectedVariant;
   const variantCatalogUnavailable = variantLoading || Boolean(variantError) || (variantsEnabled && activeVariants.length === 0);
   // Varian gagal dimuat untuk produk bervarian: jangan checkout tanpa varian
@@ -433,9 +449,9 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
   // checkout DAN salinan varian. Tidak ada fallback ke varian aktif pertama:
   // sebelum pembeli memilih, produk multi-varian menampilkan ajakan memilih,
   // bukan S&K milik varian yang tidak sedang dibeli.
-  const choosableVariants = variantsEnabled && displayVariants.length > 1;
+  const choosableVariants = variantsEnabled && activeVariants.length > 1;
   // Varian tunggal tidak ambigu → salinannya boleh tampil tanpa memilih.
-  const copyVariant = selectedVariant ?? (displayVariants.length === 1 ? displayVariants[0] : null);
+  const copyVariant = selectedVariant ?? (activeVariants.length === 1 ? activeVariants[0] : null);
   // Deskripsi + S&K + cara aktivasi dalam satu format untuk WR dan non-WR:
   // S&K varian (WR) digabung dengan bagian "Syarat & Ketentuan:" / "Cara
   // Aktivasi:" di deskripsi (produk non-WR); tiap baris tampil sekali.
@@ -448,15 +464,15 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
     if (!variant) return null;
     return prices.locale === "en" ? variant.copy_en ?? variant.copy ?? null : variant.copy ?? null;
   };
-  const variantCopiesDiffer = displayVariants.length > 1
-    && new Set(displayVariants.map((v: VariantItem) => JSON.stringify(copyOf(v)))).size > 1;
-  const sharedVariantCopy = choosableVariants && !variantCopiesDiffer && copyOf(displayVariants[0]) != null;
+  const variantCopiesDiffer = activeVariants.length > 1
+    && new Set(activeVariants.map((v: VariantItem) => JSON.stringify(copyOf(v)))).size > 1;
+  const sharedVariantCopy = choosableVariants && !variantCopiesDiffer && copyOf(activeVariants[0]) != null;
   // Produk multi-varian: satu S&K dan satu cara aktivasi mengikuti varian
   // terpilih (digabung dengan ketentuan/aktivasi tingkat produk dari deskripsi).
   // Produk varian tunggal / tanpa varian: perilaku lama tetap.
   const separated = choosableVariants;
   const variantPending = separated && !selectedVariant && !sharedVariantCopy;
-  const variantCopySource = selectedVariant ? copyOf(selectedVariant) : sharedVariantCopy ? copyOf(displayVariants[0]) : null;
+  const variantCopySource = selectedVariant ? copyOf(selectedVariant) : sharedVariantCopy ? copyOf(activeVariants[0]) : null;
   const productCopy = separated
     ? mergeProductCopy(variantPending ? null : variantCopySource, parsedDescription)
     : mergeProductCopy(copyOf(copyVariant), parsedDescription);
@@ -469,11 +485,15 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
   const termsLabel = !separated && productCopy.fromVariant && copyVariant ? formatVariantLabel(copyVariant, prices.locale) : null;
   const identityLabel = selectedVariant ? formatVariantLabel(selectedVariant, prices.locale) : null;
   const identitySharedLabel = !selectedVariant && sharedVariantCopy ? t.allVariantsSame : null;
+  const selectedVariantStatusLabel = selectedVariant && selectedVariantOutOfStock
+    ? (effectiveStockOf(selectedVariant) !== 0 && isBelowMinimum(selectedVariant) ? t.belowMinLabel : t.outLabel)
+    : null;
   const openVariantPicker = () => setVariantModal("select");
   const identity = (
     <VariantIdentity
       label={identityLabel}
       sharedLabel={identitySharedLabel}
+      statusLabel={selectedVariantStatusLabel}
       onChoose={variantCopiesDiffer || variantPending ? openVariantPicker : undefined}
     />
   );
@@ -770,16 +790,22 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
               <div className="mt-4 space-y-2 hidden lg:block">
                 <h3 className="text-sm font-medium text-white/60">{t.chooseVariantHeading}</h3>
                 <div className="grid gap-2">
-                  {displayVariants.map((v: VariantItem) => (
+                  {displayVariants.map((v: VariantItem) => {
+                    const purchasable = isPurchasable(v);
+                    const isSelected = selectedVariantId === v.id;
+                    return (
                     <button
                       key={v.id}
+                      type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setSelectedVariantId(v.id)}
-                      className={`text-left p-3 rounded-xl border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
-                        selectedVariantId === v.id
+                      className={`text-left p-3 rounded-xl border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
+                        isSelected
                           ? "border-[#00E5FF]/50 bg-[#00E5FF]/10"
-                          : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]"
-                      } ${!isPurchasable(v) ? "opacity-50 cursor-not-allowed" : ""}`}
-                      disabled={!isPurchasable(v)}
+                          : purchasable
+                          ? "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]"
+                          : "border-white/10 bg-white/[0.02] opacity-75 hover:border-white/20 hover:bg-white/[0.05] hover:opacity-100"
+                      }`}
                     >
                       <div className="flex justify-between items-start">
                         <div className="min-w-0">
@@ -822,7 +848,8 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                         </div>
                       </div>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
               {/* Mobile: baris varian menampilkan pilihan aktif; ketuk membuka
@@ -834,7 +861,7 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                 onClick={() => setVariantModal("select")}
                 aria-label={selectedVariant
                   ? t.variantRowAria(formatVariantLabel(selectedVariant, prices.locale), prices.text(selectedVariant.price))
-                  : t.chooseVariantAria(displayVariants.length)}
+                  : t.chooseVariantAria(activeVariants.length)}
                 className="mt-4 lg:hidden w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] transition text-left"
               >
                 <span className="min-w-0 flex-1">
@@ -844,6 +871,9 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                       <span className="mt-0.5 block break-words text-sm font-semibold text-white">{formatVariantLabel(selectedVariant, prices.locale)}</span>
                       <span className="mt-1 flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold text-[#00E5FF]"><Price idr={selectedVariant.price} prices={prices} /></span>
+                        {selectedVariantStatusLabel && (
+                          <span className="rounded-full border border-red-400/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-300">{selectedVariantStatusLabel}</span>
+                        )}
                         {buyerDeliveryKind(selectedVariant) === "instant" ? (
                           <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">{t.autoDelivery}</span>
                         ) : (
@@ -852,11 +882,11 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                       </span>
                     </>
                   ) : (
-                    <span className="mt-0.5 block text-sm font-semibold text-[#00E5FF]">{t.chooseVariantCount(displayVariants.length)}</span>
+                    <span className="mt-0.5 block text-sm font-semibold text-[#00E5FF]">{t.chooseVariantCount(activeVariants.length)}</span>
                   )}
                 </span>
                 <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-white/55">
-                  {selectedVariant && displayVariants.length > 1 ? t.change : null}
+                  {selectedVariant && activeVariants.length > 1 ? t.change : null}
                   <svg viewBox="0 0 24 24" className="w-4 h-4 text-white/40" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 18l6-6-6-6"/></svg>
                 </span>
               </button>
@@ -885,29 +915,38 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                   <ul className="mt-2 grid gap-1.5">
                     {soldOutVariants.map((v: VariantItem) => {
                       const belowMin = effectiveStockOf(v) !== 0 && isBelowMinimum(v);
+                      const isSelected = selectedVariantId === v.id;
                       return (
-                        <li
-                          key={v.id}
-                          className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 opacity-65"
-                        >
-                          <div className="min-w-0">
-                            <span className="block break-words text-xs font-medium text-white/80">
-                              {formatVariantLabel(v, prices.locale)}
-                            </span>
-                            {v.warranty_type !== "none" && catalogWarranty(v, prices.locale) && (
-                              <span className="mt-0.5 block text-[11px] text-white/45">
-                                {catalogWarranty(v, prices.locale)}
+                        <li key={v.id}>
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedVariantId(v.id)}
+                            className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
+                              isSelected
+                                ? "border-[#00E5FF]/50 bg-[#00E5FF]/10 opacity-100"
+                                : "border-white/[0.07] bg-white/[0.02] opacity-75 hover:border-white/20 hover:bg-white/[0.05] hover:opacity-100"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="block break-words text-xs font-medium text-white/90">
+                                {formatVariantLabel(v, prices.locale)}
                               </span>
-                            )}
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <span className="block text-xs font-semibold tabular-nums text-white/65">
-                              <Price idr={v.price} prices={prices} />
-                            </span>
-                            <span className="mt-0.5 block text-[10px] font-semibold text-red-400/90">
-                              {belowMin ? t.belowMinLabel : t.outLabel}
-                            </span>
-                          </div>
+                              {v.warranty_type !== "none" && catalogWarranty(v, prices.locale) && (
+                                <span className="mt-0.5 block text-[11px] text-white/45">
+                                  {catalogWarranty(v, prices.locale)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <span className="block text-xs font-semibold tabular-nums text-white/75">
+                                <Price idr={v.price} prices={prices} />
+                              </span>
+                              <span className="mt-0.5 block text-[10px] font-semibold text-red-400/90">
+                                {belowMin ? t.belowMinLabel : t.outLabel}
+                              </span>
+                            </div>
+                          </button>
                         </li>
                       );
                     })}
@@ -922,7 +961,7 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
               tempat info "Min. N" tampil — tidak di tiap kartu varian agar
               tidak menumpuk. Divider ikut blok ini agar tidak mengambang saat
               multi-varian belum dipilih. */}
-          {variantsEnabled && selectedVariant && (
+          {variantsEnabled && selectedVariant && !selectedVariantOutOfStock && (
             <div className="mt-5 border-t border-white/8 pt-4">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-medium text-white/60">{t.quantity}</h3>
@@ -1019,6 +1058,9 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
               <span className="w-full h-[52px] rounded-xl bg-white/[0.06] border border-white/10 text-white/40 font-bold flex items-center justify-center gap-2">
                 {t.soldOut}
               </span>
+              {selectedVariantOutOfStock && buyableVariants.length > 0 && (
+                <p className="mt-2 text-center text-xs text-white/55">{t.soldOutVariantHint}</p>
+              )}
             </div>
           ) : (
             <div className="mt-6 flex flex-col gap-3">
@@ -1117,6 +1159,21 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
                 <img src="/icons/ios11/lightning-bolt-32.png" alt="" width={15} height={15} className="w-3.5 h-3.5 object-contain brightness-0" style={{ filter: "brightness(0)" }} draggable={false} /> {t.buyNowTotal(prices.text(safePdpQty > 1 ? lineTotal : displayPrice))}
               </>
             )}
+          </button>
+        </div>
+      )}
+
+      {!outOfStock && selectedVariantOutOfStock && buyableVariants.length > 0 && (
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#080C1E]/90 backdrop-blur-xl border-t border-white/10 px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.5)] flex items-center gap-2.5">
+          <span className="flex-1 h-11 rounded-xl bg-white/[0.06] border border-white/10 text-white/45 font-bold text-xs flex items-center justify-center">
+            {t.soldOut}
+          </span>
+          <button
+            type="button"
+            onClick={() => setVariantModal("select")}
+            className="flex-[1.35] h-11 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/15 text-[#00E5FF] font-bold text-xs flex items-center justify-center transition hover:bg-[#00E5FF]/25 active:scale-95"
+          >
+            {t.chooseAvailableVariant}
           </button>
         </div>
       )}

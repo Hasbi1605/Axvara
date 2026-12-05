@@ -247,11 +247,15 @@ describe("ProductDetailClient silent live refresh", () => {
     });
 
     expect(screen.queryByText("Memuat detail produk…")).toBeNull();
-    expect(screen.queryByRole("button", { name: /3 Bulan/ })).toBeNull();
     const disclosure = screen.getByTestId("soldout-variants-disclosure") as HTMLDetailsElement;
     expect(disclosure.open).toBe(false);
     expect(disclosure.textContent).toContain("Lihat 1 paket sedang habis");
     expect(disclosure.textContent).toContain("3 Bulan");
+    // Variant 12 pindah ke lipatan habis (tidak lagi di daftar utama buyable).
+    const mainVariantBtns = screen
+      .queryAllByRole("button", { name: /3 Bulan/ })
+      .filter((btn) => !disclosure.contains(btn));
+    expect(mainVariantBtns).toHaveLength(0);
     expect(getDesktopVariantBtn(/1 Bulan/).className).not.toContain("border-[#00E5FF]/50");
     const buy = () => screen.getAllByRole("button", { name: /Beli Langsung/i }).find((button) => button.textContent?.includes("Beli Langsung")) as HTMLButtonElement;
     expect(buy().disabled).toBe(true);
