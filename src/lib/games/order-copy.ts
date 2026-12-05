@@ -97,6 +97,22 @@ export const gamesManualRefundCopy = {
   id: { title: "Top up gagal", text: "Pembayaranmu akan dikembalikan oleh admin. Hubungi admin via WhatsApp dan sertakan kode pesanan untuk bantuan refund.", pill: "Refund oleh admin" },
   en: { title: "Top up failed", text: "An admin will refund your payment. Contact support on WhatsApp with your order code for help with the refund.", pill: "Manual refund" },
 } as const;
+export const gamesWalletRefundCopy = {
+  id: {
+    title: "Dana dikembalikan ke Saldo AXVARA",
+    pill: "Direfund ke Saldo",
+    text: "Top up gagal diproses penyedia. Dana sebesar {amount} telah dikembalikan otomatis ke Saldo AXVARA milikmu dan siap dipakai kapan saja.",
+    cardTitle: "Saldo AXVARA siap dipakai (+{amount})",
+    cta: "Buka Saldo AXVARA",
+  },
+  en: {
+    title: "Refunded to AXVARA Balance",
+    pill: "Refunded to Balance",
+    text: "The top up failed at the provider. {amount} has been automatically refunded to your AXVARA Shopping Balance and is ready to use anytime.",
+    cardTitle: "AXVARA Balance credited (+{amount})",
+    cta: "Open AXVARA Balance",
+  },
+} as const;
 export const fillGames = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? ""));
 
 /** Riwayat lokal Games (pola Pedia `axp-orders`/`axp-track-recent`). */

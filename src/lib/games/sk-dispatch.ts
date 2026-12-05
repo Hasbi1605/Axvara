@@ -345,12 +345,46 @@ export async function applySkTransactionDetail(
 
   // failed / partial / mismatch → needs_check, tanpa seller cadangan.
   const reason = outcome.message || outcome.kind;
-  return markNeedsCheck(db, {
+  const skStatus = lower(detail?.status);
+  const conclusiveTerminalFail =
+    outcome.kind === "failed" && /^(?:failed|cancelled|canceled|refunded|expired)$/.test(skStatus);
+  const marked = await markNeedsCheck(db, {
     orderCode, attemptNo, refId: context.refId, message: outcome.message,
-    reason: outcome.kind === "failed" && lower(detail.status) === "refunded" ? "supplier_refunded" : `${outcome.kind}: ${reason}`,
+    reason: outcome.kind === "failed" && skStatus === "refunded" ? "supplier_refunded" : `${outcome.kind}: ${reason}`,
     invoice: detailInvoice, actualCost: cost.value, sn: null,
     dispatchStatus: outcome.kind === "mismatch" ? null : outcome.dispatchStatus,
     unitsJson: outcome.kind === "mismatch" ? null : outcome.unitsJson,
     notifyReason: `${outcome.kind}: ${reason}`,
   });
+  if (marked === "needs_check" && conclusiveTerminalFail && db.canSpend(8)) {
+    try {
+      const ordRow = await db.queryFirst(
+        "SELECT subtotal FROM orders WHERE code=? AND order_kind='games' AND status='lunas' AND payment_status='paid'",
+        orderCode,
+      );
+      const amount = Number(ordRow?.subtotal ?? 0);
+      if (Number.isSafeInteger(amount) && amount > 0) {
+        const { executeOrderWalletRefund } = await import("@/lib/wallet/order-refund");
+        const refundRes = await executeOrderWalletRefund(db, {
+          code: orderCode,
+          amount,
+          idempotencyKey: `wallet:auto-refund:games:${orderCode}`,
+          mode: "auto",
+          note: `Games SK ${skStatus || "failed"}`,
+        });
+        if (refundRes.ok) {
+          const baseErr = skStatus === "refunded" ? "supplier_refunded" : `${outcome.kind}: ${reason}`;
+          const nextErr = clip(`${baseErr} [Auto-refund Saldo AXVARA Rp${refundRes.creditedAmount.toLocaleString("id-ID")}]`, 300);
+          await db.execRun(
+            "UPDATE games_order_items SET last_error=?, updated_at=datetime('now') WHERE order_code=?",
+            nextErr,
+            orderCode,
+          ).catch(() => undefined);
+        }
+      }
+    } catch {
+      /* Auto-refund best-effort; guest orders or budget limits remain safe in needs_check. */
+    }
+  }
+  return marked;
 }

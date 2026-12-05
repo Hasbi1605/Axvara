@@ -629,8 +629,11 @@ produksi tetap di luar B2, full suite/build milik PM.
   manual**, bukan pencegahan atau jaminan harga. Detail SK hanya mengekspos
   `note`; bila respons tidak memuat `note|zone`, korelasi zone memakai payload
   snapshot yang benar-benar dikirim (batas bukti yang terdokumentasi, bukan
-  field rekaan). Tidak ada refund/rebuy otomatis; kegagalan/partial/mismatch →
-  `needs_check`. Ikon/banner yang kosong dirender sebagai placeholder inisial
+  field rekaan). *[Histori 12 Nov 2026: belum ada refund otomatis; sejak 5 Des 2026,
+  status terminal gagal/cancelled/refunded/expired tanpa SN otomatis mengkreditkan
+  refund penuh ke Saldo AXVARA bagi order milik member aktif (`wallet_refunded_amount`),
+  sementara order tamu dan `costFailure` ber-SN tetap masuk `needs_check` untuk
+  tinjauan manual].* Ikon/banner yang kosong dirender sebagai placeholder inisial
   atau aset merek; tidak pernah mengirim `src=""`. **[DIGANTIKAN §14 OD5]** Storefront tidak
   lagi merender gambar produk Sekalipay, sehingga entri `img-src
   https://sekalipay.com/images/products/` **dihapus** dari CSP publik 14 November 2026

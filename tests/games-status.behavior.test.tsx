@@ -110,4 +110,12 @@ describe("Games status and help", () => {
     rendered.rerender(<DisplayPreferencesProvider><GamesInformation kind="terms" /></DisplayPreferencesProvider>);
     expect(screen.getByRole("heading", { name: "Games terms" })).toBeTruthy();
   });
+  it("displays auto-refund confirmation and Saldo AXVARA link when wallet_refunded_amount is present", async () => {
+    sessionStorage.setItem(`axvara-order-contact:${code}`, "buyer@example.com");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ order: { ...order, games_status: "needs_admin", manual_refund_required: false, wallet_refunded_amount: 15600 } }) })));
+    render(<GameStatus code={code} />);
+    expect(await screen.findByRole("heading", { name: "Dana dikembalikan ke Saldo AXVARA" })).toBeTruthy();
+    expect(screen.getByText(/Rp\s*15\.600 telah dikembalikan otomatis ke Saldo AXVARA/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Buka Saldo AXVARA" }).getAttribute("href")).toContain("/akun/saldo");
+  });
 });

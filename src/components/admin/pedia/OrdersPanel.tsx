@@ -6,6 +6,7 @@ import { formatRupiah, formatWibDateTime } from "@/lib/utils";
 import { refillStatusLabel } from "@/lib/pedia/refill-policy";
 import { Badge, Button, Checkbox, Input, Label, Textarea } from "@/components/admin/ui";
 import { OrderAccessAdmin } from "../OrderAccessAdmin";
+import { OrderWalletRefundDialog } from "../OrderWalletRefundDialog";
 import { Field, Feedback, BALANCE_HINT, adminStatusLabel, isBalanceRow, needsAction, type Row, type PanelState } from "./shared";
 
 /**
@@ -15,6 +16,7 @@ import { Field, Feedback, BALANCE_HINT, adminStatusLabel, isBalanceRow, needsAct
  */
 export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
   const [copied, setCopied] = useState("");
+  const [walletRefundCode, setWalletRefundCode] = useState<string | null>(null);
   const [action, setAction] = useState<{ code: string; action: string; sid?: string; quick?: boolean } | null>(null);
   // Data bisa berubah setelah aksi; form konfirmasi menutup diri bila ordernya
   // sudah tidak lagi memerlukan tindakan.
@@ -37,7 +39,12 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
           <Button variant="ghost" size="sm" className="shrink-0 px-2" onClick={() => void copy(r)} aria-label={`Salin target ${code}`}><ClipboardCopy />{copied === code ? "Tersalin" : "Salin"}</Button>
         </div>
         <strong className="text-admin-fg tabular-nums">{formatRupiah(Number(r.total))}</strong>
-        <Badge variant={r.status === "completed" ? "success" : r.status === "needs_check" || isBalanceRow(r) ? "warning" : "secondary"} className="w-fit">{adminStatusLabel(String(r.status), r.last_error)}</Badge>
+        <div className="flex flex-wrap gap-1.5">
+          <Badge variant={r.status === "completed" ? "success" : r.status === "needs_check" || isBalanceRow(r) ? "warning" : "secondary"} className="w-fit">{adminStatusLabel(String(r.status), r.last_error)}</Badge>
+          {Number(r.wallet_refunded ?? 0) > 0 && (
+            <Badge variant="success" className="w-fit">Refund Saldo: {formatRupiah(Number(r.wallet_refunded))}</Badge>
+          )}
+        </div>
       </div>
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 text-xs text-admin-muted">
         <p className="break-words">Layanan IndoSMM #{String(r.supplier_service_id ?? "-")} · {r.supplier_order_id ? "sudah dibuat di supplier" : "belum dibuat di supplier"}</p>
@@ -94,6 +101,16 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
           {r.can_resubmit !== true && <p id={`blocked-${code}`} className="text-admin-warning">Kirim ulang dan pembatalan dinonaktifkan: pengiriman sudah dicoba atau hasil belum pasti; hindari tagihan ganda.</p>}
           {panel.busy && <p className="text-admin-muted">Tindakan dinonaktifkan selama perubahan disimpan.</p>}
         </>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-admin-border pt-2">
+          <Button size="sm" variant="default" disabled={panel.busy} onClick={() => setWalletRefundCode(code)}>
+            Refund ke Saldo AXVARA
+          </Button>
+          {Number(r.wallet_refunded ?? 0) > 0 && (
+            <span className="text-xs font-medium text-admin-success tabular-nums">
+              Sudah dikreditkan: {formatRupiah(Number(r.wallet_refunded))}
+            </span>
+          )}
+        </div>
       </div>}
     </article>;
   }
@@ -132,5 +149,12 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
         <Button type="button" size="sm" variant="outline" disabled={panel.busy} onClick={() => setAction(null)}>Batal</Button>
       </div>
     </form>}
+    <OrderWalletRefundDialog
+      orderCode={walletRefundCode ?? ""}
+      open={Boolean(walletRefundCode)}
+      onOpenChange={(open) => { if (!open) setWalletRefundCode(null); }}
+      onNotifySuccess={(msg) => panel.setSuccess(msg)}
+      onSaved={() => { void panel.load(); }}
+    />
   </section>;
 }

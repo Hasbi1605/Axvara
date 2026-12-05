@@ -153,6 +153,50 @@ const SAFE_BUYER_REDIRECT_PREFIXES = [
   "/pedia",
 ] as const;
 
+const DISALLOWED_BUYER_REDIRECT_PATHS = ["/admin", "/api", "/mcp", "/masuk", "/daftar"] as const;
+
+function isAllowedBuyerPathname(pathname: string): boolean {
+  if (DISALLOWED_BUYER_REDIRECT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return false;
+  }
+  return (
+    pathname === "/" ||
+    SAFE_BUYER_REDIRECT_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    )
+  );
+}
+
+/** Validate trusted Clerk OAuth force-redirect query values on `/masuk/sso-callback` & `/daftar/sso-callback`. */
+export function isTrustedForceRedirectUrl(raw: string | null | undefined): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return false;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const ext = new URL(trimmed);
+      const extHost = extractRequestHostname(ext.host);
+      const allowedHost =
+        (isTrustedBuyerOriginHost(extHost) && ext.port === "" && ext.protocol === "https:") ||
+        (process.env.NODE_ENV !== "production" && isLoopbackHost(extHost));
+      if (!allowedHost) return false;
+      return isAllowedBuyerPathname(ext.pathname);
+    } catch {
+      return false;
+    }
+  }
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return false;
+  try {
+    const parsed = new URL(trimmed, "https://axvara.internal");
+    if (parsed.origin !== "https://axvara.internal") return false;
+    return isAllowedBuyerPathname(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function safeBuyerRedirectPath(raw: string | null | undefined): string {
   if (!raw || typeof raw !== "string") return "/akun";
   let trimmed = raw.trim();
@@ -167,9 +211,8 @@ export function safeBuyerRedirectPath(raw: string | null | undefined): string {
       if (ext.port !== "" || !isTrustedBuyerOriginHost(extHost)) {
         return "/akun";
       }
-      const DisallowedSubPaths = ["/admin", "/api", "/mcp", "/masuk", "/daftar"];
       if (
-        DisallowedSubPaths.some(
+        DISALLOWED_BUYER_REDIRECT_PATHS.some(
           (p) => ext.pathname === p || ext.pathname.startsWith(`${p}/`),
         )
       ) {
@@ -205,13 +248,7 @@ export function safeBuyerRedirectPath(raw: string | null | undefined): string {
   try {
     const parsed = new URL(trimmed, "https://axvara.internal");
     if (parsed.origin !== "https://axvara.internal") return "/akun";
-    const pathname = parsed.pathname;
-    const allowed =
-      pathname === "/" ||
-      SAFE_BUYER_REDIRECT_PREFIXES.some(
-        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-      );
-    if (!allowed) {
+    if (!isAllowedBuyerPathname(parsed.pathname)) {
       return "/akun";
     }
     return `${parsed.pathname}${parsed.search}`;

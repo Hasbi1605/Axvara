@@ -1,5 +1,10 @@
 # Aturan agent — Pedia (SMM)
 
+## Refund Otomatis Member & Refund Saldo Admin (`finishWithFollowup` & `OrdersPanel`) — 5 Desember 2026 (lokal → rilis via CI)
+
+- **`finishWithFollowup` (`src/lib/pedia/followup.ts`):** begitu item beralih atomik ke `canceled` atau `partial`, sistem mencoba auto-refund Saldo AXVARA via `executeOrderWalletRefund` (`idempotencyKey = wallet:auto-refund:pedia:<code>`) bila budget D1 cukup (`db.canSpend(8)`) dan pembeli memiliki `buyer_users` aktif (`buyer_user_id` / Telegram tertaut): `100%` plafon (`subtotal - credit_used`) untuk `canceled`, dan `Math.floor(paidCeiling * remains / quantity)` untuk `partial` ber-`remains` integer positif. Keberhasilan auto-refund langsung menandai `pedia_followups.state = 'handled'` dalam batch yang sama (`handled_by = 'system:auto_wallet_refund'`), menghentikan email/DM instruksi WA manual untuk kasus tersebut; order tamu dan `partial` tanpa `remains` tetap `open`.
+- **Antrean Admin & Guard Resubmit (`src/app/api/admin/pedia/orders{,/[code]}/route.ts`, `src/components/admin/pedia/OrdersPanel.tsx`):** `OrdersPanel` menampilkan badge `Refund Saldo` dan tombol **`Refund ke Saldo AXVARA`** (`OrderWalletRefundDialog`) untuk nominal penuh maupun partial kapan saja; `POST /api/admin/pedia/orders/[code]` (`action: "resubmit"`) menolak HTTP `409 already_refunded` bila `wallet_ledger` sudah mencatat refund pada `order_code` terkait.
+
 ## Hardening Wave P1 (margin semua paket, cancel/expire, email Telegram, refill jujur & antrean admin) — 1 Desember 2026 (lokal → publikasi via CI)
 
 - **Guard margin semua paket (`src/lib/pedia/sync.ts`, H-18):** `applyPediaDiff` kini memeriksa `passesMarginGuard` pada **semua** paket di `pricedPackages` (bukan hanya paket terkecil yang punya bantalan lantai `minOrderRp`/`minProfitRp`), sehingga lonjakan rate pada paket besar langsung menonaktifkan tier (`auto_disabled_reason='margin'`) dan memberi alert admin.

@@ -14,6 +14,11 @@ import {
   SHARE_SECONDS,
 } from "@/lib/refund/server";
 import { walletPostingStatements } from "@/lib/wallet";
+import {
+  executeOrderWalletRefund,
+  inspectOrderWalletRefund,
+  WALLET_REFUND_EXPENSE_LIKE,
+} from "@/lib/wallet/order-refund";
 import { recordSecurityEvent, securitySubject } from "@/lib/security-events";
 
 export const runtime = "edge";
@@ -23,10 +28,55 @@ const WALLET_EXPENSE_NOTE_PREFIX = "Saldo AXVARA [item:";
 export async function POST(req: NextRequest) {
   const parsed = await refundBody(req, "admin:refund");
   if (parsed.error) return parsed.error;
-  if (!(await requireAdmin(req))) return refundResponse({ error: "admin" }, 401);
+  const admin = await requireAdmin(req);
+  if (!admin) return refundResponse({ error: "admin" }, 401);
+  const adminEmail =
+    typeof admin === "object" && admin && "email" in admin
+      ? String((admin as { email?: string }).email || "admin")
+      : "admin";
   const { code, action, item, claim } = parsed.data;
   const db = createDatabaseAccess();
   try {
+    if (action === "order_status") {
+      const refund = await inspectOrderWalletRefund(db, code);
+      if (!refund) return refundResponse({ error: "not_found" }, 404);
+      return refundResponse({ ok: true, refund });
+    }
+    if (action === "order_credit_wallet") {
+      const amount = Number(parsed.data.amount);
+      const idempotencyKey =
+        typeof parsed.data.idempotencyKey === "string" ? parsed.data.idempotencyKey.trim() : "";
+      const res = await executeOrderWalletRefund(db, {
+        code: typeof code === "string" ? code : "",
+        amount,
+        idempotencyKey,
+        mode: "admin",
+        note: typeof parsed.data.note === "string" ? parsed.data.note : undefined,
+        adminEmail,
+        markPediaHandled: parsed.data.markPediaHandled !== false,
+      });
+      if (!res.ok) {
+        return refundResponse(
+          { error: res.error, ...(res.reason ? { reason: res.reason } : {}), walletCredited: false },
+          res.httpStatus,
+        );
+      }
+      await recordSecurityEvent(
+        "admin_authorized",
+        await securitySubject("admin-order-refund-wallet", res.orderCode),
+        "/api/admin/refund",
+        "POST",
+        db,
+      );
+      return refundResponse({
+        ok: true,
+        walletCredited: true,
+        outcome: res.outcome,
+        creditedAmount: res.creditedAmount,
+        ownerId: res.buyerId,
+        refund: await inspectOrderWalletRefund(db, res.orderCode),
+      });
+    }
     const order = await refundOrder(db, code);
     if (!order) return refundResponse({ error: "not_found" }, 404);
     const orderCode = String(order.code);
@@ -203,7 +253,7 @@ export async function POST(req: NextRequest) {
            AS already_refunded`,
         orderCode,
         orderCode,
-        `${WALLET_EXPENSE_NOTE_PREFIX}%`,
+        WALLET_REFUND_EXPENSE_LIKE,
       );
       const alreadyRefunded = Number(refundedRow?.already_refunded ?? 0);
       if (
@@ -251,7 +301,7 @@ export async function POST(req: NextRequest) {
               refundAmount,
               orderCode,
               orderCode,
-              `${WALLET_EXPENSE_NOTE_PREFIX}%`,
+              WALLET_REFUND_EXPENSE_LIKE,
               identity.id,
             ),
           ...walletPostingStatements(d1, "credit", {

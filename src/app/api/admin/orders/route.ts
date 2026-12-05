@@ -119,10 +119,22 @@ export async function GET(req: NextRequest) {
   const supplierByOrder = await loadSupplierLinks(rows.map((row) => String(row.code || "")).filter(Boolean));
   // Pedia summary per order (satu query berindeks order_code untuk kode AXP di
   // halaman ini). Names server-normalized; legacy blank names derive at read.
-  const pediaByOrder = await loadPediaSummaries(rows.map((row) => String(row.code || "")).filter(Boolean));
+  const orderCodes = rows.map((row) => String(row.code || "")).filter(Boolean);
+  const [pediaByOrder, walletRefundByOrder] = await Promise.all([
+    loadPediaSummaries(orderCodes),
+    loadWalletRefunds(orderCodes),
+  ]);
 
   return NextResponse.json({
-    orders: rows.map((row) => ({ ...normalizeOrder(row), supplier_links: supplierByOrder.get(String(row.code || "")) ?? [], ...(String(row.order_kind || "apps") === "pedia" ? { pedia: pediaByOrder.get(String(row.code || "")) ?? null } : {}) })),
+    orders: rows.map((row) => {
+      const orderCode = String(row.code || "");
+      return {
+        ...normalizeOrder(row),
+        wallet_refunded: walletRefundByOrder.get(orderCode) ?? 0,
+        supplier_links: supplierByOrder.get(orderCode) ?? [],
+        ...(String(row.order_kind || "apps") === "pedia" ? { pedia: pediaByOrder.get(orderCode) ?? null } : {}),
+      };
+    }),
     pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
     stats: {
       total: Number(statsRow?.total || 0),
@@ -152,6 +164,24 @@ export type AdminPediaSummary = {
   supplier_order_id: string | null;
   last_error: string | null;
 };
+
+async function loadWalletRefunds(codes: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (!codes.length) return out;
+  const marks = codes.map(() => "?").join(",");
+  const rows = await queryAll(
+    `SELECT reference AS order_code, SUM(amount) AS wallet_refunded
+       FROM wallet_ledger
+      WHERE reason='refund' AND amount>0 AND reference IN (${marks})
+      GROUP BY reference`,
+    ...codes,
+  ).catch(() => [] as Record<string, unknown>[]);
+  for (const row of rows) {
+    const code = String(row.order_code || "");
+    if (code) out.set(code, Math.max(0, Number(row.wallet_refunded || 0)));
+  }
+  return out;
+}
 
 async function loadPediaSummaries(codes: string[]): Promise<Map<string, AdminPediaSummary | null>> {
   const out = new Map<string, AdminPediaSummary | null>();

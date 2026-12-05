@@ -26,7 +26,8 @@ export async function GET(request: NextRequest) {
   const rows = await db.queryAll(
     `SELECT i.*, p.name AS product_name, p.slug AS product_slug,
             o.customer_wa, o.customer_email, o.payment_status, o.paid_at,
-            f.state AS followup_state,f.reason AS followup_reason,f.note AS followup_note,f.handled_by,f.handled_at
+            f.state AS followup_state,f.reason AS followup_reason,f.note AS followup_note,f.handled_by,f.handled_at,
+            COALESCE((SELECT SUM(l.amount) FROM wallet_ledger l WHERE l.reason='refund' AND l.reference=i.order_code AND l.amount>0), 0) AS wallet_refunded
        FROM pedia_order_items i
        JOIN pedia_products p ON p.id=i.product_id
        LEFT JOIN orders o ON o.code=i.order_code

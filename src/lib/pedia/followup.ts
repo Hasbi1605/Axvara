@@ -84,7 +84,48 @@ export async function finishWithFollowup(db: DatabaseAccess, code: string, statu
       SELECT order_code,? FROM pedia_order_items WHERE order_code=? AND status=?
       ON CONFLICT(order_code) DO NOTHING`).bind(reason, code, status),
   ]);
-  return Number(result[0]?.meta?.changes) === 1;
+  const won = Number(result[0]?.meta?.changes) === 1;
+  if (!won) return false;
+
+  try {
+    if (db.canSpend(8)) {
+      const row = await db.queryFirst(
+        `SELECT o.subtotal, i.quantity, i.remains, i.credit_used
+           FROM orders o
+           JOIN pedia_order_items i ON i.order_code=o.code
+          WHERE o.code=? AND o.status='lunas' AND o.payment_status='paid'`,
+        code,
+      );
+      if (row) {
+        const paidCeiling = Math.max(0, Number(row.subtotal || 0) - Math.max(0, Number(row.credit_used || 0)));
+        let autoAmount = 0;
+        if (status === "canceled") {
+          autoAmount = paidCeiling;
+        } else {
+          const qty = Number(row.quantity);
+          const rem = row.remains != null && String(row.remains).trim() !== "" ? Number(row.remains) : NaN;
+          if (Number.isSafeInteger(rem) && rem > 0 && rem <= qty && qty > 0) {
+            autoAmount = Math.floor((paidCeiling * rem) / qty);
+          }
+        }
+        if (Number.isSafeInteger(autoAmount) && autoAmount > 0) {
+          const { executeOrderWalletRefund } = await import("@/lib/wallet/order-refund");
+          await executeOrderWalletRefund(db, {
+            code,
+            amount: autoAmount,
+            idempotencyKey: `wallet:auto-refund:pedia:${code}`,
+            mode: "auto",
+            note: `Pedia ${status}`,
+            markPediaHandled: true,
+          });
+        }
+      }
+    }
+  } catch {
+    /* Auto-refund best-effort; guest orders or uncertain partial remains stay open in pedia_followups. */
+  }
+
+  return true;
 }
 
 /** Existing cron drains a bounded outbox. Claim before sending: a crash or

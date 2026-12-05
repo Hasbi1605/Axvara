@@ -100,6 +100,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (parsed.data.confirm !== true || (!balanceCase && (parsed.data.checked_supplier !== true || parsed.data.accept_charge !== true))) {
       return NextResponse.json({ error: "confirm_required" }, { status: 400 });
     }
+    const refunded = await db.queryFirst(
+      "SELECT 1 FROM wallet_ledger WHERE reason='refund' AND reference=? AND amount>0 LIMIT 1",
+      code,
+    ).catch(() => null);
+    if (refunded) {
+      return NextResponse.json(
+        { error: "already_refunded", message: "Pesanan sudah direfund ke Saldo AXVARA; pengiriman ulang dinonaktifkan." },
+        { status: 409 },
+      );
+    }
     if (!canResubmit(item)) return NextResponse.json({ error: "reconcile_required" }, { status: 409 });
     const order = await db.queryFirst(`SELECT status FROM orders WHERE code=?`, code);
     if (order?.status !== "lunas") return NextResponse.json({ error: "payment_required" }, { status: 409 });

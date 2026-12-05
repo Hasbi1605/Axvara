@@ -65,9 +65,15 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [currentSearch, setCurrentSearch] = useState("");
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const avatarUrl = session.status === "member" ? session.user.avatarUrl : null;
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
 
   useEffect(() => {
     setMounted(true);
@@ -147,7 +153,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
         className={`flex h-11 md:h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-1.5 md:pl-1.5 md:pr-2.5 text-white transition hover:border-white/20 hover:bg-white/[0.09] ${FOCUS}`}
       >
         <span className="flex h-8 w-8 md:h-7 md:w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/12 text-xs font-semibold tracking-tight text-white ring-1 ring-white/15">
-          {session.user.avatarUrl ? (
+          {session.user.avatarUrl && !avatarFailed ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={session.user.avatarUrl}
@@ -156,6 +162,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
               height={32}
               className="h-full w-full object-cover"
               draggable={false}
+              onError={() => setAvatarFailed(true)}
             />
           ) : (
             session.user.initials

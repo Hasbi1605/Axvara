@@ -88,6 +88,22 @@ export function resolveGamesOrderGame(item: GamesItemRow): { slug: string; name:
   return { slug: slug || gamesSlugify(name), name: name || slug, publisher };
 }
 
+/** Baca total dana yang sudah dikembalikan ke Saldo AXVARA untuk pesanan Games lunas. */
+export async function loadGamesWalletRefunded(
+  db: DatabaseAccess,
+  orderCode: string,
+  orderStatus: unknown,
+): Promise<number> {
+  if (orderStatus !== "lunas") return 0;
+  const row = await db
+    .queryFirst(
+      "SELECT COALESCE(SUM(amount), 0) AS amt FROM wallet_ledger WHERE reason='refund' AND reference=? AND amount>0",
+      orderCode,
+    )
+    .catch(() => null);
+  return Math.max(0, Number(row?.amt ?? 0));
+}
+
 /** Lookup publik (POST /api/games/lookup). `request` wajib untuk bukti kontak. */
 export async function lookupGamesOrder(code: string, contactRaw: string, request?: Request) {
   const loaded = await loadGamesOrder(code);
@@ -120,6 +136,9 @@ export async function lookupGamesOrder(code: string, contactRaw: string, request
   const gameName = game?.name ?? "Game";
   const status = gamesBuyerStatus(order.status, item.status);
   const success = status === "success";
+  const walletRefunded = await loadGamesWalletRefunded(db, String(order.code), order.status);
+  const manualRefundRequired =
+    walletRefunded >= Number(order.subtotal ?? 0) ? false : isGamesManualRefundRequired(order, item);
   const storedName = String(order.customer_name ?? "").trim();
   return NextResponse.json({
     buyer_access_session: await createBuyerAccessSession(order),
@@ -140,7 +159,8 @@ export async function lookupGamesOrder(code: string, contactRaw: string, request
       paid_at: order.paid_at != null ? String(order.paid_at) : null,
       status: order.status,
       games_status: status,
-      manual_refund_required: isGamesManualRefundRequired(order, item),
+      manual_refund_required: manualRefundRequired,
+      wallet_refunded_amount: walletRefunded,
       games_status_raw: item.status,
       game,
       customer_no: String(item.customer_no ?? ""),

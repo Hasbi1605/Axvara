@@ -176,3 +176,61 @@ it("MDR card loads, validates percent and saves basis points", async () => {
   const put = fetchMock.mock.calls.find(([, i]) => i?.method === "PUT")!;
   expect(JSON.parse(String(put[1]!.body))).toEqual({ mdr_bps: { gopay: 0, klikqris: 75, dana: 0 } });
 });
+
+it("credits an order refund directly to Saldo AXVARA from Order Detail with confirmation", async () => {
+  const order = { code: "AXG-20261205-GAME0001", customer_name: "Gamer", customer_wa: "628000000001", items: [{ name: "Mobile Legends — 50 Diamond", price: 15000, qty: 1 }], subtotal: 15000, payment_amount: 15000, payment_method: "qris", status: "lunas", payment_status: "paid", order_kind: "games", fulfillment_status: "not_required", sales_channel: "web", created_at: today, wallet_refunded: 0 };
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/admin/refund") {
+      const payload = JSON.parse(String(init?.body)) as { action: string; code: string; amount?: number };
+      if (payload.action === "order_status") {
+        return json({
+          ok: true,
+          refund: {
+            code: order.code,
+            orderKind: "games",
+            status: "lunas",
+            paymentStatus: "paid",
+            subtotal: 15000,
+            creditUsed: 0,
+            refundableCeiling: 15000,
+            walletRefunded: 0,
+            manualExpenseRefunded: 0,
+            alreadyRefunded: 0,
+            remainingRefundable: 15000,
+            canCreditWallet: true,
+            suggestedAmount: 15000,
+            suggestedReason: "Refund pesanan Games",
+            owner: { ok: true, buyerId: "buyer_1", email: "gamer@example.com", name: "Gamer", source: "buyer_user_id" },
+            pediaStatus: null,
+            pediaQuantity: null,
+            pediaRemains: null,
+            pediaFollowupOpen: false,
+            entries: [],
+          },
+        });
+      }
+      if (payload.action === "order_credit_wallet") {
+        return json({ ok: true, walletCredited: true, outcome: "applied", creditedAmount: payload.amount ?? 15000 });
+      }
+    }
+    if (String(url).startsWith("/api/admin/orders?")) {
+      return json({ orders: [order], pagination: { page: 1, total: 1, pages: 1 } });
+    }
+    return json({});
+  });
+  vi.stubGlobal("fetch", request);
+  const changed = vi.fn();
+  wrap(<OrdersManager onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Detail" }));
+  await userEvent.click(screen.getByRole("button", { name: "Refund ke Saldo AXVARA" }));
+  const sheet = await screen.findByRole("dialog", { name: "Refund ke Saldo AXVARA" });
+  expect(await within(sheet).findByText("Penerima: Gamer")).toBeTruthy();
+  const submitBtn = within(sheet).getByRole("button", { name: "Kirim ke Saldo AXVARA" });
+  expect(submitBtn.hasAttribute("disabled")).toBe(true);
+  await userEvent.click(within(sheet).getByRole("checkbox"));
+  expect(submitBtn.hasAttribute("disabled")).toBe(false);
+  await userEvent.click(submitBtn);
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  const creditCall = request.mock.calls.find(([url, init]) => url === "/api/admin/refund" && String(init?.body).includes("order_credit_wallet"));
+  expect(JSON.parse(String(creditCall?.[1]?.body))).toMatchObject({ action: "order_credit_wallet", code: order.code, amount: 15000 });
+});

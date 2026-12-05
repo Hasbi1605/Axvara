@@ -15,6 +15,7 @@ import { ProofThumbnail } from "@/components/admin/ProofThumbnail";
 import { useToast } from "@/components/ui/Toast";
 import { hasActiveSupplierLink, SupplierLinkActions, type SupplierLink } from "@/components/admin/SupplierLinkActions";
 import { ExpenseFormSheet } from "@/components/admin/finance/ExpenseFormSheet";
+import { OrderWalletRefundDialog } from "@/components/admin/OrderWalletRefundDialog";
 
 type OrderChannel = "web" | "telegram" | "whatsapp";
 /** Ringkasan item Pedia dari API admin; `null` = baris item belum terbaca (status tidak diketahui). */
@@ -31,6 +32,8 @@ type Order = {
   proofStatus?: "submitted" | "approved" | "rejected";
   proofClaimedMethod?: "QRIS" | "SEABANK" | "EWALLET";
   proofRejectionReason?: string; adminNote?: string; createdAt: string;
+  /** Total dana yang sudah direfund ke Saldo AXVARA untuk order ini. */
+  walletRefunded?: number;
   /** Link supplier WR/SK order ini (status + Retry/Batal di baris). */
   supplierLinks?: SupplierLink[];
 };
@@ -381,7 +384,8 @@ function OrderRow({ order, onDetail, onAction, onChanged }: { order: Order; onDe
   const isPedia = order.kind === "pedia";
   const isMarket = order.kind === "apps";
   const providerPayment = /^(nowpayments|sekalipay_gateway):/i.test(order.method);
-  const needsHandover = isMarket && order.status === "lunas"
+  const fullyWalletRefunded = order.subtotal > 0 && Number(order.walletRefunded ?? 0) >= order.subtotal;
+  const needsHandover = isMarket && order.status === "lunas" && !fullyWalletRefunded
     && hasHandoverItems(order) && ["manual_required", "retry", "failed"].includes(String(order.fulfillmentStatus ?? ""));
   return <TableRow className="block rounded-md border border-admin-border bg-admin-card md:table-row md:rounded-none md:border-x-0 md:border-t-0">
     <TableCell className="block min-w-0 align-top first:pl-4 md:table-cell md:first:pl-6">
@@ -391,7 +395,7 @@ function OrderRow({ order, onDetail, onAction, onChanged }: { order: Order; onDe
     </TableCell>
     <TableCell className="block align-top md:table-cell"><span className="mr-2 text-xs text-admin-muted md:hidden">Produk</span><span className="break-words text-sm">{isPedia ? pediaItemLine(order) : order.items.map(item => `${item.name} x${item.qty}`).join(", ")}</span>{isPedia && <div className="mt-2"><PediaChip /></div>}</TableCell>
     <TableCell className="block align-top md:table-cell md:text-right"><span className="mr-2 text-xs text-admin-muted md:hidden">Total</span><span className="tabular-nums text-admin-fg">{formatRupiah(order.paymentAmount)}</span></TableCell>
-    <TableCell className="block align-top md:table-cell"><div className="flex flex-wrap gap-2 [&>span]:whitespace-normal"><StatusBadge status={order.status} />{isPedia ? <>
+    <TableCell className="block align-top md:table-cell"><div className="flex flex-wrap gap-2 [&>span]:whitespace-normal"><StatusBadge status={order.status} />{Number(order.walletRefunded ?? 0) > 0 && <Badge variant="success">{order.subtotal > 0 && Number(order.walletRefunded) >= order.subtotal ? "Refund Saldo penuh" : `Refund Saldo: ${formatRupiah(Number(order.walletRefunded))}`}</Badge>}{isPedia ? <>
 <PediaStatusChip order={order} />
 </> : <FulfillmentBadge status={order.fulfillmentStatus} supplierActive={hasActiveSupplierLink(order.supplierLinks)} />}</div>{isPedia && order.status === "pending" && <PediaAwaitingPayment />}{order.proofStatus === "rejected" && <p className="mt-1 text-xs text-admin-danger" title={order.proofRejectionReason}>Bukti ditolak</p>}{(!isMarket || providerPayment) && order.status === "pending" && !isPedia && <p className="mt-1 text-xs text-admin-muted" title="Menunggu verifikasi provider">Otomatis</p>}</TableCell>
     <TableCell className="block align-top md:table-cell"><div className="flex flex-wrap gap-2 [&>span]:whitespace-normal [&>span]:break-words"><ChannelBadge channel={order.salesChannel} /><MethodBadge method={order.method} /></div></TableCell>
@@ -421,7 +425,8 @@ function OrderDetail({ order, onClose, onAction, onChanged }: { order: Order; on
   const isPedia = order.kind === "pedia";
   const isMarket = order.kind === "apps";
   const providerPayment = /^(nowpayments|sekalipay_gateway):/i.test(order.method);
-  const needsHandover = isMarket && order.status === "lunas"
+  const fullyWalletRefunded = order.subtotal > 0 && Number(order.walletRefunded ?? 0) >= order.subtotal;
+  const needsHandover = isMarket && order.status === "lunas" && !fullyWalletRefunded
     && hasHandoverItems(order) && ["manual_required", "retry", "failed"].includes(String(order.fulfillmentStatus ?? ""));
   const qris = order.method.toLowerCase() === "qris";
   return <AdminDialog title="Detail pesanan" onClose={onClose}>
@@ -429,6 +434,11 @@ function OrderDetail({ order, onClose, onAction, onChanged }: { order: Order; on
 <div className="flex flex-wrap items-center gap-2">
 <p className="break-all font-mono text-sm font-semibold text-admin-fg">{order.code}</p>
 <StatusBadge status={order.status} />
+{Number(order.walletRefunded ?? 0) > 0 && (
+  <Badge variant="success">
+    {fullyWalletRefunded ? "Refund Saldo penuh" : `Refund Saldo: ${formatRupiah(Number(order.walletRefunded))}`}
+  </Badge>
+)}
 </div>
 <div className="mt-2 flex flex-wrap items-center gap-2">
 <ChannelBadge channel={order.salesChannel} />
@@ -515,7 +525,8 @@ function GamesItemBox({ order, onChanged }: { order: Order; onChanged: () => voi
   };
   const fallback = order.items[0]?.name;
   const status = String(detail?.status ?? "");
-  const canRecheck = order.status === "lunas" && (detail?.supplier ?? "sekalipay") === "sekalipay" && ["needs_check", "pending", "submitting"].includes(status);
+  const fullyWalletRefunded = order.subtotal > 0 && Number(order.walletRefunded ?? 0) >= order.subtotal;
+  const canRecheck = !fullyWalletRefunded && order.status === "lunas" && (detail?.supplier ?? "sekalipay") === "sekalipay" && ["needs_check", "pending", "submitting"].includes(status);
   return <div className="mt-3 space-y-2 text-sm">
     {failed && <p role="alert" className="text-xs text-admin-danger">Detail Games gagal dimuat.</p>}
     <p className="font-semibold text-admin-fg">{detail ? [detail.game_name, detail.product_name].filter(Boolean).join(" — ") || fallback || "Top up game" : fallback || "Memuat…"}</p>
@@ -533,12 +544,26 @@ function GamesItemBox({ order, onChanged }: { order: Order; onChanged: () => voi
   </div>;
 }
 
-/** Catat refund/replace order ini sebagai pengeluaran (16 Nov 2026); masuk Untung Bersih Ringkasan. */
+/** Catat refund/replace atau langsung kreditkan refund ke Saldo AXVARA pembeli. */
 function RefundReplaceAction({ order, onChanged }: { order: Order; onChanged: () => void }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-admin-border p-3">
-    <Button variant="outline" size="sm" type="button" onClick={() => setOpen(true)}>Catat refund/replace</Button>
+  const [walletOpen, setWalletOpen] = useState(false);
+  const walletRefunded = Number(order.walletRefunded ?? 0);
+  const completelyRefunded = order.subtotal > 0 && walletRefunded >= order.subtotal;
+  return <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-admin-border p-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="default" size="sm" type="button" onClick={() => setWalletOpen(true)}>
+        {completelyRefunded ? "Lihat Refund Saldo" : "Refund ke Saldo AXVARA"}
+      </Button>
+      <Button variant="outline" size="sm" type="button" onClick={() => setOpen(true)}>Catat refund/replace</Button>
+    </div>
+    {walletRefunded > 0 && (
+      <span className="text-xs font-medium text-admin-success tabular-nums">
+        Terkredit: {formatRupiah(walletRefunded)}
+      </span>
+    )}
+    <OrderWalletRefundDialog orderCode={order.code} open={walletOpen} onOpenChange={setWalletOpen} onSaved={onChanged} onNotifySuccess={(msg) => toast.success(msg)} />
     <ExpenseFormSheet open={open} onOpenChange={setOpen} draft={{ category: "refund", order_code: order.code, amount: order.paymentAmount > 0 ? order.paymentAmount : undefined }}
       onSaved={() => { toast.success(`Dicatat sebagai pengeluaran untuk ${order.code}.`); onChanged(); }} />
   </div>;
@@ -784,4 +809,4 @@ function normalizePedia(raw: unknown): PediaSummary | null {
   if (!status) return null;
   return { status, quantity: knownCount(value.quantity), done: knownCount(value.done), target: typeof value.target === "string" && value.target ? value.target : null, lastError: typeof value.last_error === "string" && value.last_error ? value.last_error : null };
 }
-function normalizeOrder(raw: Record<string, unknown>): Order { const code = String(raw.code || ""); const kind: Order["kind"] = raw.order_kind === "games" || /^AXG-/.test(code) ? "games" : raw.order_kind === "pedia" || (raw.order_kind == null && /^AXP-/.test(code)) ? "pedia" : "apps"; return { kind, pedia: kind === "pedia" ? normalizePedia(raw.pedia) : null, code, name: String(raw.customer_name || ""), wa: String(raw.customer_wa || ""), email: String(raw.customer_email || ""), method: String(raw.payment_method || ""), items: Array.isArray(raw.items) ? raw.items as Order["items"] : [], subtotal: Number(raw.subtotal || 0), paymentAmount: Number(raw.payment_amount || raw.subtotal || 0), status: String(raw.status || "pending"), paymentStatus: String(raw.payment_status || "unpaid"), fulfillmentStatus: raw.fulfillment_status ? String(raw.fulfillment_status) : undefined, salesChannel: (["web", "telegram", "whatsapp"].includes(String(raw.sales_channel)) ? raw.sales_channel : "web") as OrderChannel, fileName: raw.proof_url ? String(raw.proof_url) : undefined, proofId: raw.proof_id == null ? undefined : Number(raw.proof_id), proofStatus: (["submitted", "approved", "rejected"].includes(String(raw.proof_status)) ? raw.proof_status : undefined) as Order["proofStatus"], proofClaimedMethod: raw.proof_claimed_method as Order["proofClaimedMethod"], proofRejectionReason: raw.proof_rejection_reason ? String(raw.proof_rejection_reason) : undefined, adminNote: raw.admin_note ? String(raw.admin_note) : undefined, createdAt: String(raw.created_at || ""), supplierLinks: Array.isArray(raw.supplier_links) ? raw.supplier_links as SupplierLink[] : [] }; }
+function normalizeOrder(raw: Record<string, unknown>): Order { const code = String(raw.code || ""); const kind: Order["kind"] = raw.order_kind === "games" || /^AXG-/.test(code) ? "games" : raw.order_kind === "pedia" || (raw.order_kind == null && /^AXP-/.test(code)) ? "pedia" : "apps"; return { kind, pedia: kind === "pedia" ? normalizePedia(raw.pedia) : null, code, name: String(raw.customer_name || ""), wa: String(raw.customer_wa || ""), email: String(raw.customer_email || ""), method: String(raw.payment_method || ""), items: Array.isArray(raw.items) ? raw.items as Order["items"] : [], subtotal: Number(raw.subtotal || 0), paymentAmount: Number(raw.payment_amount || raw.subtotal || 0), status: String(raw.status || "pending"), paymentStatus: String(raw.payment_status || "unpaid"), fulfillmentStatus: raw.fulfillment_status ? String(raw.fulfillment_status) : undefined, salesChannel: (["web", "telegram", "whatsapp"].includes(String(raw.sales_channel)) ? raw.sales_channel : "web") as OrderChannel, fileName: raw.proof_url ? String(raw.proof_url) : undefined, proofId: raw.proof_id == null ? undefined : Number(raw.proof_id), proofStatus: (["submitted", "approved", "rejected"].includes(String(raw.proof_status)) ? raw.proof_status : undefined) as Order["proofStatus"], proofClaimedMethod: raw.proof_claimed_method as Order["proofClaimedMethod"], proofRejectionReason: raw.proof_rejection_reason ? String(raw.proof_rejection_reason) : undefined, adminNote: raw.admin_note ? String(raw.admin_note) : undefined, createdAt: String(raw.created_at || ""), walletRefunded: Number(raw.wallet_refunded || 0), supplierLinks: Array.isArray(raw.supplier_links) ? raw.supplier_links as SupplierLink[] : [] }; }

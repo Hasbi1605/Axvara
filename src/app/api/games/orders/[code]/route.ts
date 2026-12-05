@@ -6,7 +6,7 @@ import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { buyerOrderAccessMatches, newOrderAccessFailure, requiresOrderAccessCode, verifyBuyerAccessSession } from "@/lib/order-access";
 import { contactAttemptLimited, recordContactFailure } from "@/lib/orders/contact-attempts";
 import { gamesBuyerStatus, isGamesManualRefundRequired } from "@/lib/games/status";
-import { gamesPaymentBlock, gamesQrisBlock, loadGamesOrder, maskedContact, resolveGamesOrderGame } from "@/lib/games/lookup";
+import { gamesPaymentBlock, gamesQrisBlock, loadGamesOrder, loadGamesWalletRefunded, maskedContact, resolveGamesOrderGame } from "@/lib/games/lookup";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
 import { gamesVariantName } from "@/lib/games/display-name";
 
@@ -130,6 +130,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const game = resolveGamesOrderGame(item);
   const status = gamesBuyerStatus(order.status, item.status);
   const success = status === "success";
+  const walletRefunded = await loadGamesWalletRefunded(db, clean, order.status);
+  const manualRefundRequired =
+    walletRefunded >= Number(order.subtotal ?? 0) ? false : isGamesManualRefundRequired(order, item);
   return NextResponse.json({
     ok: true,
     order: {
@@ -149,7 +152,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       subtotal: order.subtotal,
       status: order.status,
       games_status: status,
-      manual_refund_required: isGamesManualRefundRequired(order, item),
+      manual_refund_required: manualRefundRequired,
+      wallet_refunded_amount: walletRefunded,
       games_status_raw: item.status,
       sn: success && item.sn != null ? String(item.sn) : null,
       supplier_message: null,

@@ -15,6 +15,7 @@ import {
   isBuyerAccountEnabled,
   isClerkConfigured,
   isTrustedBuyerOriginHost,
+  isTrustedForceRedirectUrl,
   safeBuyerRedirectPath,
   sanitizeReferralCode,
 } from "@/lib/buyer-account/config";
@@ -238,8 +239,17 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
       if (process.env.NODE_ENV === "production" || host.endsWith(`.${APEX_HOST}`)) {
         const apexUrl = new URL(`https://${APEX_HOST}${path}`);
         apexUrl.search = req.nextUrl.search;
-        apexUrl.searchParams.delete("sign_in_force_redirect_url");
-        apexUrl.searchParams.delete("sign_up_force_redirect_url");
+        const isSsoCallback =
+          path === "/masuk/sso-callback" || path === "/daftar/sso-callback";
+        for (const param of [
+          "sign_in_force_redirect_url",
+          "sign_up_force_redirect_url",
+        ]) {
+          const val = apexUrl.searchParams.get(param);
+          if (val !== null && (!isSsoCallback || !isTrustedForceRedirectUrl(val))) {
+            apexUrl.searchParams.delete(param);
+          }
+        }
         const res = NextResponse.redirect(apexUrl, 307);
         res.headers.set("Cache-Control", "no-store");
         return res;
@@ -248,19 +258,31 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
     if (isReferralRedirect) {
       return NextResponse.next();
     }
-    // Strip untrusted Clerk force-redirect query parameters on /masuk and /daftar.
-    if (
-      isAccountAuthPage &&
-      req.method === "GET" &&
-      (req.nextUrl.searchParams.has("sign_in_force_redirect_url") ||
-        req.nextUrl.searchParams.has("sign_up_force_redirect_url"))
-    ) {
-      const clean = buildPublicUrl(req, path, req.nextUrl.search);
-      clean.searchParams.delete("sign_in_force_redirect_url");
-      clean.searchParams.delete("sign_up_force_redirect_url");
-      const res = NextResponse.redirect(clean, 307);
-      res.headers.set("Cache-Control", "no-store");
-      return res;
+    // Strip untrusted Clerk force-redirect query parameters on /masuk and /daftar,
+    // while allowing verified same-ecosystem redirect targets on OAuth SSO callbacks.
+    const isSsoCallback =
+      path === "/masuk/sso-callback" || path === "/daftar/sso-callback";
+    if (isAccountAuthPage && req.method === "GET") {
+      const stripSignIn =
+        req.nextUrl.searchParams.has("sign_in_force_redirect_url") &&
+        (!isSsoCallback ||
+          !isTrustedForceRedirectUrl(
+            req.nextUrl.searchParams.get("sign_in_force_redirect_url"),
+          ));
+      const stripSignUp =
+        req.nextUrl.searchParams.has("sign_up_force_redirect_url") &&
+        (!isSsoCallback ||
+          !isTrustedForceRedirectUrl(
+            req.nextUrl.searchParams.get("sign_up_force_redirect_url"),
+          ));
+      if (stripSignIn || stripSignUp) {
+        const clean = buildPublicUrl(req, path, req.nextUrl.search);
+        if (stripSignIn) clean.searchParams.delete("sign_in_force_redirect_url");
+        if (stripSignUp) clean.searchParams.delete("sign_up_force_redirect_url");
+        const res = NextResponse.redirect(clean, 307);
+        res.headers.set("Cache-Control", "no-store");
+        return res;
+      }
     }
     // A fresh browser starts in the bot's language, including the login redirect.
     // An explicit web preference wins. The hint is never part of account approval.

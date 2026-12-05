@@ -7,11 +7,12 @@ import Link from "next/link";
 import { Check, Copy } from "lucide-react";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { usePaymentConsent } from "@/hooks/usePaymentConsent";
+import { buildBuyerPortalHref } from "@/hooks/useMemberNavSession";
 import { GatewayPaymentPanel } from "@/components/storefront/GatewayPaymentPanel";
 import { QrisImage, sameOriginQris } from "@/components/storefront/QrisImage";
 import { InlineSpinner, PediaOrderSkeleton } from "@/components/storefront/Skeletons";
 import { MobileCollapsible } from "@/components/storefront/ProductCopy";
-import { fillGames, gamesManualRefundCopy, gamesOrderCopy, rememberGamesDeviceOrder } from "@/lib/games/order-copy";
+import { fillGames, gamesManualRefundCopy, gamesOrderCopy, gamesWalletRefundCopy, rememberGamesDeviceOrder } from "@/lib/games/order-copy";
 import { isValidOrderContact, orderAccessHeaders, readOrderContact, rememberOrderContact } from "@/lib/order-access-client";
 import { normalizePaymentView, paymentMethodLabel } from "@/lib/payment-ui";
 import { parseExpiry } from "@/lib/expiry";
@@ -19,9 +20,10 @@ import { formatRupiah, formatWibDateTime } from "@/lib/utils";
 import { SITE, supportTelegramLink, waHubLink } from "@/lib/site";
 
 type GamesStatus = "awaiting_payment" | "processing" | "success" | "needs_admin" | "expired";
-type Order = { code: string; games_status: GamesStatus; manual_refund_required?: boolean; game: { name: string; slug: string } | null; product_name: string; customer_no: string; customer_nickname: string | null; total: number; payment_method: string; sn: string | null; supplier_message: string | null; paid_at?: string | null; payment: unknown; qris: { image_url: string; payable_amount: number; unique_code: number | null; expires_at: string; status: string } | null };
+type Order = { code: string; games_status: GamesStatus; manual_refund_required?: boolean; wallet_refunded_amount?: number; game: { name: string; slug: string } | null; product_name: string; customer_no: string; customer_nickname: string | null; total: number; payment_method: string; sn: string | null; supplier_message: string | null; paid_at?: string | null; payment: unknown; qris: { image_url: string; payable_amount: number; unique_code: number | null; expires_at: string; status: string } | null };
 const STATUSES: GamesStatus[] = ["awaiting_payment", "processing", "success", "needs_admin", "expired"];
-const terminal = (status: GamesStatus) => status === "success" || status === "expired";
+const terminal = (status: GamesStatus, order?: Order | null) =>
+  status === "success" || status === "expired" || (status === "needs_admin" && Number(order?.wallet_refunded_amount ?? 0) > 0);
 const pollMs = (status: GamesStatus) => status === "awaiting_payment" ? 5000 : status === "processing" ? 10000 : status === "needs_admin" ? 30000 : null;
 const linkClass = "flex h-11 min-w-0 items-center justify-center whitespace-nowrap rounded-xl";
 
@@ -92,7 +94,11 @@ export function GameStatus({ code }: { code: string }) {
   if (!order) return error ? <div className="pt-10 text-center"><p role="alert" className="text-sm text-red-300">{error}</p><button type="button" onClick={() => void load()} className="mt-4 rounded-full bg-[#00E5FF] px-5 py-3 text-sm font-semibold text-[#070a1e]">{t.refresh}</button></div> : <PediaOrderSkeleton label={t.checking} />;
 
   const s = order.games_status;
-  const refund = s === "needs_admin" && order.manual_refund_required === true ? gamesManualRefundCopy[locale] : null;
+  const walletRefundedAmount = Math.max(0, Number(order.wallet_refunded_amount ?? 0));
+  const walletRefunded = walletRefundedAmount > 0 && s !== "success" && s !== "expired" && s !== "awaiting_payment"
+    ? gamesWalletRefundCopy[locale]
+    : null;
+  const refund = !walletRefunded && s === "needs_admin" && order.manual_refund_required === true ? gamesManualRefundCopy[locale] : null;
   const awaiting = s === "awaiting_payment"; const expired = s === "expired"; const paid = !awaiting && !expired;
   const payment = normalizePaymentView(order.payment); const qris = order.qris;
   const qrExpired = Boolean(qris) && (["expired", "failed"].includes(String(qris?.status)) || (parseExpiry(qris?.expires_at ?? "") ?? 0) <= now);
@@ -114,7 +120,7 @@ export function GameStatus({ code }: { code: string }) {
   const timeline = [
     { label: t.steps[0], done: true, active: awaiting },
     { label: t.steps[1], done: paid, active: false },
-    { label: refund?.title ?? t.steps[2], done: paid && !refund, active: !refund && (s === "processing" || s === "needs_admin") },
+    { label: walletRefunded?.title ?? refund?.title ?? t.steps[2], done: paid && !refund, active: !refund && !walletRefunded && (s === "processing" || s === "needs_admin") },
     { label: t.steps[3], done: s === "success", active: false },
   ];
   const codeButton = (cls: string) => <button type="button" onClick={() => void copy(order.code)} aria-label={t.copyCode} className={cls}><span className="break-all">{order.code}</span>{copied === order.code ? <Check size={11} aria-hidden="true" className="ml-1 inline" /> : <Copy size={11} aria-hidden="true" className="ml-1 inline opacity-70" />}</button>;
@@ -149,13 +155,13 @@ export function GameStatus({ code }: { code: string }) {
               <img src={visual.icon} alt="" width={32} height={32} className="h-8 w-8 object-contain" style={{ filter: visual.filter }} draggable={false} />
             </span>
           </div>
-          <h1 className="mt-4 font-display text-2xl font-bold text-white">{refund?.title ?? t.titles[s]}</h1>
+          <h1 className="mt-4 font-display text-2xl font-bold text-white">{walletRefunded?.title ?? refund?.title ?? t.titles[s]}</h1>
           <div className="mt-2">{codeButton("font-mono text-sm font-bold tracking-[0.08em] text-[#00E5FF]")}</div>
           <div role="status" aria-live="polite" className="mt-3">
-            <span className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-semibold ${PILL[s]}`}>{refund?.pill ?? t.pills[s]}</span>
+            <span className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-semibold ${walletRefunded ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300" : PILL[s]}`}>{walletRefunded?.pill ?? refund?.pill ?? t.pills[s]}</span>
             {paid && paidAt && <p className="mt-1.5 text-[11px] text-white/50">{fillGames(t.paidAt, { time: paidAt })}</p>}
           </div>
-          {s !== "awaiting_payment" && <p className="mt-4 text-sm leading-6 text-white/60">{refund?.text ?? t.leads[s]}</p>}
+          {s !== "awaiting_payment" && <p className="mt-4 text-sm leading-6 text-white/60">{walletRefunded ? fillGames(walletRefunded.text, { amount: formatRupiah(walletRefundedAmount) }) : (refund?.text ?? t.leads[s])}</p>}
         </>}
 
         {compact && qris && (
@@ -212,10 +218,17 @@ export function GameStatus({ code }: { code: string }) {
         )}
 
         {s === "needs_admin" && (
-          <div className="mt-6 rounded-2xl border border-violet-400/25 bg-violet-400/[0.06] p-4 text-left text-sm text-white/75">
-            <p className="font-semibold text-white">{refund?.pill ?? t.needsAdminTitle}</p>
-            <a href={help(t.supportMessage)} className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-[#00E5FF] px-4 text-sm font-bold text-[#080C1E]">{t.adminWhatsApp}</a>
-          </div>
+          walletRefunded ? (
+            <div className="mt-6 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.06] p-4 text-left text-sm text-white/75">
+              <p className="font-semibold text-white">{fillGames(walletRefunded.cardTitle, { amount: formatRupiah(walletRefundedAmount) })}</p>
+              <a href={buildBuyerPortalHref("/akun/saldo")} className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-emerald-400 px-4 text-sm font-bold text-[#080C1E]">{walletRefunded.cta}</a>
+            </div>
+          ) : (
+            <div className="mt-6 rounded-2xl border border-violet-400/25 bg-violet-400/[0.06] p-4 text-left text-sm text-white/75">
+              <p className="font-semibold text-white">{refund?.pill ?? t.needsAdminTitle}</p>
+              <a href={help(t.supportMessage)} className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-[#00E5FF] px-4 text-sm font-bold text-[#080C1E]">{t.adminWhatsApp}</a>
+            </div>
+          )
         )}
 
         {compact ? (
@@ -234,12 +247,12 @@ export function GameStatus({ code }: { code: string }) {
               <div className="min-w-0 flex-1"><p className={`text-sm font-semibold ${step.done ? "text-white" : "text-white/45"}`}>{step.label}</p>
                 {i === 0 && <p className="mt-1 text-xs leading-5 text-white/50">{t.stepCodeHint}</p>}
                 {i === 2 && s === "processing" && <p className="mt-1 text-xs leading-5 text-white/50">{t.stepProcessing}</p>}
-                {i === 2 && s === "needs_admin" && !refund && <p className="mt-1 text-xs leading-5 text-violet-200/80">{t.stepNeedsAdmin}</p>}
+                {i === 2 && s === "needs_admin" && !refund && !walletRefunded && <p className="mt-1 text-xs leading-5 text-violet-200/80">{t.stepNeedsAdmin}</p>}
               </div>
             </li>)}
           </ol>
-          {!terminal(s) && checkedAt && <p className="mt-4 text-[11px] text-white/35">{fillGames(t.updated, { time: checkedAt.toLocaleTimeString(locale === "en" ? "en-US" : "id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), seconds: (pollMs(s) ?? 10000) / 1000 })}</p>}
-          {!terminal(s) && <button type="button" disabled={busy} onClick={() => void load("", true)} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 text-sm font-bold text-[#00E5FF] transition hover:bg-[#00E5FF]/20 disabled:opacity-50">{busy && <InlineSpinner />}{busy ? t.checking : t.refresh}</button>}
+          {!terminal(s, order) && checkedAt && <p className="mt-4 text-[11px] text-white/35">{fillGames(t.updated, { time: checkedAt.toLocaleTimeString(locale === "en" ? "en-US" : "id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), seconds: (pollMs(s) ?? 10000) / 1000 })}</p>}
+          {!terminal(s, order) && <button type="button" disabled={busy} onClick={() => void load("", true)} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 text-sm font-bold text-[#00E5FF] transition hover:bg-[#00E5FF]/20 disabled:opacity-50">{busy && <InlineSpinner />}{busy ? t.checking : t.refresh}</button>}
         </div>}
 
         {compact
@@ -249,7 +262,7 @@ export function GameStatus({ code }: { code: string }) {
             </div>
           : <div className="mt-6 grid grid-cols-2 gap-2.5">
               <Link href="/games/lacak" className={`ax-glass-card ${linkClass} px-3 text-sm font-semibold text-white hover:bg-white/10`}>{t.track}</Link>
-              <Link href={order.game ? `/games/${order.game.slug}` : "/games"} className={`ax-glass-card ${linkClass} px-3 text-sm font-semibold text-white hover:bg-white/10`}>{terminal(s) ? t.orderAgain : t.continueShopping}</Link>
+              <Link href={order.game ? `/games/${order.game.slug}` : "/games"} className={`ax-glass-card ${linkClass} px-3 text-sm font-semibold text-white hover:bg-white/10`}>{terminal(s, order) ? t.orderAgain : t.continueShopping}</Link>
             </div>}
 
         <div className={compact ? "mt-4 border-t border-white/10 pt-3" : "mt-3"}>
