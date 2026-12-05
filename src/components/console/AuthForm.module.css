@@ -104,10 +104,56 @@
   50% { opacity: 0.92; transform: scale(1); }
 }
 
+@keyframes handoffEnter {
+  from { opacity: 0; transform: scale(0.97) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Kartu transisi halus setelah Google OAuth / daftar akun baru menuju dashboard */
+.handoffCard {
+  position: relative; width: 100%; overflow: hidden; border-radius: 16px;
+  border: 1px solid var(--card-border); background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  animation: handoffEnter 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.handoffBody {
+  padding: 28px 26px 26px; display: flex; flex-direction: column; align-items: center;
+  text-align: center; gap: 14px;
+}
+.handoffOrb {
+  position: relative; display: grid; place-items: center; width: 62px; height: 62px;
+  border-radius: 999px; border: 1px solid var(--card-border); background: var(--social);
+}
+.handoffOrbRing {
+  position: absolute; inset: -4px; border-radius: 999px;
+  border: 1.5px solid transparent; border-top-color: #147269; border-right-color: rgb(20 114 105 / 35%);
+  animation: authSpin 1.05s linear infinite;
+}
+:global(.console-root[data-theme="dark"]) .handoffOrbRing {
+  border-top-color: #e6c08e; border-right-color: rgb(230 192 142 / 38%);
+}
+.handoffSteps {
+  width: 100%; display: flex; flex-direction: column; gap: 9px; text-align: left;
+  border-top: 1px solid var(--card-border); padding-top: 16px; margin-top: 2px;
+}
+.handoffStepRow {
+  display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink);
+}
+.handoffDoneBadge {
+  display: grid; place-items: center; width: 18px; height: 18px; shrink: 0; border-radius: 999px;
+  background: rgb(5 150 105 / 14%); color: #059669;
+}
+:global(.console-root[data-theme="dark"]) .handoffDoneBadge {
+  background: rgb(52 211 153 / 16%); color: #34d399;
+}
+.ssoCallbackMount { margin-top: 12px; }
+.ssoCallbackMount:empty { display: none; margin-top: 0; }
+
 @media (prefers-reduced-motion: reduce) {
-  .skeletonProgressBar, .skeletonSpinner, .skeletonPrism, .shimmer, .shimmerCta { animation: none; }
+  .skeletonProgressBar, .skeletonSpinner, .skeletonPrism, .shimmer, .shimmerCta, .handoffCard, .handoffOrbRing { animation: none; }
 }
 @media (max-width: 899px) {
   .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; padding: 8px; }
   .skeletonBody { padding: 22px 20px 24px; }
+  .handoffBody { padding: 24px 20px 22px; }
 }

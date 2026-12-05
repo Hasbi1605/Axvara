@@ -1,10 +1,11 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import { useClerk } from "@clerk/nextjs";
+import { useAuth, useClerk } from "@clerk/nextjs";
 
 export type BuyerAuthContextValue = {
   clerkEnabled: boolean;
+  isSignedIn?: boolean;
   signOut: (redirectUrl?: string) => Promise<void>;
 };
 
@@ -17,6 +18,7 @@ const clearBridgeSession = () =>
 
 const defaultContext: BuyerAuthContextValue = {
   clerkEnabled: false,
+  isSignedIn: false,
   signOut: async () => {
     await clearBridgeSession();
   },
@@ -26,8 +28,10 @@ const BuyerAuthContext = createContext<BuyerAuthContextValue>(defaultContext);
 
 export function ClerkRuntimeBridge({ children }: { children: ReactNode }) {
   const clerk = useClerk();
+  const { isSignedIn } = useAuth();
   const value: BuyerAuthContextValue = {
     clerkEnabled: true,
+    isSignedIn: Boolean(isSignedIn),
     signOut: async (redirectUrl = "/masuk") => {
       await clearBridgeSession();
       await clerk.signOut({ redirectUrl });

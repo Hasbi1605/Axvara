@@ -1,20 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ConsoleOverviewPage from "@/components/console/views/ConsoleOverviewView";
 import ConsoleOrdersPage from "@/components/console/views/ConsoleOrdersView";
 import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
 import ConsoleAffiliatePage from "@/components/console/views/ConsoleAffiliateView";
 import ConsoleSettingsPage from "@/components/console/views/ConsoleSettingsView";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
+import ConsoleSectionSwitch, { parseAccountPathname, resolveServerAccountSection } from "@/components/console/ConsoleSectionSwitch";
+import ConsoleShell from "@/components/console/ConsoleShell";
+import ConsoleAccountPage, { generateMetadata } from "@/app/(console)/akun/[[...section]]/page";
+
+const navState = vi.hoisted(() => ({ pathname: "/akun", search: "", headerPathname: null as string | null }));
+const notFoundMock = vi.hoisted(() => vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(""),
+  useSearchParams: () => new URLSearchParams(navState.search),
+  usePathname: () => navState.pathname,
+  notFound: notFoundMock,
+}));
+
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers(navState.headerPathname ? { "x-axv-pathname": navState.headerPathname } : undefined),
+  cookies: async () => ({ toString: () => "" }),
 }));
 
 vi.mock("@/components/console/ClerkRuntimeContext", () => ({
-  useBuyerAuth: () => ({ clerkEnabled: false, signOut: vi.fn() }),
+  useBuyerAuth: () => ({ clerkEnabled: false, isSignedIn: false, signOut: vi.fn() }),
 }));
 
 afterEach(() => {
@@ -22,6 +35,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
+  navState.pathname = "/akun";
+  navState.search = "";
+  navState.headerPathname = null;
+  notFoundMock.mockClear();
 });
 
 function wrap(node: React.ReactNode) {
@@ -229,5 +246,128 @@ describe("console pages live API flows (zero dummy data)", () => {
       target: { value: "terry@example.com" },
     });
     await waitFor(() => expect(delBtn.hasAttribute("disabled")).toBe(false));
+  });
+
+  it("resolves /akun/* sections from x-axv-pathname when Next.js 15 Edge drops optional catch-all params and switches views on sidebar navigation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        const u = String(url);
+        if (u.includes("/api/account/session")) return Promise.resolve(Response.json(SAMPLE_SESSION));
+        if (u.includes("/api/account/sessions")) return Promise.resolve(Response.json({ sessions: [] }));
+        if (u.includes("/api/account/wallet")) {
+          return Promise.resolve(Response.json({ shopping: 85000, affiliate: 12000, linked: false, history: [] }));
+        }
+        if (u.includes("/api/account/orders")) {
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              orders: [SAMPLE_ORDER],
+              summary: { totalOrders: 1, activeOrders: 0, paidOrders: 1, totalSpend: 29000, dailySpend: [] },
+            }),
+          );
+        }
+        if (u.includes("/api/account/affiliate")) {
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              referralCode: "TERRY9K2",
+              referralLink: "https://axvara.tech/r/TERRY9K2",
+              affiliateBalance: 12000,
+              referredCount: 0,
+              referrals: [],
+              history: [],
+            }),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    expect(parseAccountPathname("/akun")).toBe("overview");
+    expect(parseAccountPathname("/akun/saldo.rsc")).toBe("saldo");
+    expect(parseAccountPathname("/akun/unknown")).toBe("not_found");
+    expect(resolveServerAccountSection(undefined, "/akun/keamanan")).toBe("keamanan");
+
+    // Simulate Next.js 15 Edge bug: params.section is undefined while middleware header carries /akun/saldo
+    navState.headerPathname = "/akun/saldo";
+    navState.pathname = "/akun/saldo";
+    const meta = await generateMetadata({
+      params: Promise.resolve({}),
+      searchParams: Promise.resolve({}),
+    });
+    expect(meta.title).toBe("Saldo & Mutasi");
+
+    navState.headerPathname = "/akun/telegram";
+    const tgMeta = await generateMetadata({
+      params: Promise.resolve({}),
+      searchParams: Promise.resolve({}),
+    });
+    expect(tgMeta).toEqual({ title: "Hubungkan Telegram", referrer: "no-referrer" });
+
+    navState.headerPathname = "/akun/unknown";
+    await expect(
+      ConsoleAccountPage({
+        params: Promise.resolve({}),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("NEXT_NOT_FOUND");
+
+    navState.headerPathname = "/akun/saldo";
+    navState.pathname = "/akun/saldo";
+    const pageEl = await ConsoleAccountPage({
+      params: Promise.resolve({}),
+      searchParams: Promise.resolve({}),
+    });
+    const ui = wrap(pageEl);
+    expect(await screen.findByText("Rp85.000")).toBeDefined();
+
+    // Switching sidebar routes dynamically updates active view even with same initialSection="overview"
+    const sections: Array<[string, string, string]> = [
+      ["/akun/pesanan", "pesanan", "Spotify Premium — 1 Bulan"],
+      ["/akun/topup", "topup", "Isi Saldo Belanja"],
+      ["/akun/affiliate", "affiliate", "TERRY9K2"],
+      ["/akun/keamanan", "keamanan", "Keamanan & PIN"],
+      ["/akun/pengaturan", "pengaturan", "Hapus akun"],
+      ["/akun", "overview", "Halo, Terry."],
+    ];
+    for (const [path, key, text] of sections) {
+      navState.pathname = path;
+      ui.rerender(
+        <ConsolePreferences>
+          <ConsoleSectionSwitch initialSection="overview" botUrl={null} />
+        </ConsolePreferences>,
+      );
+      expect(ui.container.querySelector(`[data-console-section="${key}"]`)).not.toBeNull();
+      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("shows and dismisses ConsoleArrivalCurtain smoothly when recent auth handoff marker exists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        const u = String(url);
+        if (u.includes("/api/account/session")) return Promise.resolve(Response.json(SAMPLE_SESSION));
+        if (u.includes("/api/account/wallet")) {
+          return Promise.resolve(Response.json({ shopping: 0, affiliate: 0, linked: false, history: [] }));
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    sessionStorage.setItem("axv_auth_handoff", JSON.stringify({ kind: "google", ts: Date.now() }));
+    render(
+      <ConsoleShell>
+        <div>Isi dashboard</div>
+      </ConsoleShell>,
+    );
+
+    expect(screen.getByText("Memuat dashboard AXVARA…").closest("[data-console-handoff]")).not.toBeNull();
+    await waitFor(
+      () => expect(document.querySelector("[data-console-handoff]")).toBeNull(),
+      { timeout: 2500 },
+    );
+    expect(sessionStorage.getItem("axv_auth_handoff")).toBeNull();
   });
 });

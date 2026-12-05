@@ -2,14 +2,59 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Gift, ShieldCheck } from "lucide-react";
+import * as NextNavigation from "next/navigation";
+import { ArrowLeft, Check, Gift, ShieldCheck } from "lucide-react";
 import { SignIn, SignUp } from "@clerk/nextjs";
 import AuthCollection from "./AuthCollection";
 import styles from "./AuthForm.module.css";
 import { useBuyerAuth } from "./ClerkRuntimeContext";
 import { PreferenceControls, useConsolePreferences } from "./ConsolePreferences";
+import { PrismMark } from "./BrandMark";
+import { markAuthHandoff, type AuthHandoffKind } from "./auth-handoff";
 import { safeBuyerRedirectPath, sanitizeReferralCode } from "@/lib/buyer-account/config";
+
+function AuthHandoffCard({ kind }: { kind: AuthHandoffKind }) {
+  const { t } = useConsolePreferences();
+  const stepDone =
+    kind === "google"
+      ? t("Akun Google berhasil terhubung", "Google account connected")
+      : kind === "signup"
+        ? t("Akun AXVARA berhasil dibuat", "AXVARA account created")
+        : t("Sesi akun terverifikasi", "Session verified");
+  const stepActive = t("Mengalihkan ke dashboard…", "Redirecting to dashboard…");
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      data-auth-handoff={kind}
+      className={styles.handoffCard}
+    >
+      <div className={styles.skeletonProgressTrack} aria-hidden>
+        <div className={styles.skeletonProgressBar} />
+      </div>
+      <div className={styles.handoffBody}>
+        <div className={styles.handoffOrb} aria-hidden>
+          <span className={styles.handoffOrbRing} />
+          <PrismMark className="h-[26px] w-[28px] text-[var(--ink)]" strokeWidth={4.2} />
+        </div>
+        <div className={styles.handoffSteps}>
+          <div className={styles.handoffStepRow}>
+            <span className={styles.handoffDoneBadge} aria-hidden>
+              <Check size={12} strokeWidth={2.5} />
+            </span>
+            <span className="font-medium">{stepDone}</span>
+          </div>
+          <div className={styles.handoffStepRow}>
+            <span className={styles.skeletonSpinner} aria-hidden />
+            <span className="opacity-80">{stepActive}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function AuthCardSkeleton({
   isDaftar,
@@ -36,23 +81,7 @@ function AuthCardSkeleton({
       </div>
       <div className={styles.skeletonBody}>
         <div className={styles.skeletonHeader}>
-          <svg
-            viewBox="0 0 120 110"
-            className={styles.skeletonPrism}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="4.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden
-          >
-            <path d="M60 4 L6.5 104 L113.5 104 Z" />
-            <path d="M60 4 L60 49.5" />
-            <path d="M60 49.5 L35.8 78.5 L84.2 78.5 Z" />
-            <path d="M35.8 78.5 L84.2 78.5" />
-            <path d="M35.8 78.5 L6.5 104" />
-            <path d="M84.2 78.5 L113.5 104" />
-          </svg>
+          <PrismMark className={styles.skeletonPrism} strokeWidth={4.2} />
           <p className={styles.skeletonStatus}>
             <span className={styles.skeletonSpinner} aria-hidden />
             <span>{label}</span>
@@ -135,14 +164,34 @@ export function AuthRouteFallback({ mode }: { mode: "masuk" | "daftar" }) {
   );
 }
 
+const useOptionalPathname: () => string | null =
+  typeof NextNavigation.usePathname === "function"
+    ? NextNavigation.usePathname
+    : () => null;
+
 export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
   const { theme, t } = useConsolePreferences();
-  const { clerkEnabled } = useBuyerAuth();
-  const searchParams = useSearchParams();
+  const { clerkEnabled, isSignedIn } = useBuyerAuth();
+  const searchParams = NextNavigation.useSearchParams();
+  const pathname = useOptionalPathname() ?? "";
 
   const isDaftar = mode === "daftar";
   const isDark = theme === "dark";
   const [slowLoad, setSlowLoad] = useState(false);
+
+  const isSsoCallback = pathname.endsWith("/sso-callback");
+  const isHandoffActive = clerkEnabled && (isSsoCallback || Boolean(isSignedIn));
+  const handoffKind: AuthHandoffKind = isSsoCallback
+    ? "google"
+    : isDaftar
+      ? "signup"
+      : "signin";
+
+  useEffect(() => {
+    if (isHandoffActive) {
+      markAuthHandoff(handoffKind);
+    }
+  }, [isHandoffActive, handoffKind]);
 
   // Defense-in-depth: if a browser ever enters `/masuk` or `/daftar` via soft
   // navigation under a stale non-Clerk CSP (blocking clerk.browser.js), reload
@@ -274,29 +323,56 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
         <main className={`${styles.form} mx-auto my-auto flex w-full max-w-[416px] flex-col py-6`}>
           <div className="mb-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-800">
-              {isDaftar
-                ? t("BUAT AKUN BARU", "GET STARTED")
-                : t("SELAMAT DATANG KEMBALI", "WELCOME BACK")}
+              {isHandoffActive
+                ? handoffKind === "google"
+                  ? t("AUTENTIKASI GOOGLE", "GOOGLE CONNECTED")
+                  : handoffKind === "signup"
+                    ? t("AKUN BARU SIAP", "ACCOUNT CREATED")
+                    : t("BERHASIL MASUK", "SIGNED IN")
+                : isDaftar
+                  ? t("BUAT AKUN BARU", "GET STARTED")
+                  : t("SELAMAT DATANG KEMBALI", "WELCOME BACK")}
             </p>
             <h1 className="mt-1 font-display text-[26px] font-semibold leading-tight tracking-tight text-stone-900 sm:text-[28px]">
-              {isDaftar
-                ? t("Buat akun AXVARA", "Create your AXVARA account")
-                : t("Masuk ke dashboard", "Sign in to your account")}
+              {isHandoffActive
+                ? handoffKind === "google"
+                  ? t("Menyambungkan ke dashboard…", "Connecting to your dashboard…")
+                  : handoffKind === "signup"
+                    ? t("Menyiapkan akun baru Anda…", "Setting up your new account…")
+                    : t("Membuka dashboard AXVARA…", "Opening your AXVARA dashboard…")
+                : isDaftar
+                  ? t("Buat akun AXVARA", "Create your AXVARA account")
+                  : t("Masuk ke dashboard", "Sign in to your account")}
             </h1>
             <p className="mt-1 text-[13px] leading-relaxed text-stone-600">
-              {isDaftar
-                ? t(
-                    "Lacak pesanan otomatis, top up Saldo Belanja, dan pantau Affiliate.",
-                    "Track orders automatically, top up credit, and follow affiliate earnings.",
-                  )
-                : t(
-                    "Akses riwayat pesanan, Saldo Belanja, dan komisi Affiliate Anda.",
-                    "Access order history, shopping credit, and your affiliate balance.",
-                  )}
+              {isHandoffActive
+                ? handoffKind === "google"
+                  ? t(
+                      "Sesi Google terverifikasi. Menyiapkan ruang akun AXVARA Anda…",
+                      "Google session verified. Preparing your AXVARA workspace…",
+                    )
+                  : handoffKind === "signup"
+                    ? t(
+                        "Menyiapkan Saldo Belanja, kode referral, dan dashboard AXVARA…",
+                        "Preparing your balance, referral link, and AXVARA dashboard…",
+                      )
+                    : t(
+                        "Memuat profil, riwayat pesanan, dan Saldo Belanja Anda…",
+                        "Loading your profile, orders, and balance…",
+                      )
+                : isDaftar
+                  ? t(
+                      "Lacak pesanan otomatis, top up Saldo Belanja, dan pantau Affiliate.",
+                      "Track orders automatically, top up credit, and follow affiliate earnings.",
+                    )
+                  : t(
+                      "Akses riwayat pesanan, Saldo Belanja, dan komisi Affiliate Anda.",
+                      "Access order history, shopping credit, and your affiliate balance.",
+                    )}
             </p>
           </div>
 
-          {isDaftar && refCode && (
+          {!isHandoffActive && isDaftar && refCode && (
             <div
               role="status"
               className={`mb-3.5 flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[12.5px] font-medium ${
@@ -324,16 +400,17 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
                 onRetry={slowLoad ? () => window.location.reload() : undefined}
               />
             );
-            return (
-              <Suspense fallback={authFallback}>
+            const clerkNode = (
+              <Suspense fallback={isHandoffActive ? null : authFallback}>
                 {isDaftar ? (
                   <SignUp
                     path="/daftar"
                     routing="path"
                     signInUrl={redirectTarget === "/akun" ? "/masuk" : `/masuk?redirect_url=${encodeURIComponent(redirectTarget)}`}
                     forceRedirectUrl={redirectTarget}
+                    signInForceRedirectUrl={redirectTarget}
                     appearance={clerkAppearance}
-                    fallback={authFallback}
+                    fallback={isHandoffActive ? null : authFallback}
                   />
                 ) : (
                   <SignIn
@@ -341,12 +418,22 @@ export default function DualAuthView({ mode }: { mode: "masuk" | "daftar" }) {
                     routing="path"
                     signUpUrl={redirectTarget === "/akun" ? "/daftar" : `/daftar?redirect_url=${encodeURIComponent(redirectTarget)}`}
                     forceRedirectUrl={redirectTarget}
+                    signUpForceRedirectUrl={redirectTarget}
                     appearance={clerkAppearance}
-                    fallback={authFallback}
+                    fallback={isHandoffActive ? null : authFallback}
                   />
                 )}
               </Suspense>
             );
+            if (isHandoffActive) {
+              return (
+                <>
+                  <AuthHandoffCard kind={handoffKind} />
+                  <div className={styles.ssoCallbackMount}>{clerkNode}</div>
+                </>
+              );
+            }
+            return clerkNode;
           })() : (
             <div
               role="region"

@@ -202,7 +202,14 @@ describe("buyer Clerk config, redirects & scoped middleware security", () => {
     ]);
     expect((await middleware(local(`/daftar${login.search}`))).status).toBe(200);
     clerkMock.userId = "fixture-buyer";
-    expect((await middleware(local(invitation))).headers.get("x-middleware-next")).toBe("1");
+    const tgRes = await middleware(local(invitation));
+    expect(tgRes.headers.get("x-middleware-next")).toBe("1");
+    expect(tgRes.headers.get("x-middleware-request-x-axv-pathname")).toBe("/akun/telegram");
+    expect(tgRes.headers.get("x-middleware-override-headers")).toContain("x-axv-pathname");
+    expect(tgRes.headers.get("Referrer-Policy")).toBe("no-referrer");
+    const saldoRes = await middleware(local("/akun/saldo"));
+    expect(saldoRes.headers.get("x-middleware-request-x-axv-pathname")).toBe("/akun/saldo");
+    expect(saldoRes.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     const daftarRes = await middleware(new NextRequest("https://axvara.tech/daftar?ref=terry26"));
     expect(daftarRes.status).toBe(200);
     expect(daftarRes.headers.get("x-middleware-rewrite")).toBeNull();

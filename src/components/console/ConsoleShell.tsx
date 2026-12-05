@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { ConsolePreferences, PreferenceControls, useConsolePreferences } from "./ConsolePreferences";
+import { clearAuthHandoff, consumeRecentAuthHandoff, type AuthHandoffKind } from "./auth-handoff";
 import { usePathname, useRouter } from "next/navigation";
 import type { ConsoleTheme, Locale } from "@/lib/i18n/locale";
 import {
@@ -30,7 +31,7 @@ import {
   useConsoleProfile,
 } from "./useConsoleProfile";
 import { ConsoleWalletProvider } from "./useConsoleWallet";
-import BrandMark from "./BrandMark";
+import BrandMark, { PrismMark } from "./BrandMark";
 import { CxIcon } from "./CxIcon";
 import { cx, useConsoleDialog } from "./ui";
 
@@ -308,6 +309,92 @@ export default function ConsoleShell({
   );
 }
 
+function ConsoleArrivalCurtain() {
+  const { loading: profileLoading, profile } = useConsoleProfile();
+  const { theme, t } = useConsolePreferences();
+  const [kind, setKind] = useState<AuthHandoffKind | null>(null);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    const recent = consumeRecentAuthHandoff();
+    if (!recent) return;
+    setKind(recent);
+    const maxTimer = window.setTimeout(() => {
+      setClosing(true);
+    }, 1600);
+    return () => window.clearTimeout(maxTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!kind) return;
+    if (!profileLoading || profile) {
+      const doneTimer = window.setTimeout(() => {
+        setClosing(true);
+      }, 120);
+      return () => window.clearTimeout(doneTimer);
+    }
+  }, [kind, profileLoading, profile]);
+
+  useEffect(() => {
+    if (!closing || !kind) return;
+    const hideTimer = window.setTimeout(() => {
+      clearAuthHandoff();
+      setKind(null);
+      setClosing(false);
+    }, 180);
+    return () => window.clearTimeout(hideTimer);
+  }, [closing, kind]);
+
+  if (!kind) return null;
+
+  const isDark = theme === "dark";
+  const label =
+    kind === "signup"
+      ? t("Menyiapkan akun baru Anda…", "Setting up your new account…")
+      : t("Memuat dashboard AXVARA…", "Loading your AXVARA dashboard…");
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy={!closing}
+      data-console-handoff={kind}
+      className={cx(
+        "fixed inset-0 z-50 flex items-center justify-center px-4 transition-opacity duration-200 ease-out",
+        closing ? "pointer-events-none opacity-0" : "opacity-100",
+        isDark ? "bg-[#121315]/90 backdrop-blur-md" : "bg-[#f6f5f2]/90 backdrop-blur-md",
+      )}
+    >
+      <div
+        className={cx(
+          "flex w-full max-w-[320px] flex-col items-center gap-4 rounded-2xl border p-7 text-center shadow-xl transition-transform duration-200 ease-out",
+          closing ? "scale-[0.98]" : "scale-100",
+          isDark
+            ? "border-[#2f3136] bg-[#191a1c] text-[#f5f3ef]"
+            : "border-[#e4e1da] bg-white text-[#1f1e1b]",
+        )}
+      >
+        <div
+          className={cx(
+            "relative grid h-14 w-14 place-items-center rounded-full border",
+            isDark ? "border-[#323438] bg-[#222427]" : "border-[#e4e1da] bg-[#faf9f6]",
+          )}
+          aria-hidden
+        >
+          <span
+            className={cx(
+              "absolute -inset-1 animate-spin rounded-full border-2 border-transparent",
+              isDark ? "border-t-[#e6c08e]" : "border-t-[#147269]",
+            )}
+          />
+          <PrismMark className="h-6 w-6" strokeWidth={4.2} />
+        </div>
+        <p className="text-[13.5px] font-medium tracking-tight">{label}</p>
+      </div>
+    </div>
+  );
+}
+
 function ShellBody({ children }: { children: ReactNode }) {
   const { t } = useConsolePreferences();
   const buyerAuth = useBuyerAuth();
@@ -324,6 +411,7 @@ function ShellBody({ children }: { children: ReactNode }) {
 
   const handleSignOut = async () => {
     setMenuOpen(false);
+    clearAuthHandoff();
     clearConsoleCachedProfile();
     if (buyerAuth.clerkEnabled) {
       await buyerAuth.signOut("/masuk");
@@ -336,6 +424,7 @@ function ShellBody({ children }: { children: ReactNode }) {
   return (
     <ConsoleProfileProvider onUnauthenticated={handleUnauthenticated}>
       <ConsoleWalletProvider>
+        <ConsoleArrivalCurtain />
         <aside className="fixed inset-y-0 left-0 z-40 hidden w-[226px] lg:block" aria-label={t("Sidebar akun", "Account sidebar")}>
           <SidebarContent onSignOut={() => void handleSignOut()} />
         </aside>

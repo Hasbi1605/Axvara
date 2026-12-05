@@ -162,6 +162,22 @@ function getBuyerClerkMiddleware(): NextMiddleware {
   return cachedClerkMiddleware;
 }
 
+function setMiddlewareRequestHeader(res: Response, key: string, value: string): void {
+  const normalizedKey = key.trim().toLowerCase();
+  const existing = res.headers.get("x-middleware-override-headers");
+  const keys = new Set(
+    existing
+      ? existing
+          .split(",")
+          .map((item) => item.trim().toLowerCase())
+          .filter(Boolean)
+      : [],
+  );
+  keys.add(normalizedKey);
+  res.headers.set("x-middleware-override-headers", Array.from(keys).join(","));
+  res.headers.set(`x-middleware-request-${normalizedKey}`, value);
+}
+
 export async function middleware(req: NextRequest, event?: NextFetchEvent) {
   return securityHeaders(await routeRequest(req, event), req);
 }
@@ -322,22 +338,27 @@ async function routeRequest(req: NextRequest, event?: NextFetchEvent) {
     const syntheticEvent =
       event ?? ({ waitUntil: () => {} } as unknown as NextFetchEvent);
     const mwRes = await getBuyerClerkMiddleware()(req, syntheticEvent);
-    if (mwRes) {
-      const rewrite = mwRes.headers.get("x-middleware-rewrite");
-      if (rewrite && !mwRes.headers.has("location")) {
-        try {
-          const target = new URL(rewrite, req.url);
-          if (target.pathname === path && target.search === req.nextUrl.search) {
-            mwRes.headers.delete("x-middleware-rewrite");
-            mwRes.headers.set("x-middleware-next", "1");
+      if (mwRes) {
+        const rewrite = mwRes.headers.get("x-middleware-rewrite");
+        if (rewrite && !mwRes.headers.has("location")) {
+          try {
+            const target = new URL(rewrite, req.url);
+            if (target.pathname === path && target.search === req.nextUrl.search) {
+              mwRes.headers.delete("x-middleware-rewrite");
+              mwRes.headers.set("x-middleware-next", "1");
+            }
+          } catch {
+            /* keep original header */
           }
-        } catch {
-          /* keep original header */
         }
+        if (!mwRes.headers.has("location") && mwRes.status < 300) {
+          setMiddlewareRequestHeader(mwRes, "x-axv-pathname", path);
+        }
+        return mwRes;
       }
-      return mwRes;
-    }
-    return NextResponse.next();
+      const nextRes = NextResponse.next();
+      setMiddlewareRequestHeader(nextRes, "x-axv-pathname", path);
+      return nextRes;
   }
 
   const gamesPath = path === "/games" || path.startsWith("/games/");
@@ -426,7 +447,12 @@ function securityHeaders(res: Response, req: NextRequest) {
   }
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("X-Content-Type-Options", "nosniff");
-  res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.headers.set(
+    "Referrer-Policy",
+    pathname === "/akun/telegram" || pathname.startsWith("/akun/telegram/")
+      ? "no-referrer"
+      : "strict-origin-when-cross-origin",
+  );
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   res.headers.set("X-DNS-Prefetch-Control", "off");

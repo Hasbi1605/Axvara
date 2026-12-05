@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import ConsoleOverviewView from "@/components/console/views/ConsoleOverviewView";
-import ConsoleOrdersView from "@/components/console/views/ConsoleOrdersView";
-import ConsoleAffiliateView from "@/components/console/views/ConsoleAffiliateView";
-import ConsoleSettingsView from "@/components/console/views/ConsoleSettingsView";
-import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
-import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
-import { TelegramLinkPanel } from "@/components/console/TelegramLinkPanel";
+import ConsoleSectionSwitch, {
+  resolveServerAccountSection,
+  type ConsoleSectionKey,
+} from "@/components/console/ConsoleSectionSwitch";
 import { requestLocale } from "@/lib/i18n/server-locale";
 import { walletBotUrl } from "@/lib/wallet/bot-url";
 
@@ -15,49 +13,59 @@ type Props = {
   searchParams: Promise<{ request?: string | string[] }>;
 };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { section } = await params;
-  if (section?.length === 1 && section[0] === "telegram") {
-    return {
-      title: (await requestLocale()) === "en" ? "Link Telegram" : "Hubungkan Telegram",
-      referrer: "no-referrer",
-    };
+const SECTION_TITLES: Record<ConsoleSectionKey, { id: string; en: string }> = {
+  overview: { id: "Overview", en: "Overview" },
+  pesanan: { id: "Pesanan Saya", en: "My orders" },
+  saldo: { id: "Saldo & Mutasi", en: "Balances & activity" },
+  topup: { id: "Top Up Saldo Belanja", en: "Top up shopping balance" },
+  affiliate: { id: "Affiliate", en: "Affiliate" },
+  keamanan: { id: "Keamanan & PIN", en: "Security & PIN" },
+  pengaturan: { id: "Pengaturan", en: "Settings" },
+  telegram: { id: "Hubungkan Telegram", en: "Link Telegram" },
+};
+
+async function readSafePathnameHeader(): Promise<string | null> {
+  try {
+    const hdrs = await headers();
+    return hdrs.get("x-axv-pathname");
+  } catch {
+    return null;
   }
-  return {};
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const [{ section: paramsSection }, headerPathname, locale] = await Promise.all([
+    params,
+    readSafePathnameHeader(),
+    requestLocale(),
+  ]);
+  const section = resolveServerAccountSection(paramsSection, headerPathname);
+  if (section === "not_found") {
+    return {};
+  }
+  const copy = SECTION_TITLES[section];
+  const title = locale === "en" ? copy.en : copy.id;
+  if (section === "telegram") {
+    return { title, referrer: "no-referrer" };
+  }
+  return { title };
 }
 
 export default async function ConsoleAccountPage({ params, searchParams }: Props) {
-  const { section } = await params;
-  const segments = section ?? [];
-  if (segments.length === 0) {
-    return <ConsoleOverviewView />;
-  }
-  if (segments.length > 1) {
+  const [{ section: paramsSection }, headerPathname] = await Promise.all([
+    params,
+    readSafePathnameHeader(),
+  ]);
+  const section = resolveServerAccountSection(paramsSection, headerPathname);
+  if (section === "not_found") {
     notFound();
   }
-  switch (segments[0]) {
-    case "pesanan":
-      return <ConsoleOrdersView />;
-    case "saldo":
-      return <BuyerWalletPanel botUrl={walletBotUrl("wallet")} />;
-    case "topup":
-      return <BuyerWalletPanel botUrl={walletBotUrl("wallet")} topup />;
-    case "affiliate":
-      return <ConsoleAffiliateView />;
-    case "keamanan":
-      return <ConsoleSecurityView />;
-    case "pengaturan":
-      return <ConsoleSettingsView />;
-    case "telegram": {
-      const request = (await searchParams).request;
-      return (
-        <TelegramLinkPanel
-          key={String(request)}
-          request={typeof request === "string" ? request : ""}
-        />
-      );
-    }
-    default:
-      notFound();
-  }
+  const rawReq = section === "telegram" ? (await searchParams).request : undefined;
+  return (
+    <ConsoleSectionSwitch
+      initialSection={section}
+      initialRequest={typeof rawReq === "string" ? rawReq : ""}
+      botUrl={walletBotUrl("wallet")}
+    />
+  );
 }

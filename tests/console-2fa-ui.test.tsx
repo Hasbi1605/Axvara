@@ -7,16 +7,16 @@ import authFormStyles from "@/components/console/AuthForm.module.css";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
 import type { AuthAdapter } from "@/lib/console/auth-adapter";
 
-const mockParams = vi.hoisted(() => ({ search: "" }));
-const authState = vi.hoisted(() => ({ clerkEnabled: false }));
+const mockParams = vi.hoisted(() => ({ search: "", pathname: "/masuk" }));
+const authState = vi.hoisted(() => ({ clerkEnabled: false, isSignedIn: false }));
 const clerkComponents = vi.hoisted(() => ({ signIn: vi.fn(), signUp: vi.fn() }));
 vi.mock("@/components/console/ClerkRuntimeContext", () => ({ useBuyerAuth: () => authState }));
 vi.mock("@clerk/nextjs", () => ({
-  SignIn: (p: { signUpUrl: string; forceRedirectUrl: string }) => {
+  SignIn: (p: { signUpUrl: string; forceRedirectUrl: string; signUpForceRedirectUrl?: string }) => {
     clerkComponents.signIn(p);
     return <a href={p.signUpUrl}>Sign up fixture</a>;
   },
-  SignUp: (p: { forceRedirectUrl: string }) => {
+  SignUp: (p: { forceRedirectUrl: string; signInForceRedirectUrl?: string }) => {
     clerkComponents.signUp(p);
     return <a href={p.forceRedirectUrl}>Continue fixture</a>;
   },
@@ -25,6 +25,7 @@ vi.mock("@clerk/nextjs", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(mockParams.search),
+  usePathname: () => mockParams.pathname,
 }));
 
 afterEach(() => {
@@ -33,7 +34,9 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   mockParams.search = "";
+  mockParams.pathname = "/masuk";
   authState.clerkEnabled = false;
+  authState.isSignedIn = false;
   clerkComponents.signIn.mockClear();
   clerkComponents.signUp.mockClear();
 });
@@ -285,5 +288,41 @@ describe("console security & clerk session view", () => {
     expect(screen.getByText("Layanan akun sedang tidak tersedia")).toBeTruthy();
     expect(screen.queryByText(/CLERK_SECRET_KEY|NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY/)).toBeNull();
     expect(screen.getByRole("link", { name: /Kembali ke toko/ }).getAttribute("href")).toBe("/");
+  });
+
+  it("renders smooth AuthHandoffCard on Google OAuth sso-callback and post-signup transitions while keeping Clerk mounted", () => {
+    authState.clerkEnabled = true;
+    mockParams.pathname = "/masuk/sso-callback";
+    const ui = wrap(<DualAuthView mode="masuk" />);
+
+    const googleCard = ui.container.querySelector('[data-auth-handoff="google"]');
+    expect(googleCard).not.toBeNull();
+    expect(googleCard?.textContent).toContain("Akun Google berhasil terhubung");
+    expect(googleCard?.textContent).toContain("Mengalihkan ke dashboard…");
+    expect(clerkComponents.signIn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forceRedirectUrl: "/akun",
+        signUpForceRedirectUrl: "/akun",
+      }),
+    );
+    expect(JSON.parse(sessionStorage.getItem("axv_auth_handoff") || "{}").kind).toBe("google");
+
+    mockParams.pathname = "/daftar";
+    authState.isSignedIn = true;
+    ui.rerender(
+      <ConsolePreferences>
+        <DualAuthView mode="daftar" />
+      </ConsolePreferences>,
+    );
+    const signupCard = ui.container.querySelector('[data-auth-handoff="signup"]');
+    expect(signupCard).not.toBeNull();
+    expect(signupCard?.textContent).toContain("Akun AXVARA berhasil dibuat");
+    expect(clerkComponents.signUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forceRedirectUrl: "/akun",
+        signInForceRedirectUrl: "/akun",
+      }),
+    );
+    expect(JSON.parse(sessionStorage.getItem("axv_auth_handoff") || "{}").kind).toBe("signup");
   });
 });
