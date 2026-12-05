@@ -31,7 +31,7 @@ it("maps StoreBat warranty and CDK to existing families, and LangSmith to Develo
 
 it("maps TUNVN CapCut, manual Muse and Microsoft Copilot with stable labels and sort order", () => {
   expect(tunvnFamilyForSupplierId(119)).toMatchObject({ family: { key: "capcut", slug: "capcut-pro-tunvn" }, member: { label: "Pro 7 Hari (200–500 Kredit)", sort: 5 } });
-  expect(tunvnFamilyForSupplierId(121)).toMatchObject({ family: { key: "capcut" }, member: { label: "Pro 6 Hari (Full Garansi)", sort: 6 } });
+  expect(tunvnFamilyForSupplierId(121)).toMatchObject({ family: { key: "capcut" }, member: { label: "Pro 7 Hari (Full Garansi)", sort: 6 } });
   expect(tunvnFamilyForSupplierId(120)).toMatchObject({ family: { key: "muse", slug: "muse-ai-1-miliar-token", markFamily: false }, member: { label: "Akun 1B Token (tanpa garansi)", sort: 20 } });
   expect(tunvnFamilyForSupplierId(122)).toMatchObject({ family: { key: "microsoft-copilot", slug: "microsoft-copilot-tunvn", name: "Microsoft Copilot Premium", imageUrl: copilotImage }, member: { label: "Premium 1 Bulan (Full Garansi)", sort: 1 } });
 });

@@ -73,10 +73,10 @@ describe("0127 salinan TUNVN ID/EN", () => {
     for (const slug of referenced) expect(known.has(slug), slug).toBe(true);
   });
 
-  it("mencakup varian TUNVN sebelum kurasi 0158; varian baru belum punya cara aktivasi terkonfirmasi", () => {
+  it("mencakup varian TUNVN sebelum kurasi 0158/0183; varian setelah 0127 dikurasi di migrasi terpisah", () => {
     const skus = TUNVN_FAMILIES.flatMap(f => f.members.map(m => `TUNVN-${m.supplier_product_id}`));
     const notIn0127 = skus.filter(sku => !M.includes(`WHERE sku='${sku}'`));
-    expect(notIn0127.sort()).toEqual(["TUNVN-119", "TUNVN-120", "TUNVN-121", "TUNVN-122"]);
+    expect(notIn0127.sort()).toEqual(["TUNVN-119", "TUNVN-120", "TUNVN-121", "TUNVN-122", "TUNVN-123"]);
   });
 
   it("salinan ID dan EN terurai ke bagian yang benar dan tampil sebagai salinan admin", () => {
