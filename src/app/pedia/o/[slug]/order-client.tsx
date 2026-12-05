@@ -159,7 +159,7 @@ export function OrderClient({ product, initialTarget, initialDraft, ordersEnable
       const returnTarget = `/pedia/o/${product.slug}`;
       const crossReturn =
         crossHost && typeof window !== "undefined"
-          ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+          ? `${window.location.origin}${returnTarget}${window.location.search}`
           : returnTarget;
       return {
         status: "guest",

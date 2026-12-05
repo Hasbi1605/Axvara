@@ -64,16 +64,19 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   const session = useMemberNavSession(enabled);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [currentSearch, setCurrentSearch] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window !== "undefined") setCurrentSearch(window.location.search);
   }, []);
 
   useEffect(() => {
     setOpen(false);
+    if (typeof window !== "undefined") setCurrentSearch(window.location.search);
   }, [pathname]);
 
   useEffect(() => {
@@ -100,10 +103,9 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   if (!enabled) return null;
 
   const crossHost = mounted && isCrossSubdomainHost();
-  const currentSearch = mounted && typeof window !== "undefined" ? window.location.search : "";
   const returnTarget =
     crossHost && typeof window !== "undefined"
-      ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+      ? `${window.location.origin}${pathname}${currentSearch}`
       : safeBuyerRedirectPath(`${pathname}${currentSearch}`);
   const loginHref =
     returnTarget === "/akun"

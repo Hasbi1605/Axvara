@@ -76,6 +76,35 @@ describe("AccountNavMenu across Market, Pedia, and Games headers", () => {
     expect(accountCalls).toHaveLength(0);
   });
 
+  it("updates cross-host redirect_url immediately from usePathname during SPA navigation", () => {
+    const originalLocation = window.location;
+    const mockLocation = {
+      ...originalLocation,
+      origin: "https://games.axvara.tech",
+      host: "games.axvara.tech",
+      hostname: "games.axvara.tech",
+      pathname: "/",
+      search: "",
+    };
+    Object.defineProperty(window, "location", { configurable: true, value: mockLocation });
+    try {
+      navState.pathname = "/";
+      const { rerender } = render(<GamesNavbar games={[]} buyerAccountEnabled />);
+      expect(screen.getByRole("link", { name: /Masuk atau daftar akun/i }).getAttribute("href")).toBe(
+        "https://axvara.tech/masuk?redirect_url=https%3A%2F%2Fgames.axvara.tech%2F",
+      );
+
+      // Simulate Next.js SPA transition where usePathname() updates before window.location.pathname settles.
+      navState.pathname = "/games/mobile-legends";
+      rerender(<GamesNavbar games={[]} buyerAccountEnabled />);
+      expect(screen.getByRole("link", { name: /Masuk atau daftar akun/i }).getAttribute("href")).toBe(
+        "https://axvara.tech/masuk?redirect_url=https%3A%2F%2Fgames.axvara.tech%2Fgames%2Fmobile-legends",
+      );
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
+  });
+
   it("renders nothing when buyerAccountEnabled is false", () => {
     render(<AccountNavMenu enabled={false} />);
     expect(screen.queryByRole("link")).toBeNull();

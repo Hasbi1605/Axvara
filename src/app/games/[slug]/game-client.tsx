@@ -153,7 +153,7 @@ export function GameClient({ detail, orderingOpen, otherGames = [] }: { detail: 
       const returnTarget = `/games/${game.slug}`;
       const crossReturn =
         crossHost && typeof window !== "undefined"
-          ? `${window.location.origin}${window.location.pathname}${window.location.search}`
+          ? `${window.location.origin}${returnTarget}${window.location.search}`
           : returnTarget;
       return {
         status: "guest",
