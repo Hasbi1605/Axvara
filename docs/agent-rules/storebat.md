@@ -1,5 +1,9 @@
 # Aturan agent — StoreBat / VenteBot (18–19 November 2026)
 
+## Penonaktifan produk & varian berharga > Rp500.000 (Migrasi 0184) — 5 Desember 2026 (lokal → rilis via CI)
+
+- Atas instruksi owner (niche terlalu jauh), migrasi data idempoten `drizzle/migrations/0184_mirai_unified_catalog_20261205.sql` menonaktifkan (`is_active = 0`) 5 produk StoreBat `> Rp500.000` (`#429` OpenRouter `SB-138`, `#400` ElevenLabs 12M `SB-2` — kartu Grup `#40` tetap `#126`, `#418` Lovable `SB-4`, `#440` Runway `SB-77`, `#420` Manus `SB-86`) serta varian `SB-49` (`Zoom Pro 12 Bulan` Rp648.000; induk `#453` & varian `<= Rp500.000` tetap aktif). 7 tools StoreBat `<= Rp500.000` (`Airtable`, `Autodesk Admin`, `Framer Pro`, `Mobbin`, `n8n Starter`, `Railway Hobby`, `Warp Build`) tetap aktif.
+
 ## Ekspansi katalog (`SB-151`, `SB-162`, 12 tools AI/Dev) & pembersihan varian hilang (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
 
 - Atas instruksi owner, pemetaan & kurasi `src/lib/storebat/{families,copy}.ts` ditambah migrasi data idempoten `drizzle/migrations/0183_catalog_expansion_and_cleanup_20261205.sql` (+ `drizzle/bootstrap-baseline.json`) menerapkan:

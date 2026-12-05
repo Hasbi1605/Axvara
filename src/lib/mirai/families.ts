@@ -42,7 +42,7 @@ export const MIRAI_GROUP_SPECS: Record<string, MiraiGroupSpec> = {
     name: "API GPT + Claude Token",
     slug: "api-gpt-claude-token-mr",
     images: [],
-    imageUrl: "/r2/products/d09170bb829405d48d95ed9c7b9ea613.webp",
+    imageUrl: "/brand/catalog/products/ai-api-key.jpg",
     category: 1,
   },
   tau: {

@@ -371,7 +371,7 @@ it("writes curated copy, category, and candidate/R2 image once on insert, preser
     category_id: 1,
     description: MIRAI_COPY.full.description,
     description_en: MIRAI_COPY.full.description_en,
-    image_url: "/r2/products/d09170bb829405d48d95ed9c7b9ea613.webp",
+    image_url: "/brand/catalog/products/ai-api-key.jpg",
   });
   expect(f.sql.prepare("SELECT category_id,description,description_en,image_url FROM products WHERE mirai_family='tau'").get()).toEqual({
     category_id: 1,

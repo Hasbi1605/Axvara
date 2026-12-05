@@ -1,5 +1,10 @@
 # Aturan agent — MiraiAPI (18–19 November 2026)
 
+## Penyederhanaan menjadi 1 produk gabungan `AI API Key (Claude, GPT & DeepSeek)` (Migrasi 0184) — 5 Desember 2026 (lokal → rilis via CI)
+
+- Atas instruksi owner (menggantikan tampilan 6 kartu / 21 varian pada `0183`), seluruh 6 produk Mirai (`#455` `full`, `#457` `tau`, `#51998` `gptsub`, `#51995` `claudesub`, ditambah `#456` `gpt` & `#454` `claude` nonaktif) digabung ke dalam **1 grup `product_groups` (`mode = 'merge_variants'`, `prefer_product_id = 455`)** bernama **`AI API Key (Claude, GPT & DeepSeek)`** dengan slug kartu utama `ai-api-key` dan ikon lokal baru `/brand/catalog/products/ai-api-key.jpg` (`public/brand/catalog/products/ai-api-key.jpg`, juga disetel pada `MIRAI_GROUP_SPECS.full.imageUrl`). `mirai_family` di belakang layar sengaja tidak diubah agar sync dan dispatch Mirai tetap aman tanpa `source_changed`.
+- Migrasi data idempoten `drizzle/migrations/0184_mirai_unified_catalog_20261205.sql` (+ `drizzle/bootstrap-baseline.json`) dan `src/lib/mirai/copy.ts` merampingkan deskripsi/S&K/cara aktivasi ID+EN bebas jargon internal (`group TAU`, `POST /api/redeem/new`, daftar ID model mentah), mengaktifkan tepat **9 varian** berurutan (`All Models (GPT + Claude)` 10M/50M/100M, `AI China (DeepSeek/Qwen/Kimi)` 50M/100M, `GPT / Codex` 100M/500M 30 Hari, `Claude` 100M/500M 30 Hari), dan menonaktifkan 12 varian redundan/jumbo (`#454`/`#456` + `FULL_500M`, `TAU_500M`, `GPTSUB_1000`, `CLAUDESUB_1000`). `Claude API Credit` (`#124`/`#395`, Grup `#47`) tetap terpisah.
+
 ## Aktivasi katalog Mirai & konsolidasi 6 paket Subscription 20x (Migrasi 0183) — 5 Desember 2026 (lokal → rilis via CI)
 
 - Menggantikan status awal rollout `"seluruh paket tetap OFF"` di snapshot 18 Nov 2026 atas keputusan owner:

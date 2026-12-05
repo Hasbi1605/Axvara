@@ -68,7 +68,9 @@ describe("StoreBat & Mirai curated copy modules + 0141 supplier_links", () => {
       expect(famCopy, `missing MIRAI_COPY for ${groupKey}`).toBeDefined();
       expect(famCopy.category_id).toBe(spec.category);
       expect(spec.images.length > 0 || Boolean(spec.imageUrl), `missing image/imageUrl for mirai ${groupKey}`).toBe(true);
-      if (spec.imageUrl) expect(spec.imageUrl).toMatch(/^\/r2\/products\/[a-f0-9]+\.webp$/);
+      if (spec.imageUrl) {
+        expect(spec.imageUrl).toMatch(/^(?:\/r2\/products\/[a-f0-9]+\.webp|\/brand\/catalog\/products\/[a-z0-9][a-z0-9._-]*\.(?:webp|png|jpe?g|avif|svg))$/i);
+      }
       expect(miraiFamily({ package_code: "FIXTURE", group: groupKey, name: "Fixture", quota_tokens: 10_000_000, duration_seconds: 86400 })).toMatchObject({
         key: spec.key,
         category: spec.category,
