@@ -233,4 +233,39 @@ describe("PDP loading", () => {
     expect(screen.queryByRole("button", { name: /Beli Langsung/ })).toBeNull();
     expect(screen.getByText("Stok Habis")).toBeTruthy();
   });
+
+  it("kartu varian desktop memakai gap-3 anti-nabrak, harga tabular-nums nowrap, dan batas scroll saat >6 varian", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ products: [] }) })));
+    const nineVariants = Array.from({ length: 9 }, (_, i) => ({
+      id: 200 + i,
+      label: i === 0 ? "All Models (GPT + Claude) · 10M (1 Hari)" : `Paket Varian ${i + 1} · 100M (30 Hari)`,
+      price: 7_300 + i * 25_000,
+      compare_price: null,
+      stock: -1,
+      min_qty: 1,
+      is_active: 1,
+      warranty_type: i === 1 ? "full" : "none",
+      warranty_value: i === 1 ? 30 : null,
+      warranty_unit: i === 1 ? "day" : null,
+      wr_delivery_class: "restock",
+    }));
+    const many = { ...catalog, product: { ...catalog.product, variants: nineVariants } };
+    render(<ProductDetailClient slug="netflix-premium" initialProducts={[product]} initialCatalog={many as never} />);
+
+    const firstBtn = screen.getByRole("button", { name: /All Models \(GPT \+ Claude\)/ });
+    const listContainer = firstBtn.parentElement;
+    expect(listContainer?.className).toContain("max-h-[400px]");
+    expect(listContainer?.className).toContain("overflow-y-auto");
+
+    const topRow = firstBtn.firstElementChild as HTMLElement | null;
+    expect(topRow?.className).toContain("gap-3");
+    const priceEl = firstBtn.querySelector(".tabular-nums.whitespace-nowrap");
+    expect(priceEl).not.toBeNull();
+
+    // Klik varian ke-2 (bergaransi) → terpilih dengan aria-pressed="true" dan menampilkan garansi inline
+    const secondBtn = screen.getByRole("button", { name: /Paket Varian 2/ });
+    expect(secondBtn.textContent).toContain("Full Garansi");
+    fireEvent.click(secondBtn);
+    expect(secondBtn.getAttribute("aria-pressed")).toBe("true");
+  });
 });

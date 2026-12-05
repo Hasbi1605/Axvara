@@ -458,8 +458,8 @@ export function QuickVariantModal({ product, mode, onClose, variants: preloadedV
                           </span>
                         </span>
                         <span className="shrink-0 text-right">
-                          <Price idr={v.price} prices={prices} className="block text-xs font-semibold text-[#00E5FF]" />
-                          <span className={`block text-[10px] ${outStock ? "font-semibold text-red-400" : "text-white/40"}`}>
+                          <Price idr={v.price} prices={prices} className="block text-xs font-semibold tabular-nums whitespace-nowrap text-[#00E5FF]" />
+                          <span className={`block text-[10px] tabular-nums whitespace-nowrap ${outStock ? "font-semibold text-red-400" : "text-white/40"}`}>
                             {outStock ? (belowMin ? t.stockBelowMin : t.outShort) : t.remaining(eff === -1 ? "∞" : eff)}
                           </span>
                         </span>

@@ -789,62 +789,73 @@ export default function ProductDetailClient({ slug: slugProp, initialProducts, i
               {/* Desktop inline variant picker */}
               <div className="mt-4 space-y-2 hidden lg:block">
                 <h3 className="text-sm font-medium text-white/60">{t.chooseVariantHeading}</h3>
-                <div className="grid gap-2">
+                <div className={`grid gap-2 ${displayVariants.length > 6 ? "max-h-[400px] overflow-y-auto pr-1.5" : ""}`}>
                   {displayVariants.map((v: VariantItem) => {
                     const purchasable = isPurchasable(v);
                     const isSelected = selectedVariantId === v.id;
+                    const instant = buyerDeliveryKind(v) === "instant";
+                    const warrantyText = v.warranty_type !== "none" ? catalogWarranty(v, prices.locale) : "";
                     return (
                     <button
                       key={v.id}
                       type="button"
                       aria-pressed={isSelected}
                       onClick={() => setSelectedVariantId(v.id)}
-                      className={`text-left p-3 rounded-xl border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] ${
                         isSelected
-                          ? "border-[#00E5FF]/50 bg-[#00E5FF]/10"
+                          ? "border-[#00E5FF]/50 bg-[#00E5FF]/10 shadow-[0_0_0_1px_rgba(0,229,255,0.18)]"
                           : purchasable
-                          ? "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]"
+                          ? "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]"
                           : "border-white/10 bg-white/[0.02] opacity-75 hover:border-white/20 hover:bg-white/[0.05] hover:opacity-100"
                       }`}
                     >
-                      <div className="flex justify-between items-start">
-                        <div className="min-w-0">
-                          <span className="block text-sm font-medium text-white">{formatVariantLabel(v, prices.locale)}</span>
-                          <span className="mt-1.5 inline-flex">
-                            {buyerDeliveryKind(v) === "instant" ? (
-                              <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">{t.autoDelivery}</span>
-                            ) : (
-                              <span className="rounded-full border border-[#FFB800]/25 bg-[#FFB800]/10 px-2 py-0.5 text-[10px] font-bold text-[#FFD66B]">{catalogDeliveryBadge(v, prices.locale)}</span>
-                            )}
-                          </span>
-                          {v.warranty_type !== 'none' && catalogWarranty(v, prices.locale) && (
-                            <div className="text-xs text-[#00E5FF]/80 font-medium mt-1 flex items-center gap-1">
-                              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 12l2 2 4-4"/><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                              {catalogWarranty(v, prices.locale)}
-                            </div>
-                          )}
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-sm font-bold text-[#00E5FF]">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="min-w-0 flex-1 break-words text-[13px] font-medium leading-snug text-white">
+                          {formatVariantLabel(v, prices.locale)}
+                        </span>
+                        <div className="shrink-0 text-right">
+                          <span className="block text-sm font-bold tabular-nums whitespace-nowrap text-[#00E5FF]">
                             <Price idr={v.price} prices={prices} />
                           </span>
                           {v.compare_price && v.compare_price > v.price && (
-                            <div className="flex items-center gap-1.5 justify-end mt-0.5">
-                              <span className="text-[11px] text-white/65 line-through"><Price idr={v.compare_price} prices={prices} /></span>
+                            <div className="mt-0.5 flex items-center justify-end gap-1.5">
+                              <span className="text-[11px] tabular-nums text-white/45 line-through"><Price idr={v.compare_price} prices={prices} /></span>
                               <span className="text-[10px] font-bold text-[#FFB800]">-{Math.round((1 - v.price / v.compare_price) * 100)}%</span>
                             </div>
                           )}
-                          <div className="mt-0.5">
-                            {effectiveStockOf(v) === 0 ? (
-                              <span className="text-[11px] font-semibold text-red-400">{t.outLabel}</span>
-                            ) : isBelowMinimum(v) ? (
-                              <span className="text-[11px] font-semibold text-red-400">{t.belowMinLabel}</span>
-                            ) : (
-                              <span className="text-[11px] text-white/65">
-                                {usableBulkTiers(v, v.price)[0] && <>{bulkCopy(prices.locale).variantHint(usableBulkTiers(v, v.price)[0].min_qty)} · </>}{t.remaining((() => { const eff = effectiveStockOf(v); return eff === -1 ? "∞" : eff; })())}
-                              </span>
-                            )}
-                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px]">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {instant ? (
+                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-300/90">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden />
+                              <span>{t.autoDelivery}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 font-medium text-[#FFD66B]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#FFB800]" aria-hidden />
+                              <span>{catalogDeliveryBadge(v, prices.locale)}</span>
+                            </span>
+                          )}
+                          {warrantyText && (
+                            <span className="inline-flex items-center gap-1 font-medium text-[#00E5FF]/80">
+                              <span className="text-white/25" aria-hidden>·</span>
+                              <svg viewBox="0 0 24 24" className="h-3 w-3 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 12l2 2 4-4"/><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                              <span>{warrantyText}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums whitespace-nowrap">
+                          {effectiveStockOf(v) === 0 ? (
+                            <span className="font-semibold text-red-400">{t.outLabel}</span>
+                          ) : isBelowMinimum(v) ? (
+                            <span className="font-semibold text-red-400">{t.belowMinLabel}</span>
+                          ) : (
+                            <span className="text-white/45">
+                              {usableBulkTiers(v, v.price)[0] && <>{bulkCopy(prices.locale).variantHint(usableBulkTiers(v, v.price)[0].min_qty)} · </>}{t.remaining((() => { const eff = effectiveStockOf(v); return eff === -1 ? "∞" : eff; })())}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </button>
