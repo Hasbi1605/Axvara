@@ -9,7 +9,7 @@ import {
   jsonNoStore,
   pickBuyerCopy,
   publicUserView,
-  requireClerkBuyer,
+  requireActiveClerkBuyer,
 } from "@/lib/buyer-account/http";
 
 export const runtime = "edge";
@@ -39,7 +39,7 @@ export async function PATCH(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:profile_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyer(req);
+  const auth = await requireActiveClerkBuyer(req);
   if (!auth.ok) return auth.response;
 
   const body = await readJsonBody(req, 8_000);

@@ -9,7 +9,7 @@ import { isPediaProvider } from "@/lib/pedia/proxy";
 import { PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { PEDIA_CATALOG_BOUNDS_SQL } from "@/lib/pedia/catalog-queries";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { CUSTOM_COMMENT_MAX_LINES } from "@/lib/pedia/custom-comments";
 
@@ -148,7 +148,7 @@ async function readCatalog() {
   ).catch(unavailable);
   const tiers = await db.queryAll(
     `SELECT id, product_id, tier, label_note, refill_days, refill_anchor, eta_start, eta_finish,
-            package_prices_json, supplier, supplier_service_id,
+            package_prices_json, supplier, supplier_service_id, managed,
             public_name, description_md, terms_md, instructions_md, recommendation_note, min_qty_override, max_qty_override, quantity_step, region, quality, speed_note, drop_risk, drop_label, speed_per_day, input_kind,
             is_recommended, sort_order, markup_pct, min_profit_rp
        FROM pedia_tiers WHERE is_active=1 ORDER BY is_recommended DESC, sort_order, id`,
@@ -164,7 +164,6 @@ async function readCatalog() {
       avgTime: b.avg_time != null && /\d/.test(String(b.avg_time)) ? String(b.avg_time).slice(0, 40) : null, orders: Number(b.orders_7d) || 0, success: num(b.success_rate), refill: num(b.refill_rate) });
   }
   const { computePediaPrice } = await import("@/lib/pedia/pricing");
-  const minOrderRp = pediaMinOrderRp();
   const tiersByProduct = new Map<number, PediaCatalogTier[]>();
   for (const t of tiers) {
     if (!isPediaProvider(t.supplier)) continue;
@@ -213,11 +212,11 @@ async function readCatalog() {
       recommended: Number(t.is_recommended) === 1,
       price_per_1k: bound.rate > 0 ? computePediaPrice({
         supplierRatePer1k: bound.rate, quantity: 1000,
-        markupPct: Number(t.markup_pct) || 0, minProfitRp: Number(t.min_profit_rp) || 0, minOrderRp,
+        markupPct: Number(t.markup_pct) || 0, minProfitRp: Number(t.min_profit_rp) || 0, minOrderRp: pediaEffectiveMinOrderRp(t),
       }) : null,
       price_ref: bound.rate > 0 && commentRefQty(products, t, limits) ? (() => { const q = commentRefQty(products, t, limits)!; return { qty: q, price: computePediaPrice({
         supplierRatePer1k: bound.rate, quantity: q,
-        markupPct: Number(t.markup_pct) || 0, minProfitRp: Number(t.min_profit_rp) || 0, minOrderRp,
+        markupPct: Number(t.markup_pct) || 0, minProfitRp: Number(t.min_profit_rp) || 0, minOrderRp: pediaEffectiveMinOrderRp(t),
       }) }; })() : null,
       quick_quantities: [],
     });

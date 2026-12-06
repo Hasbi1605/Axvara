@@ -14,7 +14,7 @@ import { generateOrderCode } from "@/lib/security";
 import { isPediaProvider } from "@/lib/pedia/proxy";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { computePediaPrice, pediaMargin } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { checkCustomComments, CUSTOM_COMMENT_MAX_LINES, pediaServiceTypeFor } from "@/lib/pedia/custom-comments";
 import { capturePediaServiceCopy, type PediaServiceCopy } from "@/lib/pedia/service-copy";
 import { whiteLabel } from "@/lib/pedia/terms";
@@ -162,7 +162,7 @@ export async function preflightPediaSource(
     quantity: qty,
     markupPct: Number(tier.markup_pct) || 0,
     minProfitRp: Number(tier.min_profit_rp) || 0,
-    minOrderRp: pediaMinOrderRp(),
+    minOrderRp: pediaEffectiveMinOrderRp(tier),
   });
   if (!Number.isFinite(freshTotal) || freshTotal <= 0) {
     return { ok: false, reason: "unavailable" };

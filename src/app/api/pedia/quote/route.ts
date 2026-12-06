@@ -9,7 +9,7 @@ import { checkRateLimit } from "@/lib/rateLimit";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { detectPediaLink, pediaTargetMatches } from "@/lib/pedia/link";
 import { computePediaPrice } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { createPediaQuoteToken } from "@/lib/pedia/quote";
 import { isPediaProvider } from "@/lib/pedia/proxy";
 import { capturePediaServiceCopy } from "@/lib/pedia/service-copy";
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
     }, { status: 422 });
   }
 
-  const minOrderRp = pediaMinOrderRp();
+  const minOrderRp = pediaEffectiveMinOrderRp(tier);
   const total = computePediaPrice({
     supplierRatePer1k: Number(live.rate_idr_per_1k),
     quantity,

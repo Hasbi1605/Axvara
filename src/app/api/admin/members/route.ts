@@ -1,42 +1,224 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clerkClient } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
+import { csvCell } from "@/lib/csv";
 import { createDatabaseAccess } from "@/lib/db-access";
+import { GAMES_ORDER_LABEL_SQL } from "@/lib/games/order-display";
 import { readJsonBody } from "@/lib/http-body";
-import { creditWallet, debitWallet } from "@/lib/wallet";
+import { isValidWaNumber, normalizeWa } from "@/lib/order-contact";
+import { isClerkConfigured } from "@/lib/buyer-account/config";
+import { resolveEffectiveBuyerStatus, type BuyerAccountStatus } from "@/lib/buyer-account/store";
+import { escapeHtml } from "@/lib/telegram/messages/format";
+import { creditWallet, debitWallet, getWalletSnapshot } from "@/lib/wallet";
 import { unlinkBuyerTelegram } from "@/lib/wallet/link";
 import { retireStaleTopups } from "@/lib/wallet/topups";
 import { recordSecurityEvent, securitySubject } from "@/lib/security-events";
+import { isForwardEmailConfigured, sendForwardEmail } from "@/lib/warung-rebahan/forward-sender";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
+const BUYER_ID_Z = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 
 function jsonAdmin(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
+const SHOPPING_BAL_EXPR =
+  "COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1), 0)";
+const AFFILIATE_BAL_EXPR =
+  "COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='affiliate' ORDER BY id DESC LIMIT 1), 0)";
+const ORDER_COUNT_EXPR =
+  "(SELECT COUNT(*) FROM orders o WHERE o.buyer_user_id=bu.id AND COALESCE(o.order_kind,'apps')!='wallet_topup')";
+
+const EFFECTIVE_ACTIVE_SQL =
+  "bu.deleted_at IS NULL AND (COALESCE(bu.account_status,'active')='active' OR (bu.account_status='suspended' AND bu.suspended_until IS NOT NULL AND julianday(bu.suspended_until)<=julianday('now')))";
+const EFFECTIVE_SUSPENDED_SQL =
+  "bu.deleted_at IS NULL AND bu.account_status='suspended' AND (bu.suspended_until IS NULL OR julianday(bu.suspended_until)>julianday('now'))";
+
 const postSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("reset_pin"),
-    buyerId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    buyerId: BUYER_ID_Z,
+  }),
+  z.object({
+    action: z.literal("unlock_pin"),
+    buyerId: BUYER_ID_Z,
   }),
   z.object({
     action: z.literal("unlink_telegram"),
-    buyerId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    buyerId: BUYER_ID_Z,
+  }),
+  z.object({
+    action: z.literal("revoke_sessions"),
+    buyerId: BUYER_ID_Z,
+  }),
+  z.object({
+    action: z.literal("update_member"),
+    buyerId: BUYER_ID_Z,
+    name: z.string().trim().min(2, "Nama minimal 2 karakter.").max(80, "Nama maksimal 80 karakter.").optional(),
+    whatsapp: z
+      .string()
+      .trim()
+      .max(24)
+      .refine((v) => v === "" || isValidWaNumber(v), "Format WhatsApp tidak valid (gunakan 08… atau +62…).")
+      .optional(),
+    adminNotes: z.string().trim().max(1_000, "Catatan internal maksimal 1.000 karakter.").nullable().optional(),
+  }),
+  z.object({
+    action: z.literal("set_status"),
+    buyerId: BUYER_ID_Z,
+    status: z.enum(["active", "suspended", "deactivated", "banned"]),
+    durationHours: z.coerce.number().int().min(1).max(8_760).nullable().optional(),
+    reason: z.string().trim().max(300).optional(),
+    revokeSessions: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("adjust_wallet"),
-    buyerId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    buyerId: BUYER_ID_Z,
     walletKind: z.enum(["shopping", "affiliate"]),
-    direction: z.enum(["credit", "debit"]),
-    amount: z.coerce.number().int().min(1).max(100_000_000),
-    reason: z.enum(["admin_adjustment", "refund", "affiliate_commission"]).default("admin_adjustment"),
-    reference: z.string().regex(/^[a-zA-Z0-9:_./-]{1,120}$/).optional(),
+    direction: z.enum(["credit", "debit", "set"]),
+    amount: z.coerce.number().int().min(0).max(100_000_000),
+    reason: z
+      .enum(["admin_adjustment", "refund", "affiliate_commission", "bonus", "penalty_deduction"])
+      .default("admin_adjustment"),
+    reference: z.string().trim().max(160).optional(),
+    note: z.string().trim().max(240).optional(),
+    notifyMember: z.boolean().optional(),
     idempotencyKey: z.string().regex(/^[a-zA-Z0-9:_./-]{8,160}$/),
   }),
 ]);
+
+function normalizeAccountStatus(raw: unknown): BuyerAccountStatus {
+  const s = String(raw ?? "active");
+  if (s === "suspended" || s === "deactivated" || s === "banned") return s;
+  return "active";
+}
+
+function sanitizeWalletReference(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-zA-Z0-9:_./-]/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 160);
+  return /^[a-zA-Z0-9:_./-]{1,160}$/.test(cleaned) ? cleaned : undefined;
+}
+
+function parseOrderTitle(row: Record<string, unknown>): string {
+  const kind = String(row.order_kind || "apps");
+  if (kind === "games" && row.games_label) return String(row.games_label);
+  if (kind === "pedia" && row.pedia_label) return String(row.pedia_label);
+  try {
+    const parsed = JSON.parse(String(row.items || "[]")) as Array<{ name?: string }>;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const first = String(parsed[0]?.name || "Pesanan AXVARA");
+      return parsed.length > 1 ? `${first} (+${parsed.length - 1})` : first;
+    }
+  } catch {
+    /* fallback below */
+  }
+  return "Pesanan AXVARA";
+}
+
+async function syncClerkMemberSecurity(
+  buyerId: string,
+  opts: { ban?: boolean; unban?: boolean; revokeSessions?: boolean },
+): Promise<void> {
+  if (!isClerkConfigured()) return;
+  try {
+    const client = await clerkClient();
+    const usersApi = client.users as unknown as {
+      banUser?: (id: string) => Promise<unknown>;
+      unbanUser?: (id: string) => Promise<unknown>;
+    };
+    if (opts.ban && typeof usersApi?.banUser === "function") {
+      await usersApi.banUser(buyerId).catch(() => undefined);
+    } else if (opts.unban && typeof usersApi?.unbanUser === "function") {
+      await usersApi.unbanUser(buyerId).catch(() => undefined);
+    }
+    if (opts.revokeSessions && client.sessions) {
+      const list = await client.sessions
+        .getSessionList({ userId: buyerId, status: "active", limit: 100 })
+        .catch(() => null);
+      const rows = Array.isArray(list?.data) ? list.data : [];
+      await Promise.allSettled(
+        rows.map((s) => client.sessions.revokeSession(String(s.id))),
+      );
+    }
+  } catch {
+    /* D1 status + session_epoch stay authoritative even if Clerk API call is unavailable */
+  }
+}
+
+async function notifyMemberWalletAdjusted(params: {
+  db: ReturnType<typeof createDatabaseAccess>;
+  buyerId: string;
+  email: string;
+  name: string;
+  telegramUserId: string | null;
+  walletKind: "shopping" | "affiliate";
+  delta: number;
+  balanceAfter: number;
+  note: string | null;
+  idempotencyKey: string;
+}): Promise<void> {
+  if (params.delta === 0) return;
+  const pocketLabel = params.walletKind === "shopping" ? "Saldo Belanja" : "Saldo Affiliate";
+  const sign = params.delta > 0 ? "+" : "−";
+  const rpDelta = `Rp${Math.abs(params.delta).toLocaleString("id-ID")}`;
+  const rpAfter = `Rp${Math.max(0, params.balanceAfter).toLocaleString("id-ID")}`;
+
+  if (
+    params.telegramUserId &&
+    /^[1-9]\d*$/.test(params.telegramUserId) &&
+    Number.isSafeInteger(Number(params.telegramUserId)) &&
+    process.env.TELEGRAM_BOT_ENABLED === "true" &&
+    process.env.TELEGRAM_BOT_TOKEN
+  ) {
+    try {
+      const { sendMessage } = await import("@/lib/telegram/api");
+      const lines = [
+        `👛 <b>Pembaruan ${escapeHtml(pocketLabel)} AXVARA</b>`,
+        ``,
+        `Perubahan : <b>${sign}${escapeHtml(rpDelta)}</b>`,
+        `Saldo baru : <b>${escapeHtml(rpAfter)}</b>`,
+        ...(params.note ? [`Catatan   : ${escapeHtml(params.note)}`] : []),
+      ];
+      await sendMessage({
+        chat_id: params.telegramUserId,
+        text: lines.join("\n"),
+        parse_mode: "HTML",
+      }).catch(() => undefined);
+    } catch {
+      /* best-effort Telegram notification */
+    }
+  }
+
+  const email = params.email.trim();
+  if (email && email.includes("@") && !email.endsWith(".invalid") && isForwardEmailConfigured()) {
+    try {
+      const greeting = params.name ? `Halo ${params.name.split(/\s+/)[0]},` : "Halo,";
+      const noteLine = params.note ? `\nCatatan: ${params.note}` : "";
+      const text = `${greeting}\n\nAdmin AXVARA baru saja memperbarui ${pocketLabel} akun Anda.\nPerubahan: ${sign}${rpDelta}\nSaldo akhir: ${rpAfter}${noteLine}\n\nLihat rincian di https://axvara.tech/akun/saldo`;
+      const html = `<p>${escapeHtml(greeting)}</p><p>Admin AXVARA baru saja memperbarui <strong>${escapeHtml(pocketLabel)}</strong> akun Anda.</p><p>Perubahan: <strong>${sign}${escapeHtml(rpDelta)}</strong><br/>Saldo akhir: <strong>${escapeHtml(rpAfter)}</strong>${params.note ? `<br/>Catatan: ${escapeHtml(params.note)}` : ""}</p><p><a href="https://axvara.tech/akun/saldo">Buka Saldo &amp; Mutasi →</a></p>`;
+      await sendForwardEmail({
+        to: email,
+        subject: `Pembaruan ${pocketLabel} AXVARA (${sign}${rpDelta})`,
+        text,
+        html,
+        timeoutMs: 8_000,
+        idempotencyKey: `wallet-admin-notify:${params.buyerId}:${params.idempotencyKey}`.slice(0, 180),
+      }).catch(() => undefined);
+    } catch {
+      /* best-effort email notification */
+    }
+  }
+}
 
 export async function GET(req: NextRequest) {
   if (!(await requireAdmin(req))) return jsonAdmin({ error: "Unauthorized" }, 401);
@@ -53,11 +235,13 @@ export async function GET(req: NextRequest) {
     const member = await db.queryFirst(
       `SELECT bu.id, bu.email, bu.name, bu.whatsapp, bu.referral_code, bu.referred_by_code,
               bu.pin_hash IS NOT NULL AS has_pin, bu.pin_failed_attempts, bu.pin_locked_until,
+              bu.account_status, bu.suspended_until, bu.status_reason, bu.status_updated_at,
+              bu.admin_notes, bu.session_epoch,
               bu.deleted_at, bu.created_at, bu.updated_at,
               wa.id AS wallet_account_id, wa.telegram_user_id,
-              COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1), 0) AS shopping_balance,
-              COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='affiliate' ORDER BY id DESC LIMIT 1), 0) AS affiliate_balance,
-              (SELECT COUNT(*) FROM orders o WHERE o.buyer_user_id=bu.id AND COALESCE(o.order_kind,'apps')!='wallet_topup') AS order_count,
+              ${SHOPPING_BAL_EXPR} AS shopping_balance,
+              ${AFFILIATE_BAL_EXPR} AS affiliate_balance,
+              ${ORDER_COUNT_EXPR} AS order_count,
               (SELECT COUNT(*) FROM buyer_users r WHERE r.referred_by_code=bu.referral_code AND r.deleted_at IS NULL) AS referred_count
          FROM buyer_users bu
          LEFT JOIN wallet_accounts wa ON wa.buyer_id=bu.id
@@ -68,11 +252,15 @@ export async function GET(req: NextRequest) {
 
     const walletAccountId = member.wallet_account_id ? String(member.wallet_account_id) : null;
     const tgUserId = member.telegram_user_id ? String(member.telegram_user_id) : null;
+    const ownerWhere = tgUserId
+      ? `(o.buyer_user_id = ? OR (o.sales_channel = 'telegram' AND o.telegram_user_id = ?))`
+      : `o.buyer_user_id = ?`;
+    const ownerParams = tgUserId ? [buyerId, tgUserId] : [buyerId];
 
-    const [ledger, topupRows] = await Promise.all([
+    const [ledger, topupRows, orderRows] = await Promise.all([
       walletAccountId
         ? db.queryAll(
-            `SELECT id, wallet_kind, amount, balance_after, reason, reference, idempotency_key, created_at
+            `SELECT id, wallet_kind, amount, balance_after, reason, reference, note, idempotency_key, created_at
                FROM wallet_ledger
               WHERE wallet_account_id=?
               ORDER BY id DESC
@@ -101,6 +289,23 @@ export async function GET(req: NextRequest) {
         tgUserId,
         tgUserId,
       ),
+      db.queryAll(
+        `SELECT o.code, o.order_kind, o.items, o.subtotal, o.payment_method, o.status,
+                o.payment_status, o.fulfillment_status, o.sales_channel, o.created_at, o.paid_at,
+                CASE WHEN o.order_kind='games' AND gi.order_code IS NOT NULL THEN (${GAMES_ORDER_LABEL_SQL}) ELSE NULL END AS games_label,
+                CASE WHEN o.order_kind='pedia' AND pi.order_code IS NOT NULL THEN COALESCE(pp.name,'Pesanan Pedia') ELSE NULL END AS pedia_label
+           FROM orders o
+           LEFT JOIN games_order_items gi ON gi.order_code=o.code AND o.order_kind='games'
+           LEFT JOIN games_products gp ON gp.id=gi.product_id
+           LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
+           LEFT JOIN pedia_order_items pi ON pi.order_code=o.code AND o.order_kind='pedia'
+           LEFT JOIN pedia_products pp ON pp.id=pi.product_id
+          WHERE ${ownerWhere}
+            AND COALESCE(o.order_kind,'apps') != 'wallet_topup'
+          ORDER BY o.created_at DESC, o.id DESC
+          LIMIT 25`,
+        ...ownerParams,
+      ),
     ]);
 
     const mappedTopups = topupRows.map((row) => ({
@@ -117,6 +322,15 @@ export async function GET(req: NextRequest) {
       expiresAt: row.expires_at ? String(row.expires_at) : null,
     }));
 
+    const accountStatus = normalizeAccountStatus(member.account_status);
+    const suspendedUntil = member.suspended_until ? String(member.suspended_until) : null;
+    const deletedAt = member.deleted_at ? String(member.deleted_at) : null;
+    const effectiveStatus = resolveEffectiveBuyerStatus({
+      deleted_at: deletedAt,
+      account_status: accountStatus,
+      suspended_until: suspendedUntil,
+    });
+
     return jsonAdmin({
       member: {
         id: String(member.id),
@@ -128,7 +342,14 @@ export async function GET(req: NextRequest) {
         hasPin: Boolean(Number(member.has_pin)),
         pinFailedAttempts: Number(member.pin_failed_attempts ?? 0),
         pinLockedUntil: member.pin_locked_until ? String(member.pin_locked_until) : null,
-        deletedAt: member.deleted_at ? String(member.deleted_at) : null,
+        accountStatus,
+        effectiveStatus,
+        suspendedUntil,
+        statusReason: member.status_reason ? String(member.status_reason) : null,
+        statusUpdatedAt: member.status_updated_at ? String(member.status_updated_at) : null,
+        adminNotes: member.admin_notes ? String(member.admin_notes) : null,
+        sessionEpoch: Number(member.session_epoch ?? 1),
+        deletedAt,
         createdAt: String(member.created_at),
         telegramUserId: tgUserId,
         shoppingBalance: Number(member.shopping_balance ?? 0),
@@ -143,59 +364,95 @@ export async function GET(req: NextRequest) {
         balanceAfter: Number(row.balance_after),
         reason: String(row.reason),
         reference: row.reference ? String(row.reference) : null,
+        note: row.note ? String(row.note) : null,
         idempotencyKey: String(row.idempotency_key),
         createdAt: String(row.created_at),
       })),
       topups: mappedTopups,
       recentTopups: mappedTopups,
+      recentOrders: orderRows.map((row) => ({
+        code: String(row.code),
+        orderKind: String(row.order_kind || "apps") as "apps" | "games" | "pedia",
+        title: parseOrderTitle(row),
+        subtotal: Number(row.subtotal ?? 0),
+        paymentMethod: String(row.payment_method ?? ""),
+        status: String(row.status ?? "pending"),
+        paymentStatus: String(row.payment_status ?? "unpaid"),
+        fulfillmentStatus: String(row.fulfillment_status ?? "pending"),
+        salesChannel: String(row.sales_channel ?? "web"),
+        createdAt: String(row.created_at ?? ""),
+        paidAt: row.paid_at ? String(row.paid_at) : null,
+      })),
     });
   }
 
-  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 80);
+  const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 80);
+  const statusFilter = (url.searchParams.get("status") ?? "all").trim().toLowerCase();
+  const extraFilter = (url.searchParams.get("filter") ?? "all").trim().toLowerCase();
+  const sort = (url.searchParams.get("sort") ?? "newest").trim().toLowerCase();
+  const exportCsv = url.searchParams.get("export") === "csv";
   const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "30", 10);
   const offsetRaw = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 100) : 30;
-  const offset = Number.isFinite(offsetRaw) && offsetRaw >= 0 ? Math.min(offsetRaw, 10_000) : 0;
+  const limit = exportCsv ? 500 : Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 100) : 30;
+  const offset = exportCsv ? 0 : Number.isFinite(offsetRaw) && offsetRaw >= 0 ? Math.min(offsetRaw, 10_000) : 0;
 
   const where: string[] = [];
   const params: unknown[] = [];
   if (q) {
-    const like = `%${q.toLowerCase()}%`;
     where.push(
-      `(lower(bu.email) LIKE ?
-        OR lower(bu.name) LIKE ?
-        OR lower(bu.referral_code) LIKE ?
-        OR lower(bu.id) LIKE ?
-        OR COALESCE(wa.telegram_user_id,'') LIKE ?
+      `(INSTR(LOWER(COALESCE(bu.email,'')), ?) > 0
+        OR INSTR(LOWER(COALESCE(bu.name,'')), ?) > 0
+        OR INSTR(LOWER(COALESCE(bu.whatsapp,'')), ?) > 0
+        OR INSTR(LOWER(COALESCE(bu.referral_code,'')), ?) > 0
+        OR INSTR(LOWER(COALESCE(bu.id,'')), ?) > 0
+        OR INSTR(LOWER(COALESCE(wa.telegram_user_id,'')), ?) > 0
         OR EXISTS (
           SELECT 1 FROM wallet_topups wt
           WHERE wt.wallet_account_id = wa.id
-            AND (lower(wt.order_code) LIKE ? OR lower(wt.intent) LIKE ?)
+            AND (INSTR(LOWER(COALESCE(wt.order_code,'')), ?) > 0 OR INSTR(LOWER(COALESCE(wt.intent,'')), ?) > 0)
         )
         OR EXISTS (
           SELECT 1 FROM orders top_o
           WHERE top_o.order_kind = 'wallet_topup'
             AND (top_o.buyer_user_id = bu.id OR (wa.telegram_user_id IS NOT NULL AND top_o.telegram_user_id = wa.telegram_user_id))
-            AND lower(top_o.code) LIKE ?
+            AND INSTR(LOWER(COALESCE(top_o.code,'')), ?) > 0
         ))`,
     );
-    params.push(like, like, like, like, like, like, like, like);
+    params.push(q, q, q, q, q, q, q, q, q);
   }
-  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  if (statusFilter === "active") where.push(`(${EFFECTIVE_ACTIVE_SQL})`);
+  else if (statusFilter === "suspended") where.push(`(${EFFECTIVE_SUSPENDED_SQL})`);
+  else if (statusFilter === "deactivated") where.push("(bu.deleted_at IS NULL AND bu.account_status='deactivated')");
+  else if (statusFilter === "banned") where.push("(bu.deleted_at IS NULL AND bu.account_status='banned')");
+  else if (statusFilter === "deleted") where.push("(bu.deleted_at IS NOT NULL)");
 
-  const [rows, totals] = await Promise.all([
+  if (extraFilter === "has_balance") where.push(`(${SHOPPING_BAL_EXPR} > 0 OR ${AFFILIATE_BAL_EXPR} > 0)`);
+  else if (extraFilter === "pin_locked") where.push("(bu.pin_locked_until IS NOT NULL AND julianday(bu.pin_locked_until) > julianday('now'))");
+  else if (extraFilter === "telegram_linked") where.push("(wa.telegram_user_id IS NOT NULL)");
+
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const orderBy =
+    sort === "balance_desc"
+      ? "shopping_balance DESC, affiliate_balance DESC, bu.created_at DESC"
+      : sort === "orders_desc"
+        ? "order_count DESC, bu.created_at DESC"
+        : "bu.created_at DESC";
+
+  const [rows, countsRow] = await Promise.all([
     db.queryAll(
       `SELECT bu.id, bu.email, bu.name, bu.whatsapp, bu.referral_code,
-              bu.pin_hash IS NOT NULL AS has_pin, bu.pin_locked_until, bu.deleted_at, bu.created_at,
+              bu.pin_hash IS NOT NULL AS has_pin, bu.pin_locked_until,
+              bu.account_status, bu.suspended_until, bu.status_reason, bu.admin_notes,
+              bu.deleted_at, bu.created_at,
               wa.telegram_user_id,
-              COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='shopping' ORDER BY id DESC LIMIT 1), 0) AS shopping_balance,
-              COALESCE((SELECT balance_after FROM wallet_ledger WHERE wallet_account_id=wa.id AND wallet_kind='affiliate' ORDER BY id DESC LIMIT 1), 0) AS affiliate_balance,
-              (SELECT COUNT(*) FROM orders o WHERE o.buyer_user_id=bu.id AND COALESCE(o.order_kind,'apps')!='wallet_topup') AS order_count,
+              ${SHOPPING_BAL_EXPR} AS shopping_balance,
+              ${AFFILIATE_BAL_EXPR} AS affiliate_balance,
+              ${ORDER_COUNT_EXPR} AS order_count,
               (SELECT COUNT(*) FROM buyer_users r WHERE r.referred_by_code=bu.referral_code AND r.deleted_at IS NULL) AS referred_count
          FROM buyer_users bu
          LEFT JOIN wallet_accounts wa ON wa.buyer_id=bu.id
          ${whereSql}
-        ORDER BY bu.created_at DESC
+        ORDER BY ${orderBy}
         LIMIT ? OFFSET ?`,
       ...params,
       limit,
@@ -203,16 +460,21 @@ export async function GET(req: NextRequest) {
     ),
     db.queryFirst(
       `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN bu.deleted_at IS NULL THEN 1 ELSE 0 END) AS active_count
+              SUM(CASE WHEN ${EFFECTIVE_ACTIVE_SQL} THEN 1 ELSE 0 END) AS active_count,
+              SUM(CASE WHEN ${EFFECTIVE_SUSPENDED_SQL} THEN 1 ELSE 0 END) AS suspended_count,
+              SUM(CASE WHEN bu.deleted_at IS NULL AND bu.account_status='deactivated' THEN 1 ELSE 0 END) AS deactivated_count,
+              SUM(CASE WHEN bu.deleted_at IS NULL AND bu.account_status='banned' THEN 1 ELSE 0 END) AS banned_count,
+              SUM(CASE WHEN bu.deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deleted_count
          FROM buyer_users bu
-         LEFT JOIN wallet_accounts wa ON wa.buyer_id=bu.id
-         ${whereSql}`,
-      ...params,
+         LEFT JOIN wallet_accounts wa ON wa.buyer_id=bu.id`,
     ),
   ]);
 
-  return jsonAdmin({
-    members: rows.map((row) => ({
+  const mapped = rows.map((row) => {
+    const accountStatus = normalizeAccountStatus(row.account_status);
+    const suspendedUntil = row.suspended_until ? String(row.suspended_until) : null;
+    const deletedAt = row.deleted_at ? String(row.deleted_at) : null;
+    return {
       id: String(row.id),
       email: String(row.email),
       name: String(row.name),
@@ -220,16 +482,92 @@ export async function GET(req: NextRequest) {
       referralCode: String(row.referral_code),
       hasPin: Boolean(Number(row.has_pin)),
       pinLockedUntil: row.pin_locked_until ? String(row.pin_locked_until) : null,
-      deletedAt: row.deleted_at ? String(row.deleted_at) : null,
+      accountStatus,
+      effectiveStatus: resolveEffectiveBuyerStatus({
+        deleted_at: deletedAt,
+        account_status: accountStatus,
+        suspended_until: suspendedUntil,
+      }),
+      suspendedUntil,
+      statusReason: row.status_reason ? String(row.status_reason) : null,
+      adminNotes: row.admin_notes ? String(row.admin_notes) : null,
+      deletedAt,
       createdAt: String(row.created_at),
       telegramUserId: row.telegram_user_id ? String(row.telegram_user_id) : null,
       shoppingBalance: Number(row.shopping_balance ?? 0),
       affiliateBalance: Number(row.affiliate_balance ?? 0),
       orderCount: Number(row.order_count ?? 0),
       referredCount: Number(row.referred_count ?? 0),
-    })),
-    total: Number(totals?.total ?? 0),
-    activeCount: Number(totals?.active_count ?? 0),
+    };
+  });
+
+  if (exportCsv) {
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-members-export", "csv"),
+      "/api/admin/members?export=csv",
+      "GET",
+      db,
+    );
+    const header = [
+      "ID",
+      "Nama",
+      "Email",
+      "WhatsApp",
+      "Status",
+      "Suspend Hingga",
+      "Alasan Status",
+      "Kode Referral",
+      "Telegram ID",
+      "Saldo Belanja",
+      "Saldo Affiliate",
+      "Total Order",
+      "Total Referral",
+      "Dibuat",
+    ];
+    const lines = mapped.map((m) =>
+      [
+        m.id,
+        m.name,
+        m.email,
+        m.whatsapp ?? "",
+        m.effectiveStatus,
+        m.suspendedUntil ?? "",
+        m.statusReason ?? "",
+        m.referralCode,
+        m.telegramUserId ?? "",
+        m.shoppingBalance,
+        m.affiliateBalance,
+        m.orderCount,
+        m.referredCount,
+        m.createdAt,
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+    const csvBody = `\uFEFF${[header.map(csvCell).join(","), ...lines].join("\r\n")}`;
+    return new NextResponse(csvBody, {
+      status: 200,
+      headers: {
+        ...NO_STORE,
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="axvara-members-${new Date().toISOString().slice(0, 10)}.csv"`,
+      },
+    });
+  }
+
+  return jsonAdmin({
+    members: mapped,
+    total: Number(countsRow?.total ?? mapped.length),
+    activeCount: Number(countsRow?.active_count ?? 0),
+    counts: {
+      total: Number(countsRow?.total ?? 0),
+      active: Number(countsRow?.active_count ?? 0),
+      suspended: Number(countsRow?.suspended_count ?? 0),
+      deactivated: Number(countsRow?.deactivated_count ?? 0),
+      banned: Number(countsRow?.banned_count ?? 0),
+      deleted: Number(countsRow?.deleted_count ?? 0),
+    },
     limit,
     offset,
   });
@@ -240,7 +578,7 @@ export async function POST(req: NextRequest) {
   const db = createDatabaseAccess();
   if (!db.d1) return jsonAdmin({ error: "database_unavailable" }, 503);
 
-  const body = await readJsonBody(req, 4_000);
+  const body = await readJsonBody(req, 8_000);
   if (!body.ok) return body.response;
   const parsed = postSchema.safeParse(body.data);
   if (!parsed.success) {
@@ -248,7 +586,14 @@ export async function POST(req: NextRequest) {
   }
 
   const data = parsed.data;
-  const target = await db.queryFirst("SELECT id, deleted_at FROM buyer_users WHERE id=?", data.buyerId);
+  const target = await db.queryFirst(
+    `SELECT bu.id, bu.email, bu.name, bu.deleted_at, bu.account_status,
+            wa.telegram_user_id
+       FROM buyer_users bu
+       LEFT JOIN wallet_accounts wa ON wa.buyer_id = bu.id
+      WHERE bu.id=?`,
+    data.buyerId,
+  );
   if (!target) return jsonAdmin({ error: "Member tidak ditemukan" }, 404);
 
   if (data.action === "reset_pin") {
@@ -266,6 +611,23 @@ export async function POST(req: NextRequest) {
       db,
     );
     return jsonAdmin({ ok: true, action: "reset_pin", buyerId: data.buyerId });
+  }
+
+  if (data.action === "unlock_pin") {
+    await db.execRun(
+      `UPDATE buyer_users
+          SET pin_failed_attempts=0, pin_locked_until=NULL, updated_at=datetime('now')
+        WHERE id=?`,
+      data.buyerId,
+    );
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-unlock-pin", data.buyerId),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({ ok: true, action: "unlock_pin", buyerId: data.buyerId });
   }
 
   if (data.action === "unlink_telegram") {
@@ -328,19 +690,175 @@ export async function POST(req: NextRequest) {
   }
 
   if (target.deleted_at) {
-    return jsonAdmin({ error: "Akun member sudah dihapus; mutasi saldo tidak diizinkan." }, 409);
+    return jsonAdmin({ error: "Akun member sudah dihapus; aksi ini tidak diizinkan." }, 409);
   }
 
-  try {
-    const fn = data.direction === "credit" ? creditWallet : debitWallet;
-    const outcome = await fn(db, {
-      identity: { kind: "buyer", id: data.buyerId },
-      wallet: data.walletKind,
-      amount: data.amount,
-      reason: data.reason,
-      reference: data.reference ?? "ADMIN",
-      idempotencyKey: `wallet:admin:${data.idempotencyKey}`,
+  if (data.action === "revoke_sessions") {
+    await db.execRun(
+      `UPDATE buyer_users
+          SET session_epoch = COALESCE(session_epoch, 1) + 1, updated_at=datetime('now')
+        WHERE id=?`,
+      data.buyerId,
+    );
+    await syncClerkMemberSecurity(data.buyerId, { revokeSessions: true });
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-revoke-sessions", data.buyerId),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({ ok: true, action: "revoke_sessions", buyerId: data.buyerId });
+  }
+
+  if (data.action === "update_member") {
+    if (
+      data.name === undefined &&
+      data.whatsapp === undefined &&
+      data.adminNotes === undefined
+    ) {
+      return jsonAdmin({ error: "Tidak ada perubahan yang dikirim." }, 400);
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (data.name !== undefined) {
+      sets.push("name=?");
+      params.push(data.name.trim());
+    }
+    if (data.whatsapp !== undefined) {
+      sets.push("whatsapp=?");
+      params.push(data.whatsapp === "" ? "" : normalizeWa(data.whatsapp));
+    }
+    if (data.adminNotes !== undefined) {
+      sets.push("admin_notes=?");
+      params.push(data.adminNotes && data.adminNotes.trim() ? data.adminNotes.trim() : null);
+    }
+    sets.push("updated_at=datetime('now')");
+    await db.execRun(`UPDATE buyer_users SET ${sets.join(", ")} WHERE id=?`, ...params, data.buyerId);
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-update", data.buyerId),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({ ok: true, action: "update_member", buyerId: data.buyerId });
+  }
+
+  if (data.action === "set_status") {
+    const prevStatus = normalizeAccountStatus(target.account_status);
+    const nextStatus = data.status;
+    const suspendedUntil =
+      nextStatus === "suspended" && typeof data.durationHours === "number"
+        ? new Date(Date.now() + data.durationHours * 3_600_000).toISOString()
+        : null;
+    const statusReason =
+      nextStatus === "active"
+        ? null
+        : data.reason?.trim()
+          ? data.reason.trim().slice(0, 300)
+          : null;
+    const shouldRevokeSessions =
+      data.revokeSessions ?? (nextStatus === "deactivated" || nextStatus === "banned");
+
+    await db.execRun(
+      `UPDATE buyer_users
+          SET account_status=?,
+              suspended_until=?,
+              status_reason=?,
+              status_updated_at=datetime('now'),
+              session_epoch = CASE WHEN ? THEN COALESCE(session_epoch, 1) + 1 ELSE COALESCE(session_epoch, 1) END,
+              updated_at=datetime('now')
+        WHERE id=?`,
+      nextStatus,
+      suspendedUntil,
+      statusReason,
+      shouldRevokeSessions ? 1 : 0,
+      data.buyerId,
+    );
+
+    await syncClerkMemberSecurity(data.buyerId, {
+      ban: nextStatus === "banned",
+      unban: prevStatus === "banned" && nextStatus !== "banned",
+      revokeSessions: shouldRevokeSessions && nextStatus !== "banned",
     });
+
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-set-status", `${data.buyerId}:${nextStatus}`),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({
+      ok: true,
+      action: "set_status",
+      buyerId: data.buyerId,
+      status: nextStatus,
+      suspendedUntil,
+    });
+  }
+
+  if (data.direction !== "set" && data.amount < 1) {
+    return jsonAdmin({ error: "Nominal mutasi harus minimal Rp1." }, 400);
+  }
+
+  const sanitizedRef = sanitizeWalletReference(data.reference);
+  const rawNote =
+    data.note?.trim() ||
+    (data.reference?.trim() && sanitizedRef !== data.reference.trim() ? data.reference.trim() : undefined);
+  const note = rawNote ? rawNote.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) : undefined;
+
+  try {
+    let delta = 0;
+    let outcome: "applied" | "replayed" | "noop" = "applied";
+    let balanceAfter = 0;
+
+    if (data.direction === "set") {
+      const snap = await getWalletSnapshot(db, { kind: "buyer", id: data.buyerId });
+      const current = data.walletKind === "shopping" ? snap.shopping : snap.affiliate;
+      delta = data.amount - current;
+      balanceAfter = data.amount;
+      if (delta === 0) {
+        return jsonAdmin({
+          ok: true,
+          action: "adjust_wallet",
+          outcome: "noop",
+          delta: 0,
+          balanceAfter: current,
+          buyerId: data.buyerId,
+        });
+      }
+      const fn = delta > 0 ? creditWallet : debitWallet;
+      outcome = await fn(db, {
+        identity: { kind: "buyer", id: data.buyerId },
+        wallet: data.walletKind,
+        amount: Math.abs(delta),
+        reason: data.reason,
+        reference: sanitizedRef ?? "ADMIN_SET",
+        note,
+        idempotencyKey: `wallet:admin:${data.idempotencyKey}`,
+      });
+    } else {
+      delta = data.direction === "credit" ? data.amount : -data.amount;
+      const fn = data.direction === "credit" ? creditWallet : debitWallet;
+      outcome = await fn(db, {
+        identity: { kind: "buyer", id: data.buyerId },
+        wallet: data.walletKind,
+        amount: data.amount,
+        reason: data.reason,
+        reference: sanitizedRef ?? "ADMIN",
+        note,
+        idempotencyKey: `wallet:admin:${data.idempotencyKey}`,
+      });
+      const afterSnap = await getWalletSnapshot(db, { kind: "buyer", id: data.buyerId }).catch(() => null);
+      balanceAfter = afterSnap
+        ? data.walletKind === "shopping"
+          ? afterSnap.shopping
+          : afterSnap.affiliate
+        : Math.max(0, delta);
+    }
+
     await recordSecurityEvent(
       "admin_authorized",
       await securitySubject("admin-member-wallet-adjust", `${data.buyerId}:${data.direction}:${data.walletKind}`),
@@ -348,7 +866,30 @@ export async function POST(req: NextRequest) {
       "POST",
       db,
     );
-    return jsonAdmin({ ok: true, action: "adjust_wallet", outcome, buyerId: data.buyerId });
+
+    if (data.notifyMember && outcome === "applied") {
+      await notifyMemberWalletAdjusted({
+        db,
+        buyerId: data.buyerId,
+        email: String(target.email ?? ""),
+        name: String(target.name ?? ""),
+        telegramUserId: target.telegram_user_id ? String(target.telegram_user_id) : null,
+        walletKind: data.walletKind,
+        delta,
+        balanceAfter,
+        note: note ?? null,
+        idempotencyKey: data.idempotencyKey,
+      });
+    }
+
+    return jsonAdmin({
+      ok: true,
+      action: "adjust_wallet",
+      outcome,
+      delta,
+      balanceAfter,
+      buyerId: data.buyerId,
+    });
   } catch (error) {
     const msg = String(error);
     if (msg.includes("wallet_insufficient_funds")) {

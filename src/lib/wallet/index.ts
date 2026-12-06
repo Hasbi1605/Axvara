@@ -11,6 +11,7 @@ export type WalletPosting = {
   amount: number; // Positive whole IDR; the operation determines the sign.
   reason: string;
   reference?: string;
+  note?: string;
   idempotencyKey: string;
 };
 type WalletDb = Pick<DatabaseAccess, "d1">;
@@ -32,35 +33,45 @@ function owner(identity: WalletIdentity) {
   throw new Error("wallet_invalid_identity");
 }
 
-function validate(input: WalletPosting) {
+function normalizeWalletNote(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") throw new Error("wallet_invalid_posting");
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (cleaned.length > 240) throw new Error("wallet_invalid_posting");
+  return cleaned || null;
+}
+
+function validate(input: WalletPosting): string | null {
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || !["shopping", "affiliate"].includes(input.wallet)
     || typeof input.reason !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(input.reason)
     || typeof input.idempotencyKey !== "string" || !/^[a-zA-Z0-9:_./-]{1,200}$/.test(input.idempotencyKey)
     || (input.reference !== undefined && (typeof input.reference !== "string" || !/^[a-zA-Z0-9:_./-]{1,160}$/.test(input.reference)))) {
     throw new Error("wallet_invalid_posting");
   }
+  return normalizeWalletNote(input.note);
 }
 
 // Use in the SAME D1 batch as the owning order/withdrawal operation. A
 // duplicate or insufficient balance aborts every statement, including any
 // downstream effects. Never split these statements into separate calls.
 export function walletPostingStatements(d1: D1, direction: Direction, input: WalletPosting): D1Statement[] {
-  validate(input);
+  const note = validate(input);
   if (direction !== "credit" && direction !== "debit") throw new Error("wallet_invalid_posting");
   const { column } = owner(input.identity);
   const delta = direction === "credit" ? input.amount : -input.amount;
   return [
     d1.prepare(`INSERT INTO wallet_accounts (${column}) VALUES (?) ON CONFLICT (${column}) DO NOTHING`).bind(input.identity.id),
-    d1.prepare(`INSERT INTO wallet_ledger (wallet_account_id,wallet_kind,amount,balance_after,reason,reference,idempotency_key)
+    d1.prepare(`INSERT INTO wallet_ledger (wallet_account_id,wallet_kind,amount,balance_after,reason,reference,note,idempotency_key)
       SELECT a.id, ?, ?, CAST(? AS INTEGER) + COALESCE((SELECT balance_after FROM wallet_ledger
-        WHERE wallet_account_id=a.id AND wallet_kind=? ORDER BY id DESC LIMIT 1), 0), ?, ?, ?
+        WHERE wallet_account_id=a.id AND wallet_kind=? ORDER BY id DESC LIMIT 1), 0), ?, ?, ?, ?
       FROM wallet_accounts a WHERE a.${column}=?`).bind(input.wallet, delta, delta, input.wallet, input.reason,
-        input.reference ?? null, input.idempotencyKey, input.identity.id),
+        input.reference ?? null, note, input.idempotencyKey, input.identity.id),
   ];
 }
 
 async function post(db: WalletDb, direction: Direction, input: WalletPosting): Promise<"applied" | "replayed"> {
   const d1 = binding(db);
+  const note = normalizeWalletNote(input.note);
   const statements = walletPostingStatements(d1, direction, input);
   try {
     const [, posting] = await d1.batch(statements);
@@ -73,9 +84,9 @@ async function post(db: WalletDb, direction: Direction, input: WalletPosting): P
   // amount). On D1 uncertainty propagate failure; never issue a fresh key.
   const { column } = owner(input.identity);
   const receipt = await d1.prepare(`SELECT l.id FROM wallet_ledger l JOIN wallet_accounts a ON a.id=l.wallet_account_id
-    WHERE l.idempotency_key=? AND a.${column}=? AND l.wallet_kind=? AND l.amount=? AND l.reason=? AND l.reference IS ?`)
+    WHERE l.idempotency_key=? AND a.${column}=? AND l.wallet_kind=? AND l.amount=? AND l.reason=? AND l.reference IS ? AND l.note IS ?`)
     .bind(input.idempotencyKey, input.identity.id, input.wallet, direction === "credit" ? input.amount : -input.amount,
-      input.reason, input.reference ?? null).first();
+      input.reason, input.reference ?? null, note).first();
   if (!receipt) throw new Error("wallet_idempotency_conflict");
   return "replayed";
 }

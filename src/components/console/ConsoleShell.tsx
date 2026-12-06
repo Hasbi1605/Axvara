@@ -7,6 +7,7 @@ import { clearAuthHandoff, consumeRecentAuthHandoff, type AuthHandoffKind } from
 import { usePathname, useRouter } from "next/navigation";
 import type { ConsoleTheme, Locale } from "@/lib/i18n/locale";
 import {
+  AlertTriangle,
   ArrowDownToLine,
   ChevronDown,
   Gamepad2,
@@ -18,6 +19,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   TrendingUp,
   Wallet,
   X,
@@ -44,6 +46,7 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/akun", label: "Overview", icon: LayoutGrid },
       { href: "/akun/pesanan", label: "Pesanan Saya", icon: ReceiptText },
+      { href: "/akun/pedia-hub", label: "Pedia Hub & AI", icon: Sparkles },
     ],
   },
   {
@@ -78,6 +81,7 @@ const EN_NAV: Record<string, string> = {
   "Akun": "Account",
   "Belanja": "Shop",
   "Pesanan Saya": "My orders",
+  "Pedia Hub & AI": "Pedia Hub & AI",
   "Saldo & Mutasi": "Balances & activity",
   "Hubungkan Telegram": "Link Telegram",
   "Top Up Belanja": "Top up",
@@ -91,6 +95,7 @@ const EN_NAV: Record<string, string> = {
 const TITLES: Record<string, string> = {
   "/akun": "Overview",
   "/akun/pesanan": "Pesanan Saya",
+  "/akun/pedia-hub": "Pedia Hub & AI",
   "/akun/saldo": "Saldo & Mutasi",
   "/akun/telegram": "Hubungkan Telegram",
   "/akun/topup": "Top Up Saldo Belanja",
@@ -395,6 +400,60 @@ function ConsoleArrivalCurtain() {
   );
 }
 
+function formatWibSuspensionEnd(raw: string | null | undefined, locale: Locale): string | null {
+  if (!raw) return null;
+  const normalized = raw.includes("T") ? raw : `${raw.replace(" ", "T")}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    return `${new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(d)} WIB`;
+  } catch {
+    return null;
+  }
+}
+
+function SuspendedAccountBanner() {
+  const { profile } = useConsoleProfile();
+  const { t, locale } = useConsolePreferences();
+  if (profile?.accountStatus !== "suspended") return null;
+  const untilLabel = formatWibSuspensionEnd(profile.suspendedUntil, locale);
+  return (
+    <div
+      role="alert"
+      data-account-suspended-banner
+      className="mb-4 flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-100"
+    >
+      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden />
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-semibold">
+          {untilLabel
+            ? t(`Akun Anda disuspend sementara hingga ${untilLabel}`, `Your account is temporarily suspended until ${untilLabel}`)
+            : t("Akun Anda sedang disuspend sementara", "Your account is currently suspended")}
+        </p>
+        {profile.statusReason ? (
+          <p className="opacity-90">
+            {t("Alasan:", "Reason:")} {profile.statusReason}
+          </p>
+        ) : null}
+        <p className="opacity-80">
+          {t(
+            "Anda tetap dapat melihat riwayat pesanan dan mutasi saldo (mode baca saja). Pembelian saldo, top up, dan perubahan akun dinonaktifkan sementara.",
+            "You can still view your order history and balance activity in read-only mode. Wallet purchases, top-ups, and account changes are temporarily paused.",
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function ShellBody({ children }: { children: ReactNode }) {
   const { t } = useConsolePreferences();
   const buyerAuth = useBuyerAuth();
@@ -455,7 +514,10 @@ function ShellBody({ children }: { children: ReactNode }) {
         <div className="sm:p-4 lg:pl-[226px]">
           <div className="cx-workspace">
             <Topbar onOpenMenu={() => setMenuOpen(true)} onSignOut={() => void handleSignOut()} />
-            <main className="w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8">{children}</main>
+            <main className="w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
+              <SuspendedAccountBanner />
+              {children}
+            </main>
           </div>
         </div>
         <MobileNav />

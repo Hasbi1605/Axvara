@@ -9,6 +9,7 @@ import { OrdersPanel } from "./pedia/OrdersPanel";
 import { ServicesPanel } from "./pedia/ServicesPanel";
 import { SettingsPanel, type SettingsData } from "./pedia/SettingsPanel";
 import { usePanel, needsAction, productStatus, type Catalog, type ProviderHealth, type Row } from "./pedia/shared";
+import type { AdminPediaTicketRow } from "@/lib/pedia/tickets";
 
 type Tab = "action" | "products" | "services" | "settings";
 const TABS: [Tab, string][] = [["action", "Perlu tindakan"], ["products", "Produk"], ["services", "Layanan IndoSMM"], ["settings", "Pengaturan"]];
@@ -25,10 +26,10 @@ export function PediaManager({ initialTab }: { initialTab?: string }) {
   const [compare, setCompare] = useState(() => initialTab === "curation" || (typeof window !== "undefined" && (new URLSearchParams(window.location.search).get("tab") === "curation" || new URLSearchParams(window.location.search).get("view") === "compare"))), [editing, setEditing] = useState<number | null>(null);
   const previousInitial = useRef(initialTab);
   const catalog = usePanel<Catalog>("/api/admin/pedia/products", { products: [], tiers: [] });
-  const orders = usePanel<{ rows: Row[] }>("/api/admin/pedia/orders?status=&supplier=", { rows: [] });
+  const orders = usePanel<{ rows: Row[]; tickets?: AdminPediaTicketRow[] }>("/api/admin/pedia/orders?status=&supplier=", { rows: [], tickets: [] });
   const health = usePanel<{ providers: ProviderHealth[] }>("/api/admin/pedia/overview", { providers: [] });
   const settings = usePanel<SettingsData>("/api/admin/pedia/settings", { settings: {}, balance_history: [] });
-  const attention = orders.data.rows.filter(needsAction).length;
+  const attention = orders.data.rows.filter(needsAction).length + (orders.data.tickets?.length ?? 0);
   useEffect(() => { if (!orders.loading && tab === null) setTab(attention ? "action" : "products"); }, [orders.loading, attention, tab]);
   useEffect(() => {
     if (previousInitial.current === initialTab) return;

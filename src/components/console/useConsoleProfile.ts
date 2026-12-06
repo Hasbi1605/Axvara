@@ -22,6 +22,9 @@ export type ConsoleProfile = {
   hasPassword: boolean;
   hasPin: boolean;
   totpEnabled: boolean;
+  accountStatus?: "active" | "suspended";
+  suspendedUntil?: string | null;
+  statusReason?: string | null;
   imageUrl?: string;
   createdAt?: string;
   notifPrefs: BuyerNotifPrefs;
@@ -46,6 +49,9 @@ function userToProfile(user: AccountUser): ConsoleProfile {
     hasPassword: user.hasPassword,
     hasPin: user.hasPin,
     totpEnabled: user.totpEnabled,
+    accountStatus: user.accountStatus ?? "active",
+    suspendedUntil: user.suspendedUntil ?? null,
+    statusReason: user.statusReason ?? null,
     imageUrl: user.imageUrl,
     createdAt: user.createdAt,
     notifPrefs: user.notifPrefs,
@@ -66,6 +72,9 @@ function readCachedProfile(): ConsoleProfile | null {
         hasPassword: Boolean(saved.hasPassword),
         hasPin: Boolean(saved.hasPin),
         totpEnabled: Boolean(saved.totpEnabled),
+        accountStatus: saved.accountStatus === "suspended" ? "suspended" : "active",
+        suspendedUntil: typeof saved.suspendedUntil === "string" ? saved.suspendedUntil : null,
+        statusReason: typeof saved.statusReason === "string" ? saved.statusReason : null,
         imageUrl: typeof saved.imageUrl === "string" ? saved.imageUrl : undefined,
         createdAt: typeof saved.createdAt === "string" ? saved.createdAt : undefined,
         notifPrefs: saved.notifPrefs ?? { orders: true, topup: true, affiliate: true },

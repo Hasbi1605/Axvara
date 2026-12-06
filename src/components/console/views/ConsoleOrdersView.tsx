@@ -119,9 +119,14 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
       setClaimCode("");
       setClaimAccessCode("");
       toast.success(
-        res.alreadyClaimed
-          ? t(`Pesanan ${res.code} sudah ada di riwayat akun Anda.`, `Order ${res.code} is already linked to your account.`)
-          : t(`Pesanan ${res.code} berhasil ditautkan.`, `Order ${res.code} linked to your account.`),
+        (res.autoRefundedAmount ?? 0) > 0
+          ? t(
+              `Pesanan ${res.code} ditautkan & refund ${formatRp(res.autoRefundedAmount!, "id")} otomatis masuk ke Saldo Belanja.`,
+              `Order ${res.code} linked & ${formatRp(res.autoRefundedAmount!, "en")} refunded to Shopping Balance.`,
+            )
+          : res.alreadyClaimed
+            ? t(`Pesanan ${res.code} sudah ada di riwayat akun Anda.`, `Order ${res.code} is already linked to your account.`)
+            : t(`Pesanan ${res.code} berhasil ditautkan.`, `Order ${res.code} linked to your account.`),
       );
       void loadOrders(0, false);
     } finally {
@@ -273,7 +278,14 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                       <span>· {paymentMethodLabel(order.paymentMethod, locale)}</span>
                     </span>
                     <span className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
+                        {(order.refundedAmount ?? 0) > 0 && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            Refund {formatRp(order.refundedAmount!, locale)}
+                          </span>
+                        )}
+                      </span>
                       <span className="text-xs text-stone-500">{formatWibDateTime(order.createdAt, locale)}</span>
                     </span>
                   </button>
@@ -313,7 +325,14 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                         {paymentMethodLabel(order.paymentMethod, locale)}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
-                        <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
+                          {(order.refundedAmount ?? 0) > 0 && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Refund {formatRp(order.refundedAmount!, locale)}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-xs text-stone-600">
                         {formatWibDateTime(order.createdAt, locale)}
@@ -354,7 +373,13 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
         )}
       </section>
 
-      {selected && <OrderDetail order={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <OrderDetail
+          order={selected}
+          onClose={() => setSelected(null)}
+          onUpdated={() => void loadOrders(0, false)}
+        />
+      )}
 
       <Sheet
         open={claimOpen}

@@ -1,9 +1,12 @@
 import type { NextRequest } from "next/server";
 import { guardBuyerAccountApi, jsonNoStore, requireClerkBuyerId } from "@/lib/buyer-account/http";
 import { GAMES_ORDER_LABEL_SQL } from "@/lib/games/order-display";
+import { computeAccountOrderPediaMeta, type AccountOrderPediaMeta } from "@/lib/pedia/refill-policy";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
+
+export type { AccountOrderPediaMeta };
 
 export type AccountOrderItem = {
   code: string;
@@ -20,6 +23,8 @@ export type AccountOrderItem = {
   paidAt: string | null;
   expiresAt: string | null;
   trackingUrl: string;
+  refundedAmount?: number;
+  pedia?: AccountOrderPediaMeta;
 };
 
 function parseOrderTitle(row: Record<string, unknown>): { title: string; itemCount: number } {
@@ -47,7 +52,7 @@ function parseOrderTitle(row: Record<string, unknown>): { title: string; itemCou
 function trackingUrlFor(kind: string, code: string): string {
   const enc = encodeURIComponent(code);
   if (kind === "games") return `/games/lacak?code=${enc}`;
-  if (kind === "pedia") return `/pedia/lacak?code=${enc}`;
+  if (kind === "pedia") return `/pedia/pesanan/${enc}`;
   return `/lacak-pesanan?code=${enc}`;
 }
 
@@ -112,13 +117,29 @@ export async function GET(req: NextRequest) {
       `SELECT o.code, o.order_kind, o.items, o.subtotal, o.payment_method, o.status,
               o.payment_status, o.fulfillment_status, o.sales_channel, o.created_at, o.paid_at, o.expires_at,
               CASE WHEN o.order_kind='games' AND gi.order_code IS NOT NULL THEN (${GAMES_ORDER_LABEL_SQL}) ELSE NULL END AS games_label,
-              CASE WHEN o.order_kind='pedia' AND pi.order_code IS NOT NULL THEN COALESCE(pp.name,'Pesanan Pedia') ELSE NULL END AS pedia_label
+              CASE WHEN o.order_kind='pedia' AND pi.order_code IS NOT NULL THEN COALESCE(pp.name,'Pesanan Pedia') ELSE NULL END AS pedia_label,
+              pi.status AS pedia_item_status,
+              pi.quantity AS pedia_qty,
+              pi.remains AS pedia_remains,
+              pi.supplier_order_id AS pedia_sid,
+              pi.refill_status AS pedia_refill_status,
+              pi.refill_last_at AS pedia_refill_last_at,
+              pi.completed_at AS pedia_completed_at,
+              pi.created_at AS pedia_created_at,
+              pi.snapshot_json AS pedia_snapshot_json,
+              pi.cancel_status AS pedia_cancel_status,
+              pt.refill_days AS pedia_refill_days,
+              COALESCE(ps.api_refill, 0) AS pedia_api_refill,
+              COALESCE(ps.api_cancel, 0) AS pedia_api_cancel,
+              COALESCE((SELECT SUM(wl.amount) FROM wallet_ledger wl WHERE wl.reason='refund' AND wl.reference=o.code AND wl.amount>0), 0) AS wallet_refunded
        FROM orders o
        LEFT JOIN games_order_items gi ON gi.order_code=o.code AND o.order_kind='games'
        LEFT JOIN games_products gp ON gp.id=gi.product_id
        LEFT JOIN games_meta gm ON gm.slug=gp.game_slug
        LEFT JOIN pedia_order_items pi ON pi.order_code=o.code AND o.order_kind='pedia'
        LEFT JOIN pedia_products pp ON pp.id=pi.product_id
+       LEFT JOIN pedia_tiers pt ON pt.id=pi.tier_id
+       LEFT JOIN pedia_supplier_services ps ON ps.supplier=pi.supplier AND ps.service_id=pi.supplier_service_id
        WHERE ${whereSql}
        ORDER BY o.created_at DESC, o.code DESC
        LIMIT ? OFFSET ?`,
@@ -154,6 +175,8 @@ export async function GET(req: NextRequest) {
     const kind = (["games", "pedia"].includes(String(row.order_kind)) ? String(row.order_kind) : "apps") as "apps" | "games" | "pedia";
     const { title, itemCount } = parseOrderTitle(row);
     const code = String(row.code);
+    const refundedAmount = Math.max(0, Number(row.wallet_refunded ?? 0));
+    const pedia = kind === "pedia" ? computeAccountOrderPediaMeta(row) : undefined;
     return {
       code,
       orderKind: kind,
@@ -169,6 +192,8 @@ export async function GET(req: NextRequest) {
       paidAt: row.paid_at == null ? null : String(row.paid_at),
       expiresAt: row.expires_at == null ? null : String(row.expires_at),
       trackingUrl: trackingUrlFor(kind, code),
+      ...(refundedAmount > 0 ? { refundedAmount } : {}),
+      ...(pedia ? { pedia } : {}),
     };
   });
 

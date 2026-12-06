@@ -73,13 +73,28 @@ export async function retryPlainPediaNeedsCheckEmail(db: DatabaseAccess) {
 /** A work queue, never a customer balance or a claim that money was refunded.
  * Terminal state and its follow-up commit together; retries preserve resolution.
  */
-export async function finishWithFollowup(db: DatabaseAccess, code: string, status: "partial" | "canceled", reason: string, preSubmit = false, balanceCas?: { status: string; lastError: string }) {
+export async function finishWithFollowup(
+  db: DatabaseAccess,
+  code: string,
+  status: "partial" | "canceled",
+  reason: string,
+  preSubmit = false,
+  balanceCas?: { status: string; lastError: string },
+  opts?: { queuedBeforeSubmit?: boolean },
+) {
   if (!db.d1) throw new Error("database_unavailable");
   // Penolakan saldo IndoSMM: order pasti belum dibuat; CAS atas status/last_error yang dibaca admin.
-  const guard = balanceCas ? "status=? AND COALESCE(last_error,'')=? AND supplier_order_id IS NULL" : preSubmit ? "status='needs_check' AND submit_attempts=0 AND supplier_order_id IS NULL" : "status IN ('submitted','in_progress')";
+  const guard = balanceCas
+    ? "status=? AND COALESCE(last_error,'')=? AND supplier_order_id IS NULL"
+    : preSubmit
+      ? "status='needs_check' AND submit_attempts=0 AND supplier_order_id IS NULL"
+      : opts?.queuedBeforeSubmit
+        ? "status='queued' AND supplier_order_id IS NULL AND (lease_until IS NULL OR datetime(lease_until)<=datetime('now'))"
+        : "status IN ('submitted','in_progress')";
   const result = await db.d1.batch([
     db.d1.prepare(`UPDATE pedia_order_items SET status=?, completed_at=COALESCE(completed_at,datetime('now')),
-      lease_until=NULL,updated_at=datetime('now') WHERE order_code=? AND ${guard}`).bind(status, code, ...(balanceCas ? [balanceCas.status, balanceCas.lastError] : [])),
+      cancel_status=CASE WHEN ?='canceled' OR cancel_status IN ('requested','submitted','needs_check') THEN 'completed' ELSE cancel_status END,
+      lease_until=NULL,updated_at=datetime('now') WHERE order_code=? AND ${guard}`).bind(status, status, code, ...(balanceCas ? [balanceCas.status, balanceCas.lastError] : [])),
     db.d1.prepare(`INSERT INTO pedia_followups(order_code,reason)
       SELECT order_code,? FROM pedia_order_items WHERE order_code=? AND status=?
       ON CONFLICT(order_code) DO NOTHING`).bind(reason, code, status),

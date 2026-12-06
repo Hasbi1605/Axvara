@@ -15,7 +15,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   pickBuyerCopy,
-  requireClerkBuyerId,
+  requireActiveClerkBuyerId,
   resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 import { isWeakPin } from "@/lib/buyer-account/store";
@@ -222,7 +222,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyerId(req);
+  const auth = await requireActiveClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
   if (auth.authSource !== "clerk" || !auth.sessionId) {

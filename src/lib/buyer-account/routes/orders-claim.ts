@@ -6,7 +6,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   pickBuyerCopy,
-  requireClerkBuyerId,
+  requireActiveClerkBuyerId,
 } from "@/lib/buyer-account/http";
 import { buyerOrderAccessMatches } from "@/lib/order-access";
 import { buyerContactMatches, emailMatches, isValidWaNumber } from "@/lib/order-contact";
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyerId(req);
+  const auth = await requireActiveClerkBuyerId(req);
   if (!auth.ok) return auth.response;
   if (!auth.db.d1) {
     return jsonNoStore(
@@ -220,5 +220,45 @@ export async function POST(req: NextRequest) {
     return claimDenied();
   }
 
-  return jsonNoStore({ ok: true, code });
+  let autoRefundedAmount = 0;
+  try {
+    const { inspectOrderWalletRefund, executeOrderWalletRefund } = await import("@/lib/wallet/order-refund");
+    const info = await inspectOrderWalletRefund(auth.db, code);
+    if (
+      info &&
+      info.canCreditWallet &&
+      info.suggestedAmount != null &&
+      info.suggestedAmount > 0 &&
+      info.alreadyRefunded === 0
+    ) {
+      const [ordStatusRow, gamesItemRow] = await Promise.all([
+        auth.db.queryFirst("SELECT fulfillment_status FROM orders WHERE code=?", code).catch(() => null),
+        info.orderKind === "games"
+          ? auth.db.queryFirst("SELECT status FROM games_order_items WHERE order_code=?", code).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const eligibleTerminalFailure =
+        String(ordStatusRow?.fulfillment_status ?? "") === "failed" ||
+        String(gamesItemRow?.status ?? "") === "failed" ||
+        info.pediaStatus === "canceled" ||
+        (info.pediaStatus === "partial" && info.pediaRemains != null && info.pediaRemains > 0);
+      if (eligibleTerminalFailure) {
+        const refundRes = await executeOrderWalletRefund(auth.db, {
+          code,
+          amount: info.suggestedAmount,
+          idempotencyKey: `wallet:auto-refund:claim:${code}`,
+          mode: "auto",
+          note: "Auto-refund saat klaim pesanan tamu",
+          markPediaHandled: info.orderKind === "pedia",
+        });
+        if (refundRes.ok && (refundRes.outcome === "applied" || refundRes.outcome === "replayed")) {
+          autoRefundedAmount = refundRes.creditedAmount;
+        }
+      }
+    }
+  } catch {
+    /* best-effort auto-refund on claim; order claim itself stays successful */
+  }
+
+  return jsonNoStore({ ok: true, code, ...(autoRefundedAmount > 0 ? { autoRefundedAmount } : {}) });
 }

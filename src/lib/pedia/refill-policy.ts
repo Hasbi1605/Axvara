@@ -105,3 +105,77 @@ const REFILL_REASON_TEXT_EN: Record<NonNullable<PediaRefillState["reason"]>, str
 export function refillReasonText(reason: NonNullable<PediaRefillState["reason"]>, locale: "id" | "en" = "id"): string {
   return (locale === "en" ? REFILL_REASON_TEXT_EN : REFILL_REASON_TEXT)[reason];
 }
+
+export type AccountOrderPediaMeta = {
+  itemStatus: string;
+  quantity: number;
+  remains: number | null;
+  refillEligible: boolean;
+  refillDays: number;
+  refillStatus: string | null;
+  cancelEligible: boolean;
+  cancelMode: "pending" | "queued" | "supplier" | null;
+  cancelStatus: string | null;
+};
+
+/** Compute white-labeled Pedia order action metadata shared by Console Orders & Member MCP. */
+export function computeAccountOrderPediaMeta(row: Record<string, unknown>): AccountOrderPediaMeta | undefined {
+  if (row.pedia_item_status == null) return undefined;
+  let snap: Record<string, unknown> = {};
+  try {
+    snap = JSON.parse(String(row.pedia_snapshot_json ?? "{}")) ?? {};
+  } catch {
+    /* ignore corrupted snap */
+  }
+  const hasSid = Boolean(row.pedia_sid);
+  const itemStatus = String(row.pedia_item_status);
+  const qty = Number(row.pedia_qty ?? 0);
+  const rawRemains = row.pedia_remains != null ? Number(row.pedia_remains) : NaN;
+  const remains = Number.isSafeInteger(rawRemains) && rawRemains >= 0 && rawRemains <= qty ? rawRemains : null;
+  const refill = pediaRefillState(
+    {
+      status: itemStatus,
+      completed_at: row.pedia_completed_at,
+      created_at: row.pedia_created_at,
+      supplier_order_id: hasSid ? "present" : null,
+      refill_days: row.pedia_refill_days,
+      refill_status: row.pedia_refill_status,
+      refill_last_at: row.pedia_refill_last_at,
+    },
+    snap,
+    Number(row.pedia_api_refill ?? 0) === 1,
+  );
+  const cancelStatus = row.pedia_cancel_status != null ? String(row.pedia_cancel_status) : null;
+  const orderStatus = String(row.status ?? "pending");
+  const paymentStatus = String(row.payment_status ?? "unpaid");
+  let cancelMode: AccountOrderPediaMeta["cancelMode"] = null;
+  let cancelEligible = false;
+  if (orderStatus === "pending") {
+    cancelMode = "pending";
+    cancelEligible = true;
+  } else if (orderStatus === "lunas" && paymentStatus === "paid") {
+    if (itemStatus === "queued" && !hasSid) {
+      cancelMode = "queued";
+      cancelEligible = true;
+    } else if (
+      (itemStatus === "submitted" || itemStatus === "in_progress") &&
+      hasSid &&
+      Number(row.pedia_api_cancel ?? 0) === 1 &&
+      !["requested", "submitted", "rejected", "completed"].includes(cancelStatus ?? "")
+    ) {
+      cancelMode = "supplier";
+      cancelEligible = true;
+    }
+  }
+  return {
+    itemStatus,
+    quantity: qty,
+    remains,
+    refillEligible: refill.eligible,
+    refillDays: refill.days,
+    refillStatus: row.pedia_refill_status != null ? String(row.pedia_refill_status) : null,
+    cancelEligible,
+    cancelMode,
+    cancelStatus,
+  };
+}

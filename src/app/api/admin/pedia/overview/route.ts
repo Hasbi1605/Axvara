@@ -21,9 +21,12 @@ export async function GET(request: NextRequest) {
        (SELECT COUNT(*) FROM pedia_products WHERE is_active=1) AS products_active,
        (SELECT COUNT(*) FROM pedia_tiers) AS tiers,
        (SELECT COUNT(*) FROM pedia_tiers WHERE is_active=1) AS tiers_active,
+       (SELECT COUNT(*) FROM pedia_tiers WHERE managed='auto' AND is_active=1) AS tiers_auto_active,
+       (SELECT COUNT(*) FROM pedia_tiers WHERE is_active=0 AND auto_disabled_reason='health_degraded') AS tiers_health_paused,
        (SELECT COUNT(*) FROM pedia_tiers WHERE is_active=0 AND auto_disabled_reason IS NOT NULL) AS tiers_auto_disabled,
        (SELECT COUNT(*) FROM pedia_order_items WHERE status='needs_check' OR refill_status IN ('manual_requested','needs_check','requested')) AS needs_check,
        (SELECT COUNT(*) FROM pedia_order_items WHERE refill_status IN ('manual_requested','needs_check','requested')) AS refill_pending,
+       (SELECT COUNT(*) FROM pedia_tickets WHERE status IN ('open','waiting_admin','forwarded')) AS tickets_open,
        (SELECT COUNT(*) FROM pedia_supplier_services) AS services`,
   );
   const settingsRows = await db.queryAll(

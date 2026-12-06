@@ -1,5 +1,21 @@
 # PRD — AXVARA
 
+## Tata Kelola Member Penuh, Auto-Katalog Pedia & Custom MCP Member — 6 Desember 2026 (lokal → rilis via CI)
+
+- **Tata Kelola Member & Saldo Admin (`/admin?section=members`):**
+  - Admin dapat menambah (`credit`), mengurangi (`debit`), maupun menetapkan nominal akhir (`set`) pada **Saldo Belanja** dan **Saldo Affiliate** member dengan alasan audit (`admin_adjustment`, `refund`, `affiliate_commission`, `bonus`, `penalty_deduction`), catatan bebas `note` yang tampil ke member di `/akun/saldo`, serta notifikasi Telegram/Email opsional.
+  - Admin dapat mengatur status akun (`active`, `suspended` sementara `24h/3d/7d/30d` atau permanen, `deactivated`, `banned`), membuka kunci PIN (`unlock_pin`), memutus semua sesi (`revoke_sessions` termasuk `session_epoch` cookie subdomain), melepas tautan Telegram, memperbarui profil/catatan internal admin, serta mengekspor CSV member terfilter.
+  - Member `suspended` masih dapat melihat Console dalam mode baca-saja (banner peringatan di atas halaman) tetapi seluruh mutasi/checkout/pembuatan tiket/MCP ditolak (`403`); member `deactivated` / `banned` diblokir penuh di Console, Clerk, Wallet Telegram, dan MCP.
+- **Full Otomasi Katalog AXVARA Pedia (`managed = 'auto'`, A1–A4):**
+  - Materializer idempoten mengimpor layanan SMM IndoSMM bertipe `Default` & `Custom Comments` lintas seluruh platform didukung ke katalog AXVARA Pedia secara white-label (mengecualikan produk non-SMM seperti akun/streaming), dengan harga dinamis **G2** (`markup 45%`, `min_profit Rp1.500`, `min_order Rp2.000`) yang mengikuti kenaikan maupun penurunan tarif supplier secara otomatis tanpa mengunci varian `auto`.
+  - **Auto-Health Guard 7 hari:** varian yang mengalami gangguan berat (`orders_7d >= 3` dan `cancel_rate >= 40%` atau `ai_score < 55`) dijeda otomatis (`health_degraded`) dan aktif kembali otomatis saat metrik pulih (`cancel_rate < 25%` dan `ai_score >= 65`) atau layanan kembali tersedia (`present = 1`).
+- **Pembatalan, Refill 1-Klik & Auto-Refund Saldo Member:**
+  - Member yang login dapat melakukan **Cancel 1-klik** di `/akun/pesanan` atau detail `/pedia/pesanan/[code]` (pesanan `pending`, pesanan lunas `queued` sebelum terkirim dengan auto-refund instan ke Saldo Belanja, serta pesanan `submitted`/`in_progress` berdukungan cancel API dengan sinkronisasi poll → auto-refund Saldo Belanja) dan **Refill 1-klik** tanpa memasukkan ulang kontak.
+  - Menautkan pesanan tamu yang berstatus terminal gagal/dibatalkan/partial (`POST /api/account/orders/claim`) turut memicu auto-refund Saldo Belanja bila belum pernah direfund.
+- **Pedia Hub Member, Tiket Bantuan Hybrid & Custom MCP Khusus Member (`/akun/pedia-hub` & `/mcp`):**
+  - Halaman **Pedia Hub & AI** (`/akun/pedia-hub`) hanya dapat diakses member login dan memuat **Rekomendasi Terbaik AI**, **Layanan Terbaru (30 hari)**, **Monitoring Kesehatan 7 Hari**, **Tiket Bantuan** (diteruskan otomatis via VPS `/indosmm/ticket_create` dengan fallback mulus ke antrean admin AXVARA saat sesi proxy tak tersedia), dan **Custom MCP**.
+  - Endpoint `POST /mcp` menerima Personal Token **`axv_mcp_...`** (maks 5 token aktif per member aktif, dicatat hash SHA-256 di `buyer_mcp_tokens`) untuk mengakses 8 tool white-label Pedia & Saldo tanpa membocorkan data supplier maupun tool editorial/admin, serta menolak tamu non-login (`401`) dan member yang ditangguhkan/diblokir (`403`).
+
 ## Akun Member, Wallet Lintas Kanal & Audit Penuh — 4 Desember 2026 (lokal, belum dirilis)
 
 **Bahasa & tema pembeli:** menu bot, halaman autentikasi (`/masuk`, `/daftar`), serta seluruh halaman akun (`/akun*`) mendukung Bahasa Indonesia dan English (`axv_locale`) serta tema terang/gelap (`axv_console_theme`, tersinkron cookie dari render server tanpa kedip tema). `/saldo` dan `/wallet` membuka fitur yang sama. Mengganti bahasa tidak mengubah mata uang atau nilai saldo Wallet (selalu rupiah bulat).

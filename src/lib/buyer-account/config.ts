@@ -60,7 +60,16 @@ export function isAllowedSubdomainAccountPath(pathname: string, hostOnly: string
   if (!isBuyerSubdomainHost(hostOnly)) return false;
   if (SUBDOMAIN_COMMON_ACCOUNT_PATHS.has(pathname)) return true;
   if (hostOnly === getGamesHost() && pathname === "/api/account/games/pay-wallet") return true;
-  if (hostOnly === getPediaHost() && pathname === "/api/account/pedia/pay-wallet") return true;
+  if (
+    hostOnly === getPediaHost() &&
+    (pathname === "/api/account/pedia/pay-wallet" ||
+      pathname === "/api/account/orders/pedia-action" ||
+      pathname === "/api/account/pedia-monitor" ||
+      pathname === "/api/account/pedia-tickets" ||
+      pathname === "/api/account/mcp-tokens")
+  ) {
+    return true;
+  }
   return false;
 }
 

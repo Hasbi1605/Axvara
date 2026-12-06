@@ -12,6 +12,10 @@ import * as walletTransferRoute from "@/lib/buyer-account/routes/wallet-transfer
 import * as ordersRoute from "@/lib/buyer-account/routes/orders";
 import * as ordersClaimRoute from "@/lib/buyer-account/routes/orders-claim";
 import * as ordersPayWalletRoute from "@/lib/buyer-account/routes/orders-pay-wallet";
+import * as ordersPediaActionRoute from "@/lib/buyer-account/routes/orders-pedia-action";
+import * as pediaMonitorRoute from "@/lib/buyer-account/routes/pedia-monitor";
+import * as pediaTicketsRoute from "@/lib/buyer-account/routes/pedia-tickets";
+import * as mcpTokensRoute from "@/lib/buyer-account/routes/mcp-tokens";
 import * as gamesPayWalletRoute from "@/lib/buyer-account/routes/games-pay-wallet";
 import * as pediaPayWalletRoute from "@/lib/buyer-account/routes/pedia-pay-wallet";
 import * as affiliateRoute from "@/lib/buyer-account/routes/affiliate";
@@ -37,6 +41,10 @@ const ROUTES: Record<string, RouteModule> = {
   orders: ordersRoute,
   "orders/claim": ordersClaimRoute,
   "orders/pay-wallet": ordersPayWalletRoute,
+  "orders/pedia-action": ordersPediaActionRoute,
+  "pedia-monitor": pediaMonitorRoute,
+  "pedia-tickets": pediaTicketsRoute,
+  "mcp-tokens": mcpTokensRoute,
   "games/pay-wallet": gamesPayWalletRoute,
   "pedia/pay-wallet": pediaPayWalletRoute,
   affiliate: affiliateRoute,

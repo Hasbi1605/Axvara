@@ -5,6 +5,9 @@ import { LOCKOUT_MS, MAX_PIN_FAILURES, sanitizeReferralCode } from "./config";
 
 const REFERRAL_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
+export type BuyerAccountStatus = "active" | "suspended" | "deactivated" | "banned";
+export type EffectiveBuyerAccountStatus = BuyerAccountStatus | "deleted";
+
 export type BuyerNotifPrefs = {
   orders: boolean;
   topup: boolean;
@@ -22,6 +25,12 @@ export type BuyerUserRecord = {
   pin_failed_attempts: number;
   pin_locked_until: string | null;
   notif_prefs_json: string;
+  account_status: BuyerAccountStatus;
+  suspended_until: string | null;
+  status_reason: string | null;
+  status_updated_at: string | null;
+  admin_notes: string | null;
+  session_epoch: number;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -53,6 +62,38 @@ interface AccountBackend {
     params: { name: string; whatsapp: string; notifPrefsJson: string; nowIso: string },
   ): Promise<void>;
   anonymizeOrDeleteUser(userId: string, nowIso: string): Promise<void>;
+}
+
+function parseSqliteOrIsoMs(iso: string | null | undefined): number {
+  if (!iso) return NaN;
+  const text = String(iso).trim();
+  if (!text) return NaN;
+  const normalized = text.includes("T") ? text : `${text.replace(" ", "T")}Z`;
+  return Date.parse(normalized);
+}
+
+/** Resolve effective account status, auto-expiring elapsed time-limited suspensions. */
+export function resolveEffectiveBuyerStatus(
+  user: Pick<BuyerUserRecord, "deleted_at" | "account_status" | "suspended_until">,
+  nowMs = Date.now(),
+): EffectiveBuyerAccountStatus {
+  if (user.deleted_at) return "deleted";
+  const raw = user.account_status ?? "active";
+  if (raw === "suspended") {
+    if (user.suspended_until) {
+      const untilMs = parseSqliteOrIsoMs(user.suspended_until);
+      if (Number.isFinite(untilMs) && untilMs <= nowMs) return "active";
+    }
+    return "suspended";
+  }
+  if (raw === "deactivated" || raw === "banned") return raw;
+  return "active";
+}
+
+/** Canonical SQL predicate matching active (non-deleted, non-blocked, non-suspended) buyer_users rows. */
+export function activeBuyerSqlCondition(alias = "b"): string {
+  const p = alias ? `${alias}.` : "";
+  return `${p}deleted_at IS NULL AND (COALESCE(${p}account_status,'active')='active' OR (${p}account_status='suspended' AND ${p}suspended_until IS NOT NULL AND julianday(${p}suspended_until)<=julianday('now')))`;
 }
 
 function asIso(ms: number): string {
@@ -108,6 +149,12 @@ function defaultNameFromEmail(email: string): string {
 
 function mapUserRow(row: Record<string, unknown> | null): BuyerUserRecord | null {
   if (!row) return null;
+  const rawStatus = String(row.account_status ?? "active");
+  const accountStatus: BuyerAccountStatus =
+    rawStatus === "suspended" || rawStatus === "deactivated" || rawStatus === "banned"
+      ? rawStatus
+      : "active";
+  const rawEpoch = Number(row.session_epoch ?? 1);
   return {
     id: String(row.id),
     email: String(row.email),
@@ -119,6 +166,12 @@ function mapUserRow(row: Record<string, unknown> | null): BuyerUserRecord | null
     pin_failed_attempts: Number(row.pin_failed_attempts ?? 0),
     pin_locked_until: row.pin_locked_until == null ? null : String(row.pin_locked_until),
     notif_prefs_json: String(row.notif_prefs_json ?? '{"orders":true,"topup":true,"affiliate":true}'),
+    account_status: accountStatus,
+    suspended_until: row.suspended_until == null ? null : String(row.suspended_until),
+    status_reason: row.status_reason == null ? null : String(row.status_reason),
+    status_updated_at: row.status_updated_at == null ? null : String(row.status_updated_at),
+    admin_notes: row.admin_notes == null ? null : String(row.admin_notes),
+    session_epoch: Number.isSafeInteger(rawEpoch) && rawEpoch >= 1 ? rawEpoch : 1,
     deleted_at: row.deleted_at == null ? null : String(row.deleted_at),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -137,7 +190,7 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         `SELECT bu.id, bu.referral_code, wa.telegram_user_id AS ref_tg_id
          FROM buyer_users bu
          LEFT JOIN wallet_accounts wa ON wa.buyer_id = bu.id
-         WHERE bu.referral_code = ? AND bu.deleted_at IS NULL`,
+         WHERE bu.referral_code = ? AND ${activeBuyerSqlCondition("bu")}`,
         candidateCode,
       );
       if (!referrer) return null;
@@ -156,8 +209,10 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
       await db.execRun(
         `INSERT INTO buyer_users
          (id,email,name,whatsapp,referral_code,referred_by_code,pin_hash,
-          pin_failed_attempts,pin_locked_until,notif_prefs_json,deleted_at,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          pin_failed_attempts,pin_locked_until,notif_prefs_json,
+          account_status,suspended_until,status_reason,status_updated_at,admin_notes,session_epoch,
+          deleted_at,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         user.id,
         user.email,
         user.name,
@@ -168,6 +223,12 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         user.pin_failed_attempts,
         user.pin_locked_until,
         user.notif_prefs_json,
+        user.account_status,
+        user.suspended_until,
+        user.status_reason,
+        user.status_updated_at,
+        user.admin_notes,
+        user.session_epoch,
         user.deleted_at,
         user.created_at,
         user.updated_at,
@@ -285,7 +346,11 @@ function createDevMemoryBackend(): AccountBackend {
     },
     async resolveValidReferrerCode(candidateCode, newUserId) {
       for (const existing of getDevState().users.values()) {
-        if (existing.referral_code === candidateCode && !existing.deleted_at && existing.id !== newUserId) {
+        if (
+          existing.referral_code === candidateCode &&
+          resolveEffectiveBuyerStatus(existing) === "active" &&
+          existing.id !== newUserId
+        ) {
           return existing.referral_code;
         }
       }
@@ -391,6 +456,12 @@ export class BuyerProfileStore {
         pin_failed_attempts: 0,
         pin_locked_until: null,
         notif_prefs_json: JSON.stringify({ orders: true, topup: true, affiliate: true }),
+        account_status: "active",
+        suspended_until: null,
+        status_reason: null,
+        status_updated_at: null,
+        admin_notes: null,
+        session_epoch: 1,
         deleted_at: null,
         created_at: nowIso,
         updated_at: nowIso,

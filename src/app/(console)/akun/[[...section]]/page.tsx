@@ -16,6 +16,7 @@ type Props = {
 const SECTION_TITLES: Record<ConsoleSectionKey, { id: string; en: string }> = {
   overview: { id: "Overview", en: "Overview" },
   pesanan: { id: "Pesanan Saya", en: "My orders" },
+  "pedia-hub": { id: "Pedia Hub & AI", en: "Pedia Hub & AI" },
   saldo: { id: "Saldo & Mutasi", en: "Balances & activity" },
   topup: { id: "Top Up Saldo Belanja", en: "Top up shopping balance" },
   affiliate: { id: "Affiliate", en: "Affiliate" },

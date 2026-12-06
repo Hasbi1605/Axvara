@@ -11,6 +11,9 @@ export type AccountUser = {
   hasPassword: boolean;
   hasPin: boolean;
   totpEnabled: boolean;
+  accountStatus?: "active" | "suspended";
+  suspendedUntil?: string | null;
+  statusReason?: string | null;
   imageUrl?: string;
   createdAt?: string;
   notifPrefs: BuyerNotifPrefs;
@@ -38,7 +41,7 @@ export type AuthAdapter = {
     challengeToken?: string,
   ) => Promise<AuthResult>;
   claimOrder: (code: string, accessCode?: string) => Promise<
-    | { kind: "ok"; code: string; alreadyClaimed?: boolean }
+    | { kind: "ok"; code: string; alreadyClaimed?: boolean; autoRefundedAmount?: number }
     | { kind: "error"; status: number; message: string }
   >;
   deleteAccount: (confirmEmail: string, pin?: string) => Promise<
@@ -183,6 +186,9 @@ export const accountAdapter: AuthAdapter = {
         kind: "ok",
         code: typeof data?.code === "string" ? data.code : code,
         alreadyClaimed: Boolean(data?.alreadyClaimed),
+        ...(typeof data?.autoRefundedAmount === "number" && data.autoRefundedAmount > 0
+          ? { autoRefundedAmount: data.autoRefundedAmount }
+          : {}),
       };
     } catch {
       return { kind: "error", status: 503, message: "Layanan tidak tersedia saat ini." };

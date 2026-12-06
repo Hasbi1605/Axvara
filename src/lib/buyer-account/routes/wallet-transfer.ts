@@ -8,7 +8,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   pickBuyerCopy,
-  requireClerkBuyerId,
+  requireActiveClerkBuyerId,
   resetBuyerAuthAttempt,
 } from "@/lib/buyer-account/http";
 import { walletPostingStatements } from "@/lib/wallet";
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyerId(req);
+  const auth = await requireActiveClerkBuyerId(req);
   if (!auth.ok) return auth.response;
   if (!auth.db.d1) return jsonNoStore({ error: "wallet_unavailable" }, 503);
 

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { guardBuyerAccountApi, jsonNoStore, requireClerkBuyerId } from "@/lib/buyer-account/http";
+import { guardBuyerAccountApi, jsonNoStore, requireActiveClerkBuyerId } from "@/lib/buyer-account/http";
 import { readJsonBody } from "@/lib/http-body";
 import { authorizeWalletLink, previewWalletLink } from "@/lib/wallet/link";
 import { walletBotUrl } from "@/lib/wallet/bot-url";
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
   try {
-    const auth = await requireClerkBuyerId(req);
+    const auth = await requireActiveClerkBuyerId(req);
     if (!auth.ok) return auth.response;
     if (auth.authSource !== "clerk") return jsonNoStore({ error: "unauthorized" }, 401);
     const body = await readJsonBody(req, 1024);

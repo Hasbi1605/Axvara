@@ -16,6 +16,11 @@ export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const resyncSchema = z.object({ action: z.literal("resync"), supplier: z.enum(PEDIA_PROVIDERS) });
+const autoSyncSchema = z.object({
+  action: z.literal("auto_sync"),
+  cursor: z.coerce.number().int().min(0).optional().default(0),
+  limit: z.coerce.number().int().min(1).max(250).optional().default(150),
+});
 const serviceSchema = z.object({
   service: z.coerce.number().int().positive().safe(), name: z.string().min(1).max(300),
   type: z.string().min(1).max(60), category: z.string().max(200),
@@ -105,6 +110,27 @@ export async function POST(request: NextRequest) {
   if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const body = await readJsonBody(request, 2_000);
   if (!body.ok) return body.response;
+
+  const autoParsed = autoSyncSchema.safeParse(body.data);
+  if (autoParsed.success) {
+    try {
+      const db = createDatabaseAccess();
+      const { materializeIndoSmmAutoCatalog } = await import("@/lib/pedia/indosmm-auto-catalog");
+      const syncRes = await materializeIndoSmmAutoCatalog(db, {
+        cursor: autoParsed.data.cursor,
+        limit: autoParsed.data.limit,
+      });
+      let health: { paused: number; reactivated: number; productsSynced: number } | undefined;
+      if (syncRes.done) {
+        const { reconcilePediaAutoTierHealth } = await import("@/lib/pedia/service-stats");
+        health = await reconcilePediaAutoTierHealth(db);
+      }
+      return NextResponse.json({ ...syncRes, ...(health ? { health } : {}) });
+    } catch {
+      return NextResponse.json({ error: "auto_sync_failed" }, { status: 500 });
+    }
+  }
+
   const parsed = resyncSchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: "invalid_action" }, { status: 400 });
   const supplier = parsed.data.supplier;

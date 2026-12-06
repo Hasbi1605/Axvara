@@ -2,9 +2,11 @@
 // Full checkout contact in x-order-contact is required before any details or wake.
 // Tanpa data supplier mentah. Refill eligibility dihitung server.
 import { NextRequest, NextResponse } from "next/server";
+import { getOptionalClerkBuyerId } from "@/lib/buyer-account/http";
 import { createDatabaseAccess, type DatabaseAccess } from "@/lib/db-access";
 import { buyerOrderAccessMatches, requiresOrderAccessCode, newOrderAccessFailure } from "@/lib/order-access";
 import { checkRateLimit, clientIp } from "@/lib/rateLimit";
+import { isPediaOrderOwnedByBuyer } from "@/lib/pedia/cancel-action";
 import { readPediaServiceCopy } from "@/lib/pedia/service-copy";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { pediaApiLocale, pick } from "@/lib/pedia/api-locale";
@@ -36,7 +38,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const locale = pediaApiLocale(request);
   if (!checkRateLimit(request, "pedia:status")) return NextResponse.json({ error: pick(locale, "Terlalu sering, coba lagi sebentar.", "Too many requests, try again shortly.") }, { status: 429, headers: { "Retry-After": "60", "Cache-Control": "private, no-store" } });
   const contact = request.headers.get("x-order-access-code") || request.headers.get("x-order-contact") || "";
-  if (!contact && !request.headers.get("x-buyer-access-session")) return NextResponse.json({ error: "contact_required" }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+  const hasStatusSession = Boolean(request.headers.get("x-buyer-access-session"));
+  const clerkBuyerId = await getOptionalClerkBuyerId(request).catch(() => null);
+  if (!contact && !hasStatusSession && !clerkBuyerId) return NextResponse.json({ error: "contact_required" }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
   const { code } = await params;
   const clean = String(code || "").trim().toUpperCase();
   if (!/^AXP-\d{8}-[A-Z0-9]{8}$/.test(clean)) {
@@ -44,11 +48,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
   const db = createDatabaseAccess();
   const order = await db.queryFirst(`SELECT * FROM orders WHERE code=?`, clean).catch(() => null);
-  if (order) {
+  const ownerAuthenticated = Boolean(order && clerkBuyerId && (await isPediaOrderOwnedByBuyer(db, order, clerkBuyerId)));
+  if (order && !ownerAuthenticated) {
+    if (!contact && !hasStatusSession) {
+      return NextResponse.json({ error: "contact_required" }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+    }
     const failure = await newOrderAccessFailure(request, order, contact, { allowStatusSession: true });
     if (failure) return failure;
   }
-  if (!order || (!requiresOrderAccessCode(order) && !(await buyerOrderAccessMatches(contact, order)))) return NextResponse.json({ error: pick(locale, "Pesanan tidak ditemukan atau kode akses tidak cocok.", "Order not found or the access code does not match.") }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+  if (!order || (!ownerAuthenticated && !requiresOrderAccessCode(order) && !(await buyerOrderAccessMatches(contact, order)))) return NextResponse.json({ error: pick(locale, "Pesanan tidak ditemukan atau kode akses tidak cocok.", "Order not found or the access code does not match.") }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (order.status === "pending") {
     const payment = await db.queryFirst("SELECT provider,status,requested_amount FROM payment_transactions WHERE order_code=?",clean);
     const wake = new URL(request.url).searchParams.get("wake") === "1";
@@ -123,7 +131,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     `SELECT i.*, p.name AS product_name, p.slug AS product_slug,
             p.platform AS product_platform,
             t.tier AS tier_name, t.label_note, t.refill_days,
-            t.eta_start, t.eta_finish, COALESCE(s.api_refill,0) AS api_refill
+            t.eta_start, t.eta_finish, COALESCE(s.api_refill,0) AS api_refill,
+            COALESCE(s.api_cancel,0) AS api_cancel
        FROM pedia_order_items i
        JOIN pedia_products p ON p.id=i.product_id
        JOIN pedia_tiers t ON t.id=i.tier_id
@@ -173,6 +182,28 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const refill = pediaRefillState(item, snap, Number(item.api_refill) === 1);
   const refillDays = refill.days;
   const refillEligible = refill.eligible;
+  const cancelStatus = item.cancel_status != null ? String(item.cancel_status) : null;
+  let cancelMode: "pending" | "queued" | "supplier" | null = null;
+  let cancelEligible = false;
+  if (String(order.status) === "pending") {
+    cancelMode = "pending";
+    cancelEligible = true;
+  } else if (ownerAuthenticated && String(order.status) === "lunas" && String(order.payment_status) === "paid") {
+    const st = String(item.status ?? "");
+    const hasSid = Boolean(item.supplier_order_id);
+    if (st === "queued" && !hasSid) {
+      cancelMode = "queued";
+      cancelEligible = true;
+    } else if (
+      (st === "submitted" || st === "in_progress") &&
+      hasSid &&
+      Number(item.api_cancel) === 1 &&
+      !["requested", "submitted", "rejected", "completed"].includes(cancelStatus ?? "")
+    ) {
+      cancelMode = "supplier";
+      cancelEligible = true;
+    }
+  }
 
   return NextResponse.json({
     ok: true,
@@ -199,6 +230,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       refill_days: refillDays,
       refill_eligible: refillEligible,
       refill,
+      owner_authenticated: ownerAuthenticated,
+      cancel_status: cancelStatus,
+      cancel_eligible: cancelEligible,
+      cancel_mode: cancelMode,
       paid_at: order.paid_at != null ? String(order.paid_at) : null,
       buyer_canceled: order.status === "dibatalkan",
       notified_final: item.notified_final_at != null,

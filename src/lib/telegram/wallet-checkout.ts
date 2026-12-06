@@ -1,6 +1,7 @@
 import { execRun, getD1, isD1Mode, queryFirst, StockReservationError, WalletInsufficientFundsError } from "@/lib/db";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { activeBuyerSqlCondition } from "@/lib/buyer-account/store";
 import { checkoutSubjects, consumeCheckoutSlot } from "@/lib/checkout-guard";
 import { notifyPaymentMaintenance } from "@/lib/telegram/payment-maintenance";
 import { answerCallbackQuery, safeEditOrSend } from "@/lib/telegram/api";
@@ -62,7 +63,7 @@ export async function readLinkedTelegramBuyerWallet(
                   WHERE wallet_account_id=a.id AND wallet_kind='shopping'
                   ORDER BY id DESC LIMIT 1), 0) AS shopping
            FROM wallet_accounts a
-           JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+           JOIN buyer_users b ON b.id=a.buyer_id AND ${activeBuyerSqlCondition("b")}
           WHERE a.telegram_user_id=? AND a.buyer_id IS NOT NULL
           LIMIT 1`,
       )
@@ -130,7 +131,7 @@ async function hasDeactivatedLinkedAccount(telegramUserId: string): Promise<bool
       .prepare(
         `SELECT a.buyer_id, b.id AS active_buyer_id
            FROM wallet_accounts a
-           LEFT JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL
+           LEFT JOIN buyer_users b ON b.id=a.buyer_id AND ${activeBuyerSqlCondition("b")}
           WHERE a.telegram_user_id=?
           LIMIT 1`,
       )

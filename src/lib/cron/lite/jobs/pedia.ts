@@ -76,5 +76,23 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
       out.pedia_stats = "failed";
     }
   }
+  if (db.canSpend(5)) {
+    try {
+      const { reconcilePediaAutoTierHealth } = await import("@/lib/pedia/service-stats");
+      out.pedia_health = await reconcilePediaAutoTierHealth(db);
+    } catch (error) {
+      if (error instanceof QueryBudgetExceeded) throw error;
+      out.pedia_health = "failed";
+    }
+  }
+  if (process.env.PEDIA_AUTO_CATALOG_ENABLED !== "false" && db.canSpend(15)) {
+    try {
+      const { materializeIndoSmmAutoCatalog } = await import("@/lib/pedia/indosmm-auto-catalog");
+      out.pedia_auto_catalog = await materializeIndoSmmAutoCatalog(db, { limit: 15 });
+    } catch (error) {
+      if (error instanceof QueryBudgetExceeded) throw error;
+      out.pedia_auto_catalog = "failed";
+    }
+  }
   return out;
 }

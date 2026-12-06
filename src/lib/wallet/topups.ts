@@ -2,6 +2,7 @@ import { getD1 } from "@/lib/db/client";
 import type { DatabaseAccess } from "@/lib/db-access";
 import { generateOrderCode } from "@/lib/security";
 import { isBuyerAccountEnabled } from "@/lib/buyer-account/config";
+import { activeBuyerSqlCondition } from "@/lib/buyer-account/store";
 import { assertPaymentsAvailable } from "@/lib/payment-maintenance";
 import { createActiveQrisInvoice,isActiveQrisConfigured,QRIS_ORDER_WINDOW_MINUTES } from "@/lib/payments/qris";
 import { binancePayRecipientId, binancePayRecipientName, isBinancePayConfigured, isNowpaymentsConfigured } from "@/lib/payments/rails";
@@ -435,7 +436,7 @@ export async function getOrCreateWalletTopup(
   assertPaymentsAvailable();
   const parsedMethod = parseTopupMethod(method);
   if (!TOPUP_AMOUNTS.includes(amount) || !parsedMethod || !/^[a-f0-9]{16}$/.test(intent)) throw Error("wallet_invalid_topup");
-  const owner=await d1.prepare("SELECT a.id FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND b.deleted_at IS NULL WHERE a.telegram_user_id=?").bind(tg.id).first() as {id:string}|null;
+  const owner=await d1.prepare(`SELECT a.id FROM wallet_accounts a JOIN buyer_users b ON b.id=a.buyer_id AND ${activeBuyerSqlCondition("b")} WHERE a.telegram_user_id=?`).bind(tg.id).first() as {id:string}|null;
   if (!owner) throw Error("wallet_not_linked");
   await retireStaleTopups(d1, "telegram_user_id", tg.id);
   const existing=await currentBill(db,tg,intent);

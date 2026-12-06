@@ -1572,6 +1572,8 @@ CREATE TABLE IF NOT EXISTS pedia_order_items (
   refill_last_at TEXT,
   refill_supplier_id TEXT,
   refill_status TEXT,
+  cancel_status TEXT DEFAULT NULL,
+  cancel_last_at TEXT DEFAULT NULL,
   notified_paid_at TEXT,
   notified_final_at TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -2789,6 +2791,12 @@ CREATE TABLE IF NOT EXISTS buyer_users (
   pin_failed_attempts INTEGER NOT NULL DEFAULT 0,
   pin_locked_until TEXT,
   notif_prefs_json TEXT NOT NULL DEFAULT '{"orders":true,"topup":true,"affiliate":true}',
+  account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','suspended','deactivated','banned')),
+  suspended_until TEXT DEFAULT NULL,
+  status_reason TEXT DEFAULT NULL,
+  status_updated_at TEXT DEFAULT NULL,
+  admin_notes TEXT DEFAULT NULL,
+  session_epoch INTEGER NOT NULL DEFAULT 1,
   deleted_at TEXT DEFAULT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -2797,6 +2805,7 @@ CREATE TABLE IF NOT EXISTS buyer_users (
 CREATE INDEX IF NOT EXISTS idx_buyer_users_email ON buyer_users(email);
 CREATE INDEX IF NOT EXISTS idx_buyer_users_referral ON buyer_users(referral_code);
 CREATE INDEX IF NOT EXISTS idx_buyer_users_referred_by ON buyer_users(referred_by_code);
+CREATE INDEX IF NOT EXISTS idx_buyer_users_status ON buyer_users(account_status, created_at DESC);
 
 -- Durable buyer wallet. D1 is the sole balance source of truth.
 -- Buyer and Telegram identities are separate until an explicit link challenge
@@ -2817,6 +2826,7 @@ CREATE TABLE IF NOT EXISTS wallet_ledger (
   balance_after INTEGER NOT NULL CHECK (typeof(balance_after)='integer' AND balance_after BETWEEN 0 AND 9007199254740991),
   reason TEXT NOT NULL,
   reference TEXT,
+  note TEXT DEFAULT NULL,
   idempotency_key TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -2947,3 +2957,37 @@ CREATE TRIGGER IF NOT EXISTS wallet_skip_merch_fulfillment BEFORE INSERT ON fulf
 WHEN EXISTS (SELECT 1 FROM wallet_topups WHERE order_code=NEW.order_code) BEGIN
   SELECT RAISE(IGNORE);
 END;
+
+-- Migrasi 0188: Tiket bantuan Pedia otomatis hybrid + token MCP khusus member aktif.
+CREATE TABLE IF NOT EXISTS pedia_tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_code TEXT NOT NULL UNIQUE,
+  buyer_user_id TEXT NOT NULL REFERENCES buyer_users(id),
+  order_code TEXT DEFAULT NULL,
+  category TEXT NOT NULL CHECK (category IN ('refill','cancel','speed_up','other')),
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','forwarded','waiting_admin','answered','closed')),
+  forward_status TEXT NOT NULL DEFAULT 'pending' CHECK (forward_status IN ('pending','forwarded','fallback_admin','not_applicable')),
+  supplier_ticket_ref TEXT DEFAULT NULL,
+  admin_reply TEXT DEFAULT NULL,
+  replied_by TEXT DEFAULT NULL,
+  replied_at TEXT DEFAULT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pedia_tickets_buyer ON pedia_tickets(buyer_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pedia_tickets_status ON pedia_tickets(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pedia_tickets_order ON pedia_tickets(order_code);
+
+CREATE TABLE IF NOT EXISTS buyer_mcp_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  buyer_user_id TEXT NOT NULL REFERENCES buyer_users(id),
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  last_used_at TEXT DEFAULT NULL,
+  revoked_at TEXT DEFAULT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_buyer_mcp_tokens_buyer ON buyer_mcp_tokens(buyer_user_id, revoked_at, created_at DESC);

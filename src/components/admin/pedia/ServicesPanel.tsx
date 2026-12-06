@@ -11,6 +11,61 @@ import { Field, Panel, Feedback, DataTable, Pagination, HealthLine, usePanel, ty
 export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { catalog: Catalog; compare: boolean; onCompare: (compare: boolean) => void; onAssigned: (id: number) => Promise<void> }) {
   const [q, setQ] = useState(""), [search, setSearch] = useState(""), [platform, setPlatform] = useState(""), [page, setPage] = useState(1), [mapping, setMapping] = useState(""), [indonesia, setIndonesia] = useState(false), [refill, setRefill] = useState(false);
   const [selected, setSelected] = useState<number | null>(null), [productId, setProductId] = useState("");
+  const [autoSync, setAutoSync] = useState<{ running: boolean; processed: number; total: number; updated: number; paused: number; note: string | null }>({ running: false, processed: 0, total: 0, updated: 0, paused: 0, note: null });
+
+  async function runAutoCatalogSync() {
+    if (autoSync.running) return;
+    setAutoSync({ running: true, processed: 0, total: 0, updated: 0, paused: 0, note: "Memulai sinkronisasi katalog IndoSMM…" });
+    let cursor = 0;
+    let totalProcessed = 0;
+    let totalUpdated = 0;
+    let totalPaused = 0;
+    let totalServices = 0;
+    try {
+      for (let i = 0; i < 60; i++) {
+        const res = await fetch("/api/admin/pedia/services", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "auto_sync", cursor, limit: 150 }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { ok?: boolean; processed?: number; createdOrUpdated?: number; pausedHealth?: number; nextCursor?: number; done?: boolean; totalServices?: number; error?: string }
+          | null;
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || "auto_sync_failed");
+        }
+        totalProcessed += Number(data.processed ?? 0);
+        totalUpdated += Number(data.createdOrUpdated ?? 0);
+        totalPaused += Number(data.pausedHealth ?? 0);
+        totalServices = Number(data.totalServices ?? totalServices);
+        setAutoSync({
+          running: true,
+          processed: totalProcessed,
+          total: totalServices,
+          updated: totalUpdated,
+          paused: totalPaused,
+          note: `Memproses ${totalProcessed}${totalServices ? ` / ${totalServices}` : ""} layanan · ${totalUpdated} aktif/diperbarui…`,
+        });
+        if (data.done || !data.nextCursor || Number(data.processed ?? 0) === 0) break;
+        cursor = Number(data.nextCursor);
+      }
+      setAutoSync({
+        running: false,
+        processed: totalProcessed,
+        total: totalServices,
+        updated: totalUpdated,
+        paused: totalPaused,
+        note: `Selesai: ${totalProcessed} layanan diperiksa, ${totalUpdated} layanan Pedia tersinkron, ${totalPaused} layanan dijeda karena metrik kesehatan 7 hari.`,
+      });
+      await panel.load();
+    } catch {
+      setAutoSync((prev) => ({
+        ...prev,
+        running: false,
+        note: "Sinkronisasi berhenti sebelum selesai. Muat ulang dan coba lagi.",
+      }));
+    }
+  }
   useEffect(() => { if (q === search) return; const timer = setTimeout(() => { setSearch(q); setPage(1); }, 300); return () => clearTimeout(timer); }, [q, search]);
   const params = new URLSearchParams({ q: search, platform, supplier: "indosmm", compatible: "0", mapping, page: String(page), indonesia: indonesia ? "1" : "0", garansi: refill ? "1" : "0" });
   const panel = usePanel<{ rows: Row[]; total: number; diff: Record<string, string> }>(`/api/admin/pedia/services?${params}`, { rows: [], total: 0, diff: {} });
@@ -21,10 +76,16 @@ export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { cat
     return products.length ? <div className="flex flex-wrap gap-x-2">{products.map(p => <Button key={p.id} variant="link" size="sm" className="h-auto px-0 text-left text-xs" onClick={() => void onAssigned(p.id)}>{p.name}</Button>)}</div> : <span>{String(r.used_in || "Belum dipakai")}</span>;
   };
   return <Panel title="Layanan IndoSMM" description="Pilih layanan untuk produk atau bandingkan kandidat sesuai kebutuhan.">
-    <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Tampilan layanan">
-      <Button variant={!compare ? "secondary" : "outline"} size="sm" aria-pressed={!compare} onClick={() => onCompare(false)}>Semua layanan</Button>
-      <Button variant={compare ? "secondary" : "outline"} size="sm" aria-pressed={compare} onClick={() => onCompare(true)}>Bandingkan per kebutuhan</Button>
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Tampilan layanan">
+      <div className="flex flex-wrap gap-2">
+        <Button variant={!compare ? "secondary" : "outline"} size="sm" aria-pressed={!compare} onClick={() => onCompare(false)}>Semua layanan</Button>
+        <Button variant={compare ? "secondary" : "outline"} size="sm" aria-pressed={compare} onClick={() => onCompare(true)}>Bandingkan per kebutuhan</Button>
+      </div>
+      <Button variant="outline" size="sm" disabled={autoSync.running || panel.busy} onClick={() => void runAutoCatalogSync()}>
+        {autoSync.running ? `Menyinkronkan (${autoSync.processed})…` : "Sinkronkan Semua Layanan"}
+      </Button>
     </div>
+    {autoSync.note && <p role="status" className="mb-3 rounded-md border border-admin-border bg-admin-bg px-3 py-2 text-xs text-admin-muted">{autoSync.note}</p>}
     {compare ? <PediaCurationPanel products={catalog.products} onCreated={onAssigned} /> : <>
       <Feedback panel={panel} />
       <div className="flex flex-wrap items-end gap-3">

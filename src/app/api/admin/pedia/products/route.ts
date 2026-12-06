@@ -10,7 +10,7 @@ import { requireAdmin } from "@/lib/auth";
 import { readJsonBody } from "@/lib/http-body";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { computePediaPrice } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { PEDIA_SEED_PRODUCTS } from "@/lib/pedia/seed";
 import { isPediaProvider, PEDIA_PROVIDERS } from "@/lib/pedia/proxy";
 import { isPediaSaleProvider, PEDIA_SALE_PROVIDER, PEDIA_SALE_RETIRED, isPediaPremiumToolCandidate } from "@/lib/pedia/sales-policy";
@@ -94,7 +94,7 @@ function priceTier(tier: Record<string, unknown>, product: Record<string, unknow
     .filter((qty) => limits && qty % limits.step === 0 && qty >= limits.min && qty <= limits.max)
     .map((quantity) => [quantity, computePediaPrice({
       quantity, supplierRatePer1k: rate, markupPct: Number(tier.markup_pct),
-      minProfitRp: Number(tier.min_profit_rp), minOrderRp: pediaMinOrderRp(),
+      minProfitRp: Number(tier.min_profit_rp), minOrderRp: pediaEffectiveMinOrderRp(tier),
     })]));
   return { rate, prices };
 }

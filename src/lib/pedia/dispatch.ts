@@ -416,7 +416,12 @@ async function pollOne(
 
   if (status === "completed") {
     await db.execRun(
-      `UPDATE pedia_order_items SET status='completed', completed_at=COALESCE(completed_at,datetime('now')), lease_until=NULL, updated_at=datetime('now')
+      `UPDATE pedia_order_items
+          SET status='completed',
+              completed_at=COALESCE(completed_at,datetime('now')),
+              cancel_status=CASE WHEN cancel_status IN ('requested','submitted','needs_check') THEN 'rejected' ELSE cancel_status END,
+              lease_until=NULL,
+              updated_at=datetime('now')
         WHERE order_code=?`,
       item.order_code,
     ).catch(() => null);

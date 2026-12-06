@@ -65,7 +65,15 @@ export function isBalanceRow(r: Row) { return r.can_quick_retry === true || isPe
 export const BALANCE_LABEL = "Tertahan: saldo IndoSMM habis";
 export const BALANCE_HINT = "Supplier menolak karena saldo kurang; belum ada order di IndoSMM. Otomatis dicoba ulang tiap 10 menit, atau klik Coba lagi setelah top up.";
 export function adminStatusLabel(status: string, lastError?: unknown) { return isPediaBalanceBlocked({ status, last_error: lastError }) || (status === "needs_check" && isPediaBalanceRejection(lastError)) ? BALANCE_LABEL : STATUS[status] ?? "Status tidak dikenal"; }
-export function needsAction(r: Row) { return r.status === "needs_check" || isBalanceRow(r) || r.followup_state === "open" || ["manual_requested", "needs_check", "requested"].includes(String(r.refill_status)); }
+export function needsAction(r: Row) {
+  return (
+    r.status === "needs_check" ||
+    isBalanceRow(r) ||
+    r.followup_state === "open" ||
+    ["manual_requested", "needs_check", "requested"].includes(String(r.refill_status)) ||
+    ["needs_check", "requested"].includes(String(r.cancel_status))
+  );
+}
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
   const data = await res.json().catch(() => null);

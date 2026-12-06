@@ -91,6 +91,15 @@ export async function POST(request: NextRequest) {
           `${prefix}_last_change_at`,
         );
       }
+      if (process.env.PEDIA_AUTO_CATALOG_ENABLED !== "false" && services.length > 0) {
+        const { materializeIndoSmmAutoCatalog } = await import("@/lib/pedia/indosmm-auto-catalog");
+        await materializeIndoSmmAutoCatalog(db, {
+          serviceIds: (services as Array<{ service_id?: unknown }>)
+            .map((s) => Number(s?.service_id))
+            .filter((n) => Number.isSafeInteger(n) && n > 0),
+          limit: 50,
+        }).catch(() => null);
+      }
     } catch { /* penanda best-effort */ }
     return NextResponse.json({
       ok: true, upserted: result.upserted, missing: result.markedMissing,

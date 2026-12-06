@@ -13,14 +13,31 @@ import { readJsonBody } from "@/lib/http-body";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { callPediaProxy, isPediaProvider } from "@/lib/pedia/proxy";
 import { canResubmit, isBalanceRetry } from "../../_shared";
+import { closePediaTicket, replyPediaTicket, retryForwardPediaTicket } from "@/lib/pedia/tickets";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const schema = z.object({
-  action: z.enum(["mark_submitted", "resubmit", "cancel_manual", "cancel_credit", "mark_handled", "check_balance", "refill_resolve"]),
+  action: z.enum([
+    "mark_submitted",
+    "resubmit",
+    "cancel_manual",
+    "cancel_credit",
+    "mark_handled",
+    "check_balance",
+    "refill_resolve",
+    "supplier_cancel",
+    "cancel_resolve",
+    "ticket_reply",
+    "ticket_close",
+    "ticket_retry_forward",
+  ]),
   refill_outcome: z.enum(["completed", "rejected"]).optional(),
+  cancel_outcome: z.enum(["completed", "rejected"]).optional(),
   note: z.string().trim().min(10).max(1000).optional(),
+  reply: z.string().trim().min(2).max(1500).optional(),
+  close: z.boolean().optional(),
   supplier_order_id: z.string().trim().max(60).optional(),
   confirm: z.literal(true).optional(),
   checked_supplier: z.literal(true).optional(),
@@ -31,17 +48,42 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const admin = await requireAdmin(request);
   if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { code } = await params;
-  const body = await readJsonBody(request, 4_000);
+  const body = await readJsonBody(request, 8_000);
   if (!body.ok) return body.response;
   const parsed = schema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: "invalid_action" }, { status: 400 });
   if (parsed.data.action === "cancel_credit") return NextResponse.json({ error: "credits_retired", message: "Penerbitan kredit dihentikan. Gunakan tindak lanjut manual." }, { status: 410 });
   const db = createDatabaseAccess();
   try {
+  const { action } = parsed.data;
+  if (action === "ticket_reply") {
+    const res = await replyPediaTicket(db, {
+      ticketCode: code,
+      adminEmail: admin.email,
+      reply: parsed.data.reply ?? "",
+      close: parsed.data.close === true,
+    });
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    return NextResponse.json({ ok: true, status: res.status });
+  }
+  if (action === "ticket_close") {
+    const res = await closePediaTicket(db, {
+      ticketCode: code,
+      adminEmail: admin.email,
+      note: parsed.data.reply,
+    });
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    return NextResponse.json({ ok: true });
+  }
+  if (action === "ticket_retry_forward") {
+    const res = await retryForwardPediaTicket(db, code);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    return NextResponse.json({ ok: true, supplier_ticket_ref: res.supplierTicketRef });
+  }
+
   const item = await db.queryFirst(`SELECT * FROM pedia_order_items WHERE order_code=?`, code);
   if (!item) return NextResponse.json({ error: "not_found" }, { status: 404 });
   if (!isPediaProvider(item.supplier)) return NextResponse.json({ error: "invalid_provider" }, { status: 400 });
-  const { action } = parsed.data;
 
   if (action === "check_balance") {
     const res = await callPediaProxy<{ balance?: unknown; currency?: unknown }>(item.supplier, "balance", {}, 15_000);
@@ -64,6 +106,40 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const changed = await db.execRun(`UPDATE pedia_order_items SET refill_status=?, updated_at=datetime('now')
       WHERE order_code=? AND refill_status IN ('manual_requested','needs_check','requested')`, parsed.data.refill_outcome, code);
     return NextResponse.json({ ok: changed.changes === 1 }, { status: changed.changes === 1 ? 200 : 409 });
+  }
+
+  if (action === "supplier_cancel") {
+    if (parsed.data.confirm !== true) return NextResponse.json({ error: "confirm_required" }, { status: 400 });
+    const { executePediaOrderCancel } = await import("@/lib/pedia/cancel-action");
+    const res = await executePediaOrderCancel(db, code, "id", { actor: "admin" });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.reason, message: res.error }, { status: res.status });
+    }
+    return NextResponse.json({
+      ok: true,
+      mode: res.mode,
+      status: res.status,
+      refundedAmount: res.refundedAmount,
+      message: res.message,
+    });
+  }
+
+  if (action === "cancel_resolve") {
+    if (!parsed.data.cancel_outcome || parsed.data.confirm !== true) return NextResponse.json({ error: "outcome_and_confirm_required" }, { status: 400 });
+    if (!["needs_check", "requested", "submitted"].includes(String(item.cancel_status ?? ""))) {
+      return NextResponse.json({ ok: false }, { status: 409 });
+    }
+    if (parsed.data.cancel_outcome === "rejected") {
+      const changed = await db.execRun(
+        `UPDATE pedia_order_items SET cancel_status='rejected', updated_at=datetime('now')
+          WHERE order_code=? AND cancel_status IN ('needs_check','requested','submitted')`,
+        code,
+      );
+      return NextResponse.json({ ok: changed.changes === 1 }, { status: changed.changes === 1 ? 200 : 409 });
+    }
+    const { finishWithFollowup } = await import("@/lib/pedia/followup");
+    const won = await finishWithFollowup(db, code, "canceled", "admin_resolved_supplier_cancel");
+    return NextResponse.json({ ok: won }, { status: won ? 200 : 409 });
   }
 
   const balanceCase = isBalanceRetry(item);

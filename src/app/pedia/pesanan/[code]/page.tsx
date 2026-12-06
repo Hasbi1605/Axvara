@@ -39,6 +39,10 @@ type Status = {
   eta_start: string | null; eta_finish: string | null; refill_days: number;
   refill_eligible: boolean;
   refill?: Partial<PediaRefillState> | null;
+  owner_authenticated?: boolean;
+  cancel_status?: string | null;
+  cancel_eligible?: boolean;
+  cancel_mode?: "pending" | "queued" | "supplier" | null;
   buyer_canceled?: boolean;
   qris: { payable_amount: number; unique_code?: number | null; image_url: string; expires_at: string; status: string } | null;
   /** Fase B: rail non-QRIS (view kanonis Market). */
@@ -131,6 +135,7 @@ export default function PediaOrderStatusPage() {
   const [cancelContact, setCancelContact] = useState("");
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const refillDialogRef = useRef<HTMLDivElement>(null);
   const refillInputRef = useRef<HTMLInputElement>(null);
   const cancelDialogRef = useRef<HTMLDivElement>(null);
@@ -159,34 +164,43 @@ export default function PediaOrderStatusPage() {
   // Harga tampil mengikuti preferensi Market (USD hanya tampilan; tagihan tetap QRIS/IDR).
   const display = useDisplayPrices([data?.qris ? Number(data.qris.payable_amount) : 0].filter((value) => Number.isFinite(value) && value > 0));
   const money = (value: number) => (display.currency === "USD" ? display.text(value) : formatRupiah(value));
-  const cancelOrder = async () => {
+  const cancelOrder = async (memberDirect = false) => {
     const contact = cancelContact.trim();
     if (cancelBusy) return;
-    if (!isValidOrderContact(contact)) { setCancelError(t.statusCancelInvalidContact); return; }
-    setCancelBusy(true); setCancelError(null);
+    if (!memberDirect && !data?.owner_authenticated && !isValidOrderContact(contact)) {
+      setCancelError(t.statusCancelInvalidContact);
+      return;
+    }
+    setCancelBusy(true); setCancelError(null); setCancelMsg(null);
     try {
       const res = await fetch(`/api/pedia/orders/${encodeURIComponent(code ?? "")}/cancel`, {
-        method: "POST", headers: { "content-type": "application/json", ...orderAccessHeaders(code) },
-        body: JSON.stringify({ contact }), cache: "no-store",
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", ...orderAccessHeaders(code) },
+        body: JSON.stringify(contact ? { contact } : {}),
+        cache: "no-store",
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || t.statusCancelFailed);
       setConfirmingCancel(false); setCancelContact("");
-      void load();
+      if (d.message) setCancelMsg(String(d.message));
+      void load(true);
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : t.statusCancelFailed);
     } finally {
       setCancelBusy(false);
     }
   };
-  const refill = async () => {
+  const refill = async (memberDirect = false) => {
     const contact = refillContact.trim();
-    if (!contact || refillBusy) return;
+    if ((!memberDirect && !contact) || refillBusy) return;
     setRefillBusy(true);
     try {
       const res = await fetch(`/api/pedia/orders/${encodeURIComponent(code ?? "")}/refill`, {
-        method: "POST", headers: { "content-type": "application/json", ...orderAccessHeaders(code) },
-        body: JSON.stringify({ contact }),
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", ...orderAccessHeaders(code) },
+        body: JSON.stringify(contact ? { contact } : {}),
       });
       const d = await res.json();
       setRefillMsg(d.message ?? d.error ?? "");
@@ -440,6 +454,51 @@ export default function PediaOrderStatusPage() {
               {t.statusNeedsCheck}
             </div>
           )}
+          {paid && data.cancel_status && data.cancel_status !== "completed" && (
+            <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs leading-5 text-white/75">
+              {data.cancel_status === "submitted" || data.cancel_status === "requested"
+                ? (locale === "en" ? "Cancellation request forwarded and awaiting confirmation. Confirmed cancellations refund automatically to Shopping Balance." : "Permintaan pembatalan telah diteruskan dan menunggu konfirmasi sistem layanan. Jika disetujui, dana kembali otomatis ke Saldo Belanja.")
+                : data.cancel_status === "needs_check"
+                  ? (locale === "en" ? "Cancellation status is being verified by admin." : "Status pembatalan sedang diperiksa lebih lanjut oleh admin.")
+                  : data.cancel_status === "rejected"
+                    ? (locale === "en" ? "Cancellation was declined because processing already started." : "Permintaan pembatalan ditolak karena pesanan sudah mulai berjalan.")
+                    : null}
+            </div>
+          )}
+          {paid && data.owner_authenticated && (data.cancel_eligible || cancelMsg || cancelError) && (
+            <section className="ax-glass-card mt-4 rounded-2xl p-4 text-left">
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-white/50">
+                {locale === "en" ? "Cancel Order" : "Pembatalan Pesanan"}
+              </p>
+              {data.cancel_eligible && !confirmingCancel && (
+                <button
+                  type="button"
+                  disabled={cancelBusy}
+                  onClick={() => { setConfirmingCancel(true); setCancelError(null); }}
+                  className="mt-3 min-h-10 w-full rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-sm font-semibold text-red-200 transition hover:bg-red-500/20 disabled:opacity-50"
+                >
+                  {data.cancel_mode === "queued"
+                    ? (locale === "en" ? "Cancel & Refund to Balance" : "Batalkan & Refund ke Saldo Belanja")
+                    : t.statusCancelOrder}
+                </button>
+              )}
+              {data.cancel_eligible && confirmingCancel && (
+                <div className="mt-3 space-y-2.5 rounded-xl border border-red-400/25 bg-red-500/[0.06] p-3">
+                  <p className="text-xs leading-5 text-white/80">
+                    {data.cancel_mode === "queued"
+                      ? (locale === "en" ? `Cancel order ${data.code} before processing and return funds directly to your Shopping Balance?` : `Batalkan pesanan ${data.code} sebelum diproses dan kembalikan dana ke Saldo Belanja?`)
+                      : (locale === "en" ? `Send cancellation request for order ${data.code}? If approved, funds return automatically to your Shopping Balance.` : `Kirim permintaan pembatalan untuk pesanan ${data.code}? Jika disetujui sistem layanan, dana kembali otomatis ke Saldo Belanja.`)}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" disabled={cancelBusy} onClick={() => setConfirmingCancel(false)} className="h-9 rounded-lg border border-white/15 text-xs font-semibold text-white/75 disabled:opacity-50">{t.statusCancelBack}</button>
+                    <button type="button" disabled={cancelBusy} onClick={() => void cancelOrder(true)} className="h-9 rounded-lg bg-red-500 text-xs font-bold text-white hover:bg-red-400 disabled:opacity-50">{cancelBusy ? t.statusCanceling : t.statusCancelYes}</button>
+                  </div>
+                </div>
+              )}
+              {cancelError && <p role="alert" className="mt-2 text-xs text-red-300">{cancelError}</p>}
+              {cancelMsg && <p role="status" className="mt-2 text-xs text-emerald-300">{cancelMsg}</p>}
+            </section>
+          )}
         </div>
         {paid && copyBlocks.length > 0 && <div className="mt-3 space-y-2 text-left">{copyBlocks.map(([label, text]) => <MobileCollapsible key={label} title={label}><p className="whitespace-pre-line break-words text-[13px] leading-6 text-white/70">{text}</p></MobileCollapsible>)}</div>}
           {paid && data.refill_days > 0 && (() => {
@@ -459,9 +518,9 @@ export default function PediaOrderStatusPage() {
               <p className="mt-2 text-sm font-semibold text-white">{refillLabel(data.refill_days)} <span className="font-normal text-white/70">· {note}</span></p>
               <p className="mt-1 text-xs leading-5 text-white/55">{refillPromise(data.refill_days, undefined, locale)}{r?.mode === "manual" ? ` ${t.refillModeManual}` : r?.mode === "api" ? ` ${t.refillModeAuto}` : ""}</p>
               {statusText && reason !== "in_progress" && <p className="mt-1 text-xs text-white/55">{fill(t.statusRefillLast, { label: statusText })}</p>}
-              {!refillOpen && reason !== "expired" && reason !== "in_progress" && <button type="button" onClick={() => setRefillOpen(true)} disabled={!data.refill_eligible} className="mt-3 min-h-11 w-full rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 text-sm font-bold text-[#00E5FF] transition hover:bg-[#00E5FF]/20 disabled:cursor-not-allowed disabled:opacity-45">{t.statusRefillOpen}</button>}
+              {!refillOpen && reason !== "expired" && reason !== "in_progress" && <button type="button" onClick={() => { if (data.owner_authenticated) { void refill(true); } else { setRefillOpen(true); } }} disabled={!data.refill_eligible || refillBusy} className="mt-3 min-h-11 w-full rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 text-sm font-bold text-[#00E5FF] transition hover:bg-[#00E5FF]/20 disabled:cursor-not-allowed disabled:opacity-45">{refillBusy ? t.statusRefillSending : t.statusRefillOpen}</button>}
               {reason === "no_supplier_order" && <a href={`${SITE.webUrl}/wa?pesan=${encodeURIComponent(fill(t.statusHelpRefill, { code: data.code }))}`} className="mt-2 inline-flex min-h-11 items-center font-semibold text-[#00E5FF] underline underline-offset-4">{t.statusRefillAskAdmin}</a>}
-              {data.refill_eligible && refillOpen && (
+              {!data.owner_authenticated && data.refill_eligible && refillOpen && (
                 <div ref={refillDialogRef} tabIndex={-1} className="mt-3 rounded-[14px] border border-white/12 bg-white/[0.04] p-4" role="dialog" aria-modal="true" aria-label={t.statusRefillVerify}>
                   <label htmlFor="refill-contact" className="text-xs font-medium text-white/60">{t.statusRefillContact}</label>
                   <input
@@ -496,12 +555,16 @@ export default function PediaOrderStatusPage() {
               <div ref={cancelDialogRef} tabIndex={-1} className="rounded-2xl border border-red-400/20 bg-red-500/[0.06] p-4" role="dialog" aria-modal="true" aria-label={t.statusCancelDialog}>
                 <p className="text-sm font-semibold text-red-200">{fill(t.statusCancelConfirmTitle, { code: data.code })}</p>
                 <p className="mt-1 text-xs leading-5 text-white/55">{t.statusCancelConfirmNote}</p>
-                <label htmlFor="cancel-contact" className="mt-3 block text-xs font-medium text-white/60">{t.statusRefillContact}</label>
-                <input ref={cancelInputRef} id="cancel-contact" value={cancelContact} onChange={(e) => setCancelContact(e.target.value)} placeholder={t.statusRefillContactPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-4 text-base text-white placeholder:text-white/55 focus:border-red-400/40 focus:outline-none md:text-sm" />
+                {!data.owner_authenticated && (
+                  <>
+                    <label htmlFor="cancel-contact" className="mt-3 block text-xs font-medium text-white/60">{t.statusRefillContact}</label>
+                    <input ref={cancelInputRef} id="cancel-contact" value={cancelContact} onChange={(e) => setCancelContact(e.target.value)} placeholder={t.statusRefillContactPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-white/[0.06] px-4 text-base text-white placeholder:text-white/55 focus:border-red-400/40 focus:outline-none md:text-sm" />
+                  </>
+                )}
                 {cancelError && <p role="alert" className="mt-2 text-xs text-red-300">{cancelError}</p>}
                 <div className="mt-3 grid grid-cols-2 gap-2.5">
                   <button type="button" onClick={() => { setConfirmingCancel(false); setCancelError(null); }} disabled={cancelBusy} className="flex h-10 items-center justify-center rounded-xl border border-white/10 px-3 text-sm font-semibold text-white/60 transition hover:bg-white/5 disabled:opacity-50">{t.statusCancelBack}</button>
-                  <button type="button" onClick={() => void cancelOrder()} disabled={cancelBusy} className="flex h-10 items-center justify-center gap-2 rounded-xl bg-red-500 px-3 text-sm font-bold text-white transition hover:bg-red-400 disabled:opacity-50">{cancelBusy && <InlineSpinner />}{cancelBusy ? t.statusCanceling : t.statusCancelYes}</button>
+                  <button type="button" onClick={() => void cancelOrder(Boolean(data.owner_authenticated))} disabled={cancelBusy} className="flex h-10 items-center justify-center gap-2 rounded-xl bg-red-500 px-3 text-sm font-bold text-white transition hover:bg-red-400 disabled:opacity-50">{cancelBusy && <InlineSpinner />}{cancelBusy ? t.statusCanceling : t.statusCancelYes}</button>
                 </div>
               </div>
             )}

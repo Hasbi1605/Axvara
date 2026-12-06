@@ -18,6 +18,7 @@ export type BuyerBridgePayload = {
   email: string;
   iat: number;
   exp: number;
+  ep?: number;
   imageUrl?: string;
 };
 
@@ -108,18 +109,24 @@ export async function signBuyerBridgeToken(params: {
   uid: string;
   email: string;
   imageUrl?: string;
+  epoch?: number;
   nowMs?: number;
 }): Promise<string | null> {
   const secret = getBridgeSecret();
   if (!secret || !params.uid) return null;
   const iat = Math.floor((params.nowMs ?? Date.now()) / 1000);
   const exp = iat + BUYER_BRIDGE_MAX_AGE_SEC;
+  const ep =
+    typeof params.epoch === "number" && Number.isSafeInteger(params.epoch) && params.epoch >= 1
+      ? params.epoch
+      : undefined;
   const payload: BuyerBridgePayload = {
     v: 1,
     uid: params.uid,
     email: params.email.trim().toLowerCase(),
     iat,
     exp,
+    ...(ep !== undefined ? { ep } : {}),
     ...(params.imageUrl && params.imageUrl.length <= 300 ? { imageUrl: params.imageUrl } : {}),
   };
   const payloadB64 = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
@@ -172,6 +179,9 @@ export async function verifyBuyerBridgeCookie(
       email: parsed.email,
       iat: parsed.iat,
       exp: parsed.exp,
+      ...(typeof parsed.ep === "number" && Number.isSafeInteger(parsed.ep) && parsed.ep >= 1
+        ? { ep: parsed.ep }
+        : {}),
       ...(typeof parsed.imageUrl === "string" && parsed.imageUrl.length <= 300
         ? { imageUrl: parsed.imageUrl }
         : {}),
@@ -187,6 +197,7 @@ export async function appendBuyerBridgeCookies(
     uid: string;
     email: string;
     imageUrl?: string;
+    epoch?: number;
     host: string | null;
     isSecure: boolean;
     nowMs?: number;
@@ -196,6 +207,7 @@ export async function appendBuyerBridgeCookies(
     uid: params.uid,
     email: params.email,
     imageUrl: params.imageUrl,
+    epoch: params.epoch,
     nowMs: params.nowMs,
   });
   if (!token) return false;

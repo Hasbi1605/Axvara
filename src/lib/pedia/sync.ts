@@ -20,7 +20,7 @@ import { pediaBounds } from "./bounds";
 import { pediaServiceTypeFor } from "@/lib/pedia/custom-comments";
 import type { DatabaseAccess } from "@/lib/db-access";
 import { computePediaPrice, passesMarginGuard } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { isPediaProvider, type PediaProvider } from "@/lib/pedia/proxy";
 
 export type PediaDiffService = {
@@ -158,12 +158,11 @@ export async function applyPediaDiff(
     );
     tiers.push(...chunkRows);
   }
-  const minOrderRp = pediaMinOrderRp();
-
   for (const t of tiers) {
     const tierId = Number(t.id);
     const liveRate = Number(t.live_rate);
     const present = Number(t.live_present ?? 0);
+    const isAutoTier = String(t.managed ?? "curated") === "auto";
     // Layanan hilang dari daftar → nonaktif + notif (PD-33).
     if (!Number.isFinite(liveRate) || liveRate <= 0 || present !== 1 || t.live_type !== pediaServiceTypeFor(t.input_kind)) {
       if (Number(t.is_active) === 1) {
@@ -173,20 +172,14 @@ export async function applyPediaDiff(
           tierId,
         );
         out.tiersAutoDisabled.push({ tierId, reason: "service_missing" });
-        await notifyAdminPediaDisabled(
-          `🚫 <b>Produk Pedia dinonaktifkan otomatis</b> — layanan supplier #${t.supplier_service_id} hilang dari daftar.`,
-        );
+        if (!isAutoTier) {
+          await notifyAdminPediaDisabled(
+            `🚫 <b>Produk Pedia dinonaktifkan otomatis</b> — layanan supplier #${t.supplier_service_id} hilang dari daftar.`,
+          );
+        }
       }
       continue;
     }
-    // Hitung ulang harga paket dari rate terkini (§7.2). PENTING (PD-32):
-    // guard margin dicek memakai harga TERSIMPAN (sebelum tulis ulang) vs
-    // modal pada rate BARU — markup memberi headroom untuk kenaikan kecil
-    // (harga ikut naik otomatis), tetapi kenaikan besar yang menghabiskan
-    // margin → nonaktif + notif agar admin yang memutuskan (naikkan harga
-    // manual / ganti layanan), bukan harga melonjak diam-diam ke pembeli.
-    // Mengecek SESUDAH tulis ulang tidak ada gunanya: rumus max() selalu
-    // menutup min_profit dari harga yang baru dihitung.
     const prod = await db.queryFirst(
       `SELECT packages_json, step FROM pedia_products WHERE id=?`, Number(t.product_id),
     );
@@ -197,6 +190,7 @@ export async function applyPediaDiff(
       if (v && typeof v === "object") prevPrices = v as Record<string, number>;
     } catch { prevPrices = {}; }
     const limits = pediaBounds({ min_qty: t.live_min, max_qty: t.live_max }, t, Number(prod?.step));
+    const tierMinOrderRp = pediaEffectiveMinOrderRp(t);
     const prices: Record<string, number> = {};
     for (const qty of packages) {
       if (!Number.isSafeInteger(qty) || !limits || qty < limits.min || qty > limits.max || qty % limits.step !== 0) continue;
@@ -205,33 +199,47 @@ export async function applyPediaDiff(
         quantity: qty,
         markupPct: Number(t.markup_pct) || 0,
         minProfitRp: Number(t.min_profit_rp) || 0,
-        minOrderRp,
+        minOrderRp: tierMinOrderRp,
       });
     }
-    // Guard margin PD-32 (diperkuat H-18): periksa SEMUA paket berharga lama
-    // (paket besar sering hanya punya bantalan markup_pct tanpa bantalan lantai
-    // minOrderRp/minProfitRp). Bila ada satu pun paket yang melanggar min_profit
-    // di rate baru → nonaktifkan + notif. Pulih hanya manual oleh admin. Tanpa
-    // harga tersimpan (sinkron pertama) guard dilewati — belum ada harga yang
-    // dijanjikan ke pembeli.
-    const pricedPackages = packages.filter((qty) => Number(prevPrices[String(qty)]) > 0);
-    const minProfit = Number(t.min_profit_rp) || 0;
-    const breachedMargin = pricedPackages.some((qty) => !passesMarginGuard({
-      supplierRatePer1k: liveRate,
-      quantity: qty,
-      sellPrice: Number(prevPrices[String(qty)]) || 0,
-      minProfitRp: minProfit,
-    }));
-    if (breachedMargin && Number(t.is_active) === 1) {
-      await db.execRun(
-        `UPDATE pedia_tiers SET is_active=0, auto_disabled_reason='margin',
-           updated_at=datetime('now') WHERE id=? AND is_active=1`,
-        tierId,
-      );
-      out.tiersAutoDisabled.push({ tierId, reason: "margin" });
-      await notifyAdminPediaDisabled(
-        `🚫 <b>Produk Pedia dinonaktifkan otomatis</b> — margin habis (tier #${tierId}, rate naik).`,
-      );
+    // Tier `auto` mengikuti formula A2 dinamis naik/turun tanpa mengunci margin,
+    // serta pulih otomatis bila sebelumnya nonaktif karena `service_missing`.
+    if (isAutoTier) {
+      if (Number(t.is_active) === 0 && String(t.auto_disabled_reason ?? "") === "service_missing") {
+        await db.execRun(
+          `UPDATE pedia_tiers
+              SET is_active=1, auto_disabled_reason=NULL, updated_at=datetime('now')
+            WHERE id=? AND managed='auto' AND auto_disabled_reason='service_missing'
+              AND NOT EXISTS (
+                SELECT 1 FROM pedia_service_stats st
+                 WHERE st.supplier=pedia_tiers.supplier AND st.service_id=pedia_tiers.supplier_service_id
+                   AND st.orders_7d>=3 AND (COALESCE(st.cancel_rate,0)>=40 OR (st.ai_score IS NOT NULL AND st.ai_score<55))
+              )`,
+          tierId,
+        );
+      }
+    } else {
+      // Guard margin PD-32 (diperkuat H-18): periksa SEMUA paket berharga lama
+      // pada tier kurasi manusia sebelum tulis harga baru.
+      const pricedPackages = packages.filter((qty) => Number(prevPrices[String(qty)]) > 0);
+      const minProfit = Number(t.min_profit_rp) || 0;
+      const breachedMargin = pricedPackages.some((qty) => !passesMarginGuard({
+        supplierRatePer1k: liveRate,
+        quantity: qty,
+        sellPrice: Number(prevPrices[String(qty)]) || 0,
+        minProfitRp: minProfit,
+      }));
+      if (breachedMargin && Number(t.is_active) === 1) {
+        await db.execRun(
+          `UPDATE pedia_tiers SET is_active=0, auto_disabled_reason='margin',
+             updated_at=datetime('now') WHERE id=? AND is_active=1`,
+          tierId,
+        );
+        out.tiersAutoDisabled.push({ tierId, reason: "margin" });
+        await notifyAdminPediaDisabled(
+          `🚫 <b>Produk Pedia dinonaktifkan otomatis</b> — margin habis (tier #${tierId}, rate naik).`,
+        );
+      }
     }
     // Disable must commit first: replay after a failed disable must still
     // compare against the old promised prices, not freshly increased ones.

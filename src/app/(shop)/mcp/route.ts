@@ -1,6 +1,12 @@
 import { NextRequest } from "next/server";
 import { requireAgent } from "@/lib/agent-auth";
 import { readJsonBody } from "@/lib/http-body";
+import {
+  authenticateBuyerMcpRequest,
+  BUYER_MCP_TOKEN_PREFIX,
+  executeMemberMcpTool,
+  MEMBER_MCP_TOOLS,
+} from "@/lib/pedia/member-mcp";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -225,8 +231,71 @@ export async function GET() {
   });
 }
 
+async function handleMemberMcpPost(request: NextRequest) {
+  const auth = await authenticateBuyerMcpRequest(request);
+  if (!auth.ok) {
+    return Response.json(
+      { error: auth.error },
+      {
+        status: auth.status,
+        headers: {
+          ...responseHeaders,
+          ...(auth.status === 429 ? { "Retry-After": "60" } : {}),
+        },
+      },
+    );
+  }
+  const bounded = await readJsonBody(request, 64_000);
+  if (!bounded.ok) {
+    if (bounded.response.status === 413) {
+      return Response.json({ error: "Payload too large" }, { status: 413, headers: responseHeaders });
+    }
+    return rpcFailure(null, "Invalid JSON-RPC request", -32700);
+  }
+  const rpc = (bounded.data && typeof bounded.data === "object" && !Array.isArray(bounded.data)
+    ? bounded.data
+    : null) as RpcRequest | null;
+  if (
+    !rpc?.method ||
+    typeof rpc.method !== "string" ||
+    (rpc.id !== undefined && rpc.id !== null && typeof rpc.id !== "string" && typeof rpc.id !== "number") ||
+    (rpc.params !== undefined && (!rpc.params || typeof rpc.params !== "object" || Array.isArray(rpc.params)))
+  ) {
+    return rpcFailure(null, "Invalid JSON-RPC request", -32600);
+  }
+
+  if (rpc.method === "initialize") {
+    const requested = String(rpc.params?.protocolVersion ?? "");
+    const protocolVersion = ["2025-06-18", "2025-03-26"].includes(requested) ? requested : "2025-06-18";
+    return rpcResult(rpc.id, {
+      protocolVersion,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "axvara-member-pedia", version: "1.0.0" },
+    });
+  }
+  if (rpc.method === "notifications/initialized") return new Response(null, { status: 202, headers: responseHeaders });
+  if (rpc.method === "tools/list") return rpcResult(rpc.id, { tools: MEMBER_MCP_TOOLS });
+  if (rpc.method !== "tools/call" || !rpc.params?.name) return rpcFailure(rpc.id, "Unknown method", -32601);
+
+  try {
+    const res = await executeMemberMcpTool(auth.db, auth.buyerId, rpc.params.name, rpc.params.arguments ?? {});
+    return rpcResult(rpc.id, {
+      content: [{ type: "text", text: JSON.stringify(res.data) }],
+      isError: !res.ok,
+    });
+  } catch (error) {
+    return rpcResult(rpc.id, {
+      content: [{ type: "text", text: error instanceof Error ? error.message : "Member MCP tool gagal" }],
+      isError: true,
+    });
+  }
+}
+
 export async function POST(request: NextRequest) {
   const bearer = request.headers.get("authorization");
+  if (bearer?.startsWith(`Bearer ${BUYER_MCP_TOKEN_PREFIX}`)) {
+    return handleMemberMcpPost(request);
+  }
   const auth = await requireAgent(request);
   if ("error" in auth || !bearer?.startsWith("Bearer ")) {
     const status = "error" in auth ? auth.status : 401;

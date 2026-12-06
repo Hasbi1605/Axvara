@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import * as NextNavigation from "next/navigation";
 import ConsoleOverviewView from "@/components/console/views/ConsoleOverviewView";
 import ConsoleOrdersView from "@/components/console/views/ConsoleOrdersView";
+import ConsolePediaHubView from "@/components/console/views/ConsolePediaHubView";
 import ConsoleAffiliateView from "@/components/console/views/ConsoleAffiliateView";
 import ConsoleSettingsView from "@/components/console/views/ConsoleSettingsView";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
@@ -14,6 +15,7 @@ import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 export type ConsoleSectionKey =
   | "overview"
   | "pesanan"
+  | "pedia-hub"
   | "saldo"
   | "topup"
   | "affiliate"
@@ -23,6 +25,7 @@ export type ConsoleSectionKey =
 
 const VALID_SECTIONS = new Set<ConsoleSectionKey>([
   "pesanan",
+  "pedia-hub",
   "saldo",
   "topup",
   "affiliate",
@@ -108,6 +111,9 @@ export default function ConsoleSectionSwitch({
   switch (activeSection) {
     case "pesanan":
       view = <ConsoleOrdersView />;
+      break;
+    case "pedia-hub":
+      view = <ConsolePediaHubView />;
       break;
     case "saldo":
       view = <BuyerWalletPanel key="saldo" botUrl={botUrl} />;

@@ -7,14 +7,22 @@ import { refillStatusLabel } from "@/lib/pedia/refill-policy";
 import { Badge, Button, Checkbox, Input, Label, Textarea } from "@/components/admin/ui";
 import { OrderAccessAdmin } from "../OrderAccessAdmin";
 import { OrderWalletRefundDialog } from "../OrderWalletRefundDialog";
+import type { AdminPediaTicketRow } from "@/lib/pedia/tickets";
 import { Field, Feedback, BALANCE_HINT, adminStatusLabel, isBalanceRow, needsAction, type Row, type PanelState } from "./shared";
 
+const TICKET_CAT_LABEL: Record<string, string> = {
+  refill: "Refill",
+  cancel: "Cancel",
+  speed_up: "Percepatan",
+  other: "Umum",
+};
+
 /**
- * Tab "Perlu tindakan": HANYA pesanan Pedia yang memerlukan tindakan admin,
+ * Tab "Perlu tindakan": HANYA pesanan & tiket Pedia yang memerlukan tindakan admin,
  * dengan seluruh guard aksi yang sudah ada. Riwayat lengkap ada di Pesanan
  * utama (Jenis = Pedia) — tautan di toolbar menuju ke sana.
  */
-export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
+export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[]; tickets?: AdminPediaTicketRow[] }> }) {
   const [copied, setCopied] = useState("");
   const [walletRefundCode, setWalletRefundCode] = useState<string | null>(null);
   const [action, setAction] = useState<{ code: string; action: string; sid?: string; quick?: boolean } | null>(null);
@@ -22,8 +30,12 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
   // sudah tidak lagi memerlukan tindakan.
   useEffect(() => { if (action && !panel.loading && !panel.data.rows.some(r => String(r.order_code) === action.code && needsAction(r))) setAction(null); }, [action, panel.loading, panel.data.rows]);
   const attention = panel.data.rows.filter(needsAction);
+  const tickets = panel.data.tickets ?? [];
+  const totalAttention = attention.length + tickets.length;
   const path = (r: Row) => `/api/admin/pedia/orders/${encodeURIComponent(String(r.order_code))}`;
   const write = (r: Row, body: Row, message: string) => panel.write(path(r), body, message, "POST");
+  const writeTicket = (ticketCode: string, body: Row, message: string) =>
+    panel.write(`/api/admin/pedia/orders/${encodeURIComponent(ticketCode)}`, body, message, "POST");
   async function copy(r: Row) {
     try { await navigator.clipboard.writeText(String(r.target_normalized ?? "")); setCopied(String(r.order_code)); }
     catch { panel.setError("Target belum tersalin. Salin teks dari detail pesanan."); }
@@ -59,6 +71,7 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
             <p className="break-all">ID order supplier: {r.supplier_order_id ? String(r.supplier_order_id) : "Belum dibuat di supplier"}</p>
             {r.last_error ? <p className="break-all text-admin-danger">Kendala: {String(r.last_error)}</p> : null}
             {r.refill_status != null && <p>Refill: {refillStatusLabel(r.refill_status)} · {formatWibDateTime(String(r.refill_last_at ?? "")) ?? "-"}{r.refill_supplier_id ? ` · ID refill ${String(r.refill_supplier_id)}` : ""}</p>}
+            {r.cancel_status != null && <p>Cancel API: {String(r.cancel_status)} · {formatWibDateTime(String(r.cancel_last_at ?? "")) ?? "-"}</p>}
             {r.followup_state === "handled" && <p className="whitespace-pre-wrap">Selesai ditangani: {String(r.followup_note)} · {String(r.handled_by)} · {formatWibDateTime(String(r.handled_at))}</p>}
             <OrderAccessAdmin code={code} />
           </div>
@@ -78,6 +91,16 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
             <Button size="sm" variant="outline" disabled={panel.busy} onClick={() => void write(r, { action: "refill_resolve", refill_outcome: "completed", confirm: true }, "Refill ditandai selesai.")}>Refill selesai</Button>
             <Button size="sm" variant="outline" className="text-admin-danger" disabled={panel.busy} onClick={() => void write(r, { action: "refill_resolve", refill_outcome: "rejected", confirm: true }, "Refill ditandai ditolak.")}>Ditolak supplier</Button>
           </div>
+        </div>}
+        {["needs_check", "requested"].includes(String(r.cancel_status)) && <div className="space-y-2">
+          <p className="text-admin-warning">Hasil permintaan cancel belum pasti. Periksa Order ID {r.supplier_order_id ? String(r.supplier_order_id) : ""} di IndoSMM, lalu tandai hasilnya.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={panel.busy} onClick={() => void write(r, { action: "cancel_resolve", cancel_outcome: "completed", confirm: true }, "Pembatalan diselesaikan & pengembalian saldo dipicu.")}>Cancel berhasil (Refund Saldo)</Button>
+            <Button size="sm" variant="outline" className="text-admin-danger" disabled={panel.busy} onClick={() => void write(r, { action: "cancel_resolve", cancel_outcome: "rejected", confirm: true }, "Pembatalan ditandai ditolak.")}>Cancel ditolak supplier</Button>
+          </div>
+        </div>}
+        {(r.status === "submitted" || r.status === "in_progress") && Boolean(r.supplier_order_id) && Number(r.api_cancel) === 1 && !["requested", "submitted", "completed"].includes(String(r.cancel_status ?? "")) && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" className="text-admin-danger" disabled={panel.busy} onClick={() => setAction({ code, action: "supplier_cancel" })}>Ajukan cancel ke supplier</Button>
         </div>}
         {isBalanceRow(r) && <div className="space-y-2">
           <p className="text-admin-warning">{BALANCE_HINT}</p>
@@ -119,21 +142,107 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[] }> }) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         {/* D6: saat panel masih memuat, jangan tampilkan "(0)" yang menyesatkan. */}
-        <p className="text-sm font-medium text-admin-fg">{panel.loading ? "Perlu tindakan · memuat…" : `Perlu tindakan (${attention.length})`}</p>
+        <p className="text-sm font-medium text-admin-fg">{panel.loading ? "Perlu tindakan · memuat…" : `Perlu tindakan (${totalAttention})`}</p>
         <p className="mt-0.5 text-xs text-admin-muted">Hanya pesanan yang menunggu admin. Riwayat lengkap ada di <a className="underline underline-offset-2 hover:text-admin-fg" href="/admin?section=orders&kind=pedia">Pesanan</a>.</p>
       </div>
       <Button variant="outline" size="sm" disabled={panel.loading} onClick={() => void panel.load()}>Muat ulang</Button>
     </div>
+    {!panel.loading && !panel.error && tickets.length > 0 && (
+      <section aria-label="Tiket bantuan member" className="overflow-hidden rounded-xl border border-admin-border">
+        <div className="border-b border-admin-border bg-admin-bg/60 px-4 py-2.5 text-xs font-semibold text-admin-fg">
+          Tiket bantuan member ({tickets.length})
+        </div>
+        {tickets.map((t) => (
+          <div key={t.ticket_code} className="space-y-3 border-b border-admin-border p-4 text-xs last:border-b-0">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-admin-fg">
+                  {t.ticket_code} · {TICKET_CAT_LABEL[t.category] ?? t.category}
+                  {t.order_code ? ` · ${t.order_code}` : ""}
+                </p>
+                <p className="mt-0.5 text-admin-muted">
+                  Member: {t.buyer_name || t.buyer_email || t.buyer_user_id} · {formatWibDateTime(t.created_at) ?? "-"}
+                </p>
+              </div>
+              <Badge variant={t.forward_status === "forwarded" ? "success" : "warning"}>
+                {t.forward_status === "forwarded" ? "Diteruskan ke IndoSMM" : "Menunggu proses admin"}
+              </Badge>
+            </div>
+            <div className="rounded-md bg-admin-bg/70 p-3">
+              <p className="font-medium text-admin-fg">{t.subject}</p>
+              <p className="mt-1 whitespace-pre-wrap text-admin-muted">{t.message}</p>
+              {t.supplier_order_id && (
+                <p className="mt-2 text-[11px] text-admin-muted">
+                  ID order supplier: {t.supplier_order_id}
+                  {t.supplier_ticket_ref ? ` · Ref tiket: ${t.supplier_ticket_ref}` : ""}
+                </p>
+              )}
+            </div>
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                const reply = String(fd.get("reply") ?? "").trim();
+                if (reply.length < 2) return;
+                void writeTicket(
+                  t.ticket_code,
+                  { action: "ticket_reply", reply, close: fd.get("close") === "1" },
+                  "Balasan tiket dikirim.",
+                );
+              }}
+            >
+              <Field label="Balasan untuk member">
+                <Textarea name="reply" required minLength={2} maxLength={1500} rows={2} placeholder="Tulis jawaban atau tindak lanjut untuk member…" />
+              </Field>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-admin-muted">
+                  <input type="checkbox" name="close" value="1" defaultChecked className="rounded border-admin-border" />
+                  Tutup tiket sekalian
+                </label>
+                <div className="ml-auto flex flex-wrap gap-2">
+                  {t.forward_status === "fallback_admin" && t.supplier_order_id && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={panel.busy}
+                      onClick={() =>
+                        void writeTicket(t.ticket_code, { action: "ticket_retry_forward" }, "Tiket berhasil diteruskan ke IndoSMM.")
+                      }
+                    >
+                      Teruskan ke IndoSMM
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={panel.busy}
+                    onClick={() => void writeTicket(t.ticket_code, { action: "ticket_close" }, "Tiket ditutup.")}
+                  >
+                    Tutup
+                  </Button>
+                  <Button type="submit" size="sm" disabled={panel.busy}>
+                    Kirim balasan
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        ))}
+      </section>
+    )}
     {!panel.loading && !panel.error && (attention.length
       ? <div className="overflow-hidden rounded-xl border border-admin-border">{attention.map(order)}</div>
-      : <p className="rounded-xl border border-admin-border p-8 text-center text-sm text-admin-muted">Tidak ada pesanan yang perlu tindakan.</p>)}
+      : tickets.length === 0 ? <p className="rounded-xl border border-admin-border p-8 text-center text-sm text-admin-muted">Tidak ada pesanan yang perlu tindakan.</p> : null)}
     {action && <form aria-label="Verifikasi tindakan pesanan" className="space-y-3 rounded-xl border border-admin-warning/40 bg-admin-warning/5 p-4" onSubmit={e => {
       e.preventDefault(); const f = new FormData(e.currentTarget);
       if (action.action === "resubmit" && !action.quick && (!f.has("checked_supplier") || !f.has("accept_charge"))) return;
       void panel.write(`/api/admin/pedia/orders/${encodeURIComponent(action.code)}`, { action: action.action, supplier_order_id: action.sid, confirm: true, ...(action.action === "resubmit" && !action.quick ? { checked_supplier: true, accept_charge: true } : {}) }, "Tindakan pesanan tersimpan.", "POST").then(result => { if (result) setAction(null); });
     }}>
       <p className="break-all font-semibold text-admin-fg">Konfirmasi {action.code}</p>
-      <p className="text-sm text-admin-muted">{action.action === "resubmit" && action.quick ? "Kirim ulang ke IndoSMM sekarang. Percobaan yang ditolak karena saldo tidak dihitung." : action.action === "resubmit" ? "Periksa dashboard supplier. Jangan kirim ulang pesanan yang sudah dibuat." : action.action === "cancel_manual" ? "Pesanan dibatalkan. Penyelesaian dengan pembeli dilakukan manual di luar website." : `Tandai pesanan telah dibuat dengan ID ${action.sid}.`}</p>
+      <p className="text-sm text-admin-muted">{action.action === "resubmit" && action.quick ? "Kirim ulang ke IndoSMM sekarang. Percobaan yang ditolak karena saldo tidak dihitung." : action.action === "resubmit" ? "Periksa dashboard supplier. Jangan kirim ulang pesanan yang sudah dibuat." : action.action === "cancel_manual" ? "Pesanan dibatalkan. Penyelesaian dengan pembeli dilakukan manual di luar website." : action.action === "supplier_cancel" ? "Teruskan permintaan pembatalan ke IndoSMM sekarang? Jika berhasil dibatalkan supplier, dana akan dikembalikan." : `Tandai pesanan telah dibuat dengan ID ${action.sid}.`}</p>
       {action.action === "resubmit" && !action.quick && <>
         <div className="flex items-start gap-2">
           <Checkbox id={`checked-${action.code}`} name="checked_supplier" required />

@@ -1,5 +1,11 @@
 # Aturan agent — Admin Access, hardening OWASP, checkout anti-abuse
 
+## Tata kelola status member & isolasi token MCP member (`0187`–`0188`) — 6 Desember 2026 (lokal → rilis via CI)
+
+- **Penegakan status member & `session_epoch` (`src/lib/buyer-account/{store,http,session-bridge}.ts`, `src/app/api/admin/members/route.ts`):** seluruh mutasi member, Cookie Bridge subdomain, Checkout Wallet Telegram, dan MCP member memverifikasi `resolveEffectiveBuyerStatus` + `session_epoch`. Akun `suspended` hanya mendapat akses baca (`403 account_suspended` pada mutasi); `deactivated` / `banned` ditolak total (`403`) dan disinkronkan ke Clerk (`banUser` + cabut sesi).
+- **Isolasi Custom MCP Member (`Bearer axv_mcp_...`) vs Agent Token Editorial (`agent_tokens`):** `src/app/(shop)/mcp/route.ts` dan `mcp-worker/src/index.ts` merutekan `Bearer axv_mcp_` ke `authenticateBuyerMcpRequest` (`buyer_mcp_tokens`, hash SHA-256, brute-force guard `member_mcp_auth`, maks 5 token aktif/member, 8 tool Pedia/Wallet white-label saja), tanpa pernah jatuh ke `requireAgent` atau membuka tool editorial/admin (`create_article_draft`, `/api/agent/*`). Token `axv_mcp_` hanya boleh aktif bagi `buyer_users` berstatus efektif `active` (tamu `401`, ditangguhkan/diblokir `403`).
+- **Body cap mutasi baru (`readJsonBody`):** `POST/DELETE /api/account/mcp-tokens` (`4 KB`/`2 KB`), `POST /api/account/pedia-tickets` (`8 KB`), `POST /api/admin/members` (`8 KB`), `POST /api/admin/pedia/orders/[code]` (`8 KB` termasuk aksi `ticket_*`), dan branch member `/mcp` (`64 KB`, proxy worker `8 MiB`).
+
 ## S: password admin upgrade-on-login + body cap admin mutation — 21 November 2026 (lokal, audit AU-B1-1/B1-3)
 
 - **Upgrade-on-login (AU-B1-1).** Hash admin legacy tetap SHA-256 satu putaran

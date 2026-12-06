@@ -41,6 +41,30 @@ export function parsePediaStats(payload: unknown): { analyzedAt: string; rows: [
   return rows.length ? { analyzedAt: data.analyzedAt.slice(0, 40), rows } : null;
 }
 
+/** Layanan dianggap rusak/berisiko tinggi (A1): orders_7d>=3 & (cancel>=40% atau AI<55). */
+export function isDegradedPediaStat(
+  s: { orders_7d?: unknown; cancel_rate?: unknown; ai_score?: unknown } | null | undefined,
+): boolean {
+  if (!s) return false;
+  const orders = Number(s.orders_7d ?? 0);
+  if (!Number.isFinite(orders) || orders < 3) return false;
+  const cancelRate = s.cancel_rate != null ? Number(s.cancel_rate) : 0;
+  const aiScore = s.ai_score != null ? Number(s.ai_score) : null;
+  return (Number.isFinite(cancelRate) && cancelRate >= 40) || (aiScore !== null && Number.isFinite(aiScore) && aiScore < 55);
+}
+
+/** Histeresis pemulihan: aman diaktifkan lagi bila order <3 atau cancel<25% & AI>=65. */
+export function isRecoveredPediaStat(
+  s: { orders_7d?: unknown; cancel_rate?: unknown; ai_score?: unknown } | null | undefined,
+): boolean {
+  if (!s) return true;
+  const orders = Number(s.orders_7d ?? 0);
+  if (!Number.isFinite(orders) || orders < 3) return true;
+  const cancelOk = s.cancel_rate == null || Number(s.cancel_rate) < 25;
+  const aiOk = s.ai_score == null || Number(s.ai_score) >= 65;
+  return cancelOk && aiOk;
+}
+
 /** Segarkan statistik bila sudah lewat 1 jam. Mengembalikan jumlah layanan diperbarui, atau alasan dilewati. */
 export async function refreshPediaServiceStats(db: Db, fetcher: typeof fetchWithTimeout = fetchWithTimeout): Promise<number | "not_due" | "unavailable"> {
   const last = await db.queryFirst(`SELECT 1 AS due FROM store_settings WHERE key=? AND datetime(value) > datetime('now','-1 hour')`, KEY);
@@ -58,11 +82,69 @@ export async function refreshPediaServiceStats(db: Db, fetcher: typeof fetchWith
      SELECT 'indosmm', CAST(json_extract(j.value,'$[0]') AS INTEGER), json_extract(j.value,'$[1]'), json_extract(j.value,'$[2]'),
             json_extract(j.value,'$[3]'), json_extract(j.value,'$[4]'), json_extract(j.value,'$[5]'), 168, ?, datetime('now')
        FROM json_each(?) j
-      WHERE CAST(json_extract(j.value,'$[0]') AS INTEGER) IN (SELECT supplier_service_id FROM pedia_tiers WHERE supplier='indosmm')
+      WHERE CAST(json_extract(j.value,'$[0]') AS INTEGER) IN (
+        SELECT supplier_service_id FROM pedia_tiers WHERE supplier='indosmm'
+        UNION
+        SELECT service_id FROM pedia_supplier_services WHERE supplier='indosmm'
+      )
      ON CONFLICT(supplier,service_id) DO UPDATE SET orders_7d=excluded.orders_7d, success_rate=excluded.success_rate,
        cancel_rate=excluded.cancel_rate, refill_rate=excluded.refill_rate, ai_score=excluded.ai_score,
        period_hours=excluded.period_hours, analyzed_at=excluded.analyzed_at, updated_at=excluded.updated_at`,
     parsed.analyzedAt, JSON.stringify(parsed.rows),
   );
   return Number(result.changes) || 0;
+}
+
+/** Auto-pause layanan IndoSMM rusak & pulihkan kembali saat metrik 7 hari sehat (A1). */
+export async function reconcilePediaAutoTierHealth(
+  db: Db,
+): Promise<{ paused: number; reactivated: number; productsSynced: number }> {
+  const pausedRes = await db.execRun(
+    `UPDATE pedia_tiers
+        SET is_active=0, auto_disabled_reason='health_degraded', updated_at=datetime('now')
+      WHERE supplier='indosmm' AND is_active=1
+        AND EXISTS (
+          SELECT 1 FROM pedia_service_stats st
+           WHERE st.supplier=pedia_tiers.supplier AND st.service_id=pedia_tiers.supplier_service_id
+             AND st.orders_7d>=3
+             AND (COALESCE(st.cancel_rate, 0)>=40 OR (st.ai_score IS NOT NULL AND st.ai_score<55))
+        )`,
+  );
+  const reactivatedRes = await db.execRun(
+    `UPDATE pedia_tiers
+        SET is_active=1, auto_disabled_reason=NULL, updated_at=datetime('now')
+      WHERE supplier='indosmm' AND is_active=0 AND auto_disabled_reason='health_degraded'
+        AND EXISTS (
+          SELECT 1 FROM pedia_supplier_services s
+           WHERE s.supplier=pedia_tiers.supplier AND s.service_id=pedia_tiers.supplier_service_id
+             AND s.present=1 AND s.rate_idr_per_1k>0
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM pedia_service_stats st
+           WHERE st.supplier=pedia_tiers.supplier AND st.service_id=pedia_tiers.supplier_service_id
+             AND st.orders_7d>=3
+             AND (COALESCE(st.cancel_rate, 0)>=25 OR (st.ai_score IS NOT NULL AND st.ai_score<65))
+        )`,
+  );
+  const prodOnRes = await db.execRun(
+    `UPDATE pedia_products
+        SET is_active=1, updated_at=datetime('now')
+      WHERE managed='auto' AND is_active=0
+        AND EXISTS (SELECT 1 FROM pedia_tiers t WHERE t.product_id=pedia_products.id AND t.is_active=1)`,
+  );
+  const prodOffRes = await db.execRun(
+    `UPDATE pedia_products
+        SET is_active=0, updated_at=datetime('now')
+      WHERE managed='auto' AND is_active=1
+        AND NOT EXISTS (SELECT 1 FROM pedia_tiers t WHERE t.product_id=pedia_products.id AND t.is_active=1)`,
+  );
+
+  const paused = Number(pausedRes.changes ?? 0);
+  const reactivated = Number(reactivatedRes.changes ?? 0);
+  const productsSynced = Number(prodOnRes.changes ?? 0) + Number(prodOffRes.changes ?? 0);
+  if (paused > 0 || reactivated > 0 || productsSynced > 0) {
+    const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
+    await bumpCatalogRevision("pedia", db);
+  }
+  return { paused, reactivated, productsSynced };
 }

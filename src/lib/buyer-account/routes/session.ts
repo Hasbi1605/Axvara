@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
       uid: auth.user.id,
       email: publicUser.email,
       imageUrl: auth.clerkFlags.imageUrl,
+      epoch: auth.user.session_epoch,
       host: req.headers.get("host") || req.nextUrl.hostname,
       isSecure,
     });

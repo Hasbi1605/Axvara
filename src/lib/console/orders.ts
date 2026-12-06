@@ -3,6 +3,18 @@ import type { Locale } from "@/lib/i18n/locale";
 export type RealOrderStatus = "pending" | "lunas" | "kadaluarsa" | "dibatalkan";
 export type RealOrderKind = "apps" | "games" | "pedia";
 
+export type AccountOrderPediaMeta = {
+  itemStatus: string;
+  quantity: number;
+  remains: number | null;
+  refillEligible: boolean;
+  refillDays: number;
+  refillStatus: string | null;
+  cancelEligible: boolean;
+  cancelMode: "pending" | "queued" | "supplier" | null;
+  cancelStatus: string | null;
+};
+
 export type AccountOrderItem = {
   code: string;
   orderKind: RealOrderKind;
@@ -18,6 +30,8 @@ export type AccountOrderItem = {
   paidAt: string | null;
   expiresAt: string | null;
   trackingUrl: string;
+  refundedAmount?: number;
+  pedia?: AccountOrderPediaMeta;
 };
 
 export type DailySpendPoint = {

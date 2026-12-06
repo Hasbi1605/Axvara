@@ -7,6 +7,7 @@ import {
   guardBuyerAccountApi,
   jsonNoStore,
   pickBuyerCopy,
+  requireActiveClerkBuyerId,
   requireClerkBuyerId,
 } from "@/lib/buyer-account/http";
 import { isActiveQrisConfigured } from "@/lib/payments/qris";
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest) {
   const blocked = guardBuyerAccountApi(req, "account:security_write");
   if (blocked) return blocked;
 
-  const auth = await requireClerkBuyerId(req);
+  const auth = await requireActiveClerkBuyerId(req);
   if (!auth.ok) return auth.response;
 
   const body = await readJsonBody(req, 2_000);

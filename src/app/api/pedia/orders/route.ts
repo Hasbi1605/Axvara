@@ -21,7 +21,7 @@ import { verifyPediaQuoteToken } from "@/lib/pedia/quote";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { readJsonBody } from "@/lib/http-body";
 import { computePediaPrice, pediaMargin } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { generateOrderCode } from "@/lib/security";
 import { isPediaProvider } from "@/lib/pedia/proxy";
 import { deriveNameFromEmail } from "@/lib/utils";
@@ -147,7 +147,6 @@ export async function POST(req: NextRequest) {
   // Persisted retries above retain their original payable, including legacy
   // credits. An unreserved old quote cannot debit or redeem a credit now.
   if (quote.credit_used !== 0 || quote.credit_code_hash) return NextResponse.json({ error: "credits_retired", message: pick(locale, "Muat ulang harga. Kode kredit tidak lagi digunakan; kode lama ditangani admin.", "Reload the price. Credit codes are no longer used; old codes are handled by admin.") }, { status: 409 });
-  const minOrderRp = pediaMinOrderRp();
 
   // Hitung ulang dari DB (JANGAN percaya angka client/quote — pola orders):
   const product = await db.queryFirst(`SELECT * FROM pedia_products WHERE id=? AND is_active=1`, quote.product_id).catch(() => null);
@@ -155,6 +154,7 @@ export async function POST(req: NextRequest) {
   if (!product || !tier) {
     return NextResponse.json({ error: pick(locale, "Produk atau tingkat sudah tidak tersedia. Muat ulang katalog.", "The product or quality level is no longer available. Reload the catalog.") }, { status: 404 });
   }
+  const minOrderRp = pediaEffectiveMinOrderRp(tier);
   if (!isPediaProvider(tier.supplier) || tier.supplier !== quote.supplier || Number(tier.supplier_service_id) !== quote.supplier_service_id) {
     return NextResponse.json({ error: "service_changed", message: pick(locale, "Layanan berubah. Muat ulang checkout.", "The service changed. Reload checkout.") }, { status: 409 });
   }
