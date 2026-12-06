@@ -9,6 +9,7 @@ import type { ConsoleTheme, Locale } from "@/lib/i18n/locale";
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowUpRight,
   ChevronDown,
   Gamepad2,
   CirclePercent,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { safeBuyerRedirectPath } from "@/lib/buyer-account/config";
 import { isValidWaNumber } from "@/lib/order-contact";
+import { TG_BOT_HREF } from "@/lib/site";
 import { useBuyerAuth } from "./ClerkRuntimeContext";
 import { ToastProvider, useToast } from "@/components/ui/Toast";
 import {
@@ -38,7 +40,13 @@ import BrandMark, { PrismMark } from "./BrandMark";
 import { CxIcon } from "./CxIcon";
 import { cx, FieldError, useConsoleDialog } from "./ui";
 
-type NavItem = { href: string; label: string; icon: typeof LayoutGrid };
+type NavItem = {
+  href: string;
+  label: string;
+  icon?: typeof LayoutGrid;
+  logoSrc?: string;
+  external?: boolean;
+};
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV: NavGroup[] = [
@@ -72,6 +80,7 @@ const SHOP_NAV: NavGroup = {
     { href: "/", label: "Market", icon: ShoppingBag },
     { href: "/games", label: "Games", icon: Gamepad2 },
     { href: "/pedia", label: "Pedia", icon: TrendingUp },
+    { href: TG_BOT_HREF, label: "Order di Telegram", logoSrc: "/brand/telegram.svg", external: true },
   ],
 };
 
@@ -80,6 +89,7 @@ const EN_NAV: Record<string, string> = {
   "Saldo & Reward": "Wallet & rewards",
   "Akun": "Account",
   "Belanja": "Shop",
+  "Order di Telegram": "Order on Telegram",
   "Pesanan Saya": "My orders",
   "Saldo & Mutasi": "Balances & activity",
   "Hubungkan Telegram": "Link Telegram",
@@ -101,7 +111,7 @@ const TITLES: Record<string, string> = {
   "/akun/pengaturan": "Pengaturan",
 };
 
-const MOBILE_NAV: NavItem[] = [
+const MOBILE_NAV: Array<{ href: string; label: string; icon: typeof LayoutGrid }> = [
   { href: "/akun", label: "Overview", icon: LayoutGrid },
   { href: "/akun/pesanan", label: "Pesanan", icon: ReceiptText },
   { href: "/akun/saldo", label: "Saldo", icon: Wallet },
@@ -122,22 +132,52 @@ function NavGroupBlock({ group, pathname, onNavigate }: { group: NavGroup; pathn
       </p>
       <ul className="space-y-px">
         {group.items.map((item) => {
-          const active = isActive(pathname, item.href);
+          const active = !item.external && isActive(pathname, item.href);
           const Icon = item.icon;
+          const label = t(item.label, EN_NAV[item.label] ?? item.label);
+          const itemClass = cx(
+            "flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[13.5px] transition",
+            active ? "cx-nav-active font-medium" : "font-normal text-stone-700 hover:bg-stone-200 hover:text-stone-900",
+          );
+          const leading = item.logoSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={item.logoSrc}
+              alt=""
+              aria-hidden
+              width={16}
+              height={16}
+              draggable={false}
+              className="h-4 w-4 shrink-0"
+            />
+          ) : Icon ? (
+            <CxIcon icon={Icon} className={active ? "text-stone-100" : "text-stone-500"} />
+          ) : null;
           return (
             <li key={item.href}>
-              <Link
-                href={item.href}
-                onClick={onNavigate}
-                aria-current={active ? "page" : undefined}
-                className={cx(
-                  "flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[13.5px] transition",
-                  active ? "cx-nav-active font-medium" : "font-normal text-stone-700 hover:bg-stone-200 hover:text-stone-900",
-                )}
-              >
-                <CxIcon icon={Icon} className={active ? "text-stone-100" : "text-stone-500"} />
-                <span className="min-w-0 flex-1 truncate">{t(item.label, EN_NAV[item.label] ?? item.label)}</span>
-              </Link>
+              {item.external ? (
+                <a
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={onNavigate}
+                  className={itemClass}
+                >
+                  {leading}
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <ArrowUpRight size={13} aria-hidden className="shrink-0 text-stone-400" />
+                </a>
+              ) : (
+                <Link
+                  href={item.href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  className={itemClass}
+                >
+                  {leading}
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                </Link>
+              )}
             </li>
           );
         })}

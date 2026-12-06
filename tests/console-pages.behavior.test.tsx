@@ -561,6 +561,10 @@ describe("console pages live API flows (zero dummy data)", () => {
 
     expect(screen.getByText("Memuat dashboard AXVARA…").closest("[data-console-handoff]")).not.toBeNull();
     expect(screen.queryByRole("link", { name: /Pedia Hub/i })).toBeNull();
+    const tgOrderLink = screen.getByRole("link", { name: "Order di Telegram" });
+    expect(tgOrderLink.getAttribute("href")).toBe("https://t.me/Axvara_bot?start=beli");
+    expect(tgOrderLink.getAttribute("target")).toBe("_blank");
+    expect(tgOrderLink.querySelector('img[src="/brand/telegram.svg"]')).not.toBeNull();
     await waitFor(
       () => expect(document.querySelector("[data-console-handoff]")).toBeNull(),
       { timeout: 2500 },
