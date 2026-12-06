@@ -18,6 +18,7 @@ import {
 } from "@/lib/pedia/indosmm-auto-catalog";
 import {
   alignSpecDescriptionRefill,
+  cleanPediaSpecDescription,
   clearPediaLiveOrdersCache,
   parsePediaLiveOrdersPayload,
   queryPediaServiceLiveOrders,
@@ -877,5 +878,133 @@ describe("IndoSMM full auto-catalog, dynamic A2 pricing, health guard & member m
     expect(json.ok).toBe(true);
     expect(json.total).toBe(1);
     expect(json.rows.map((r) => r.service_id)).toEqual([8696]);
+  });
+
+  it("cleans supplier bridge descriptions into neutral AXVARA notes & refreshes natural Indonesian auto-catalog descriptions", async () => {
+    const rawShopeeBridge = [
+      "🔗 Link Format : https://shopee.co.id/bonstore",
+      "Contoh: https://shopee.co.id/bonstore atau cukup masukkan username (bonstore)",
+      "🔝Quality: Real Active Indonesia",
+      "⌛ Start: 0-1 Hours",
+      "⚡Speed: 10K/Day",
+      "♻️Refill: 30 Days",
+      "⬇️Minimum: 100",
+      "⬆️Maximum: 1,000,000,000",
+      "** MOHON DIBACA **",
+      "⚠️Catatan: TIDAK MENERIMA LINK PENDEK SEPERTI HTTPS://SHP.EE/ABC123",
+      "- Jangan order di provider lain pada tautan yang sama sebelum selesai.",
+      "- Akun jangan diprivate atau dirubah username selama proses.",
+      "- Gratis refill 30 hari jika drop.",
+    ].join("\n");
+
+    const cleanedNoRefill = cleanPediaSpecDescription(rawShopeeBridge, "https://shopee.co.id/bonstore", {
+      refillDays: 0,
+    });
+    expect(cleanedNoRefill.linkExample).toContain("https://shopee.co.id/namatoko");
+    expect(cleanedNoRefill.linkExample).not.toMatch(/bonstore|🔗/i);
+    expect(cleanedNoRefill.notes).toHaveLength(3);
+    expect(cleanedNoRefill.notes[0]).toBe("Tidak menerima link pendek seperti https://shp.ee/abc123");
+    expect(cleanedNoRefill.notes[1]).toBe("Jangan order di layanan lain pada tautan yang sama sebelum selesai.");
+    expect(cleanedNoRefill.notes[2]).toBe("Akun jangan diatur privat atau diubah username selama proses.");
+    expect(cleanedNoRefill.description).not.toMatch(
+      /Quality|Start|Speed|Minimum|Maximum|1,000,000,000|MOHON DIBACA|bonstore|provider lain|diprivate|dirubah|Gratis refill|🔗|🔝|⌛|⚡|♻️|⬇️|⬆️|⚠️|\*\*/i,
+    );
+
+    // Same description on a verified refillDays=30 tier retains valid refill prose
+    const cleanedWithRefill = cleanPediaSpecDescription(rawShopeeBridge, null, { refillDays: 30 });
+    expect(cleanedWithRefill.notes.some((n) => n.includes("Gratis refill 30 hari"))).toBe(true);
+
+    // Sanitizes third-party Telegram & Facebook handles
+    const tgClean = cleanPediaSpecDescription(
+      "🔗 Link : https://t.me/jasajoki\nCatatan: Pastikan channel publik.",
+      null,
+    );
+    expect(tgClean.linkExample).toBe("https://t.me/namachannel");
+    expect(tgClean.notes).toEqual(["Pastikan channel publik."]);
+
+    const fbClean = cleanPediaSpecDescription(
+      "Link Format: https://www.facebook.com/abc/posts/123\nJangan gunakan link mobile (m.facebook.com).",
+      null,
+    );
+    expect(fbClean.linkExample).toBe("https://www.facebook.com/username/posts/123456");
+    expect(fbClean.notes).toEqual(["Jangan gunakan link mobile (m.facebook.com)."]);
+
+    // Natural Indonesian descriptions & instructions from classifyIndoSmmService
+    const shopeeCls = classifyIndoSmmService({
+      service_id: 9501,
+      name: "Shopee Followers Indonesia [Max 10K]",
+      category: "Shopee Followers",
+      type: "Default",
+      rate_idr_per_1k: 25_000,
+      min_qty: 100,
+      max_qty: 10_000,
+      api_refill: 0,
+      present: 1,
+    });
+    expect(shopeeCls?.descriptionMd).toBe("Diproses otomatis untuk toko Shopee yang bersifat publik.");
+    expect(shopeeCls?.instructionsMd).toBe("Masukkan tautan toko Shopee yang bersifat publik.");
+    expect(shopeeCls?.descriptionMd).not.toMatch(/target shop|Shopee Followers \(/i);
+
+    const commentCls = classifyIndoSmmService({
+      service_id: 9502,
+      name: "Instagram Custom Comments Indonesia",
+      category: "Instagram Comments",
+      type: "Custom Comments",
+      rate_idr_per_1k: 55_000,
+      min_qty: 10,
+      max_qty: 500,
+      api_refill: 0,
+      present: 1,
+    });
+    expect(commentCls?.descriptionMd).toBe(
+      "Komentar custom dikirim sesuai daftar teks Anda pada postingan Instagram yang bersifat publik.",
+    );
+    expect(commentCls?.instructionsMd).toContain("tulis komentar satu per baris");
+
+    // rebalancePediaCuratedPool refreshes stale auto product & tier descriptions while preserving curated product copy
+    const { fx, db } = setupEnvDb();
+    fx.sql.exec(`
+      INSERT INTO pedia_products(id,slug,platform,metric,target_kind,name,description_md,packages_json,step,is_active,managed) VALUES
+        (1,'auto-shopee-followers-shop','shopee','followers','shop','Shopee Followers','Shopee Followers (Followers Toko Indonesia) diproses otomatis untuk target shop publik.','[100,500]',1,1,'auto'),
+        (2,'followers-instagram','instagram','followers','profile','Followers Instagram','Deskripsi kurasi khusus AXVARA.','[100,500]',1,1,'curated');
+      INSERT INTO pedia_supplier_services(supplier,service_id,name,category,type,rate_idr_per_1k,min_qty,max_qty,api_refill,api_cancel,present) VALUES
+        ('indosmm', 9601, 'Shopee Followers Indonesia', 'Shopee Followers', 'Default', 20000, 100, 10000, 0, 0, 1),
+        ('indosmm', 9602, 'Instagram Followers Indonesia Real', 'Instagram Followers', 'Default', 18000, 100, 10000, 1, 0, 1);
+      INSERT INTO pedia_tiers(id,product_id,tier,supplier,supplier_service_id,price_group,markup_pct,min_profit_rp,refill_days,package_prices_json,rate_snapshot,is_active,managed,public_name,description_md) VALUES
+        (20,1,'standar','indosmm',9601,'G2',45,1500,0,'{"100":3500}',20000,1,'auto','Followers Toko Indonesia','Shopee Followers (Followers Toko Indonesia) diproses otomatis untuk target shop publik.'),
+        (21,2,'premium','indosmm',9602,'G2',45,1500,0,'{"100":3300}',18000,1,'auto','Followers Indonesia Real','Instagram Followers (Followers Indonesia Real) diproses otomatis untuk target profile publik.');
+    `);
+
+    const reb = await rebalancePediaCuratedPool(db, { force: true, recureLegacy: true, maxUpserts: 50 });
+    expect(reb.ok).toBe(true);
+    expect(reb.upsertedCount).toBe(2);
+
+    const prodRows = fx.sql
+      .prepare("SELECT slug, description_md FROM pedia_products ORDER BY id")
+      .all() as Array<{ slug: string; description_md: string }>;
+    expect(prodRows).toEqual([
+      {
+        slug: "auto-shopee-followers-shop",
+        description_md: "Diproses otomatis untuk toko Shopee yang bersifat publik.",
+      },
+      {
+        slug: "followers-instagram",
+        description_md: "Deskripsi kurasi khusus AXVARA.",
+      },
+    ]);
+
+    const tierRows = fx.sql
+      .prepare("SELECT supplier_service_id, description_md FROM pedia_tiers WHERE is_active=1 ORDER BY supplier_service_id")
+      .all() as Array<{ supplier_service_id: number; description_md: string }>;
+    expect(tierRows).toEqual([
+      {
+        supplier_service_id: 9601,
+        description_md: "Diproses otomatis untuk toko Shopee yang bersifat publik.",
+      },
+      {
+        supplier_service_id: 9602,
+        description_md: "Diproses otomatis untuk profil Instagram yang bersifat publik.",
+      },
+    ]);
   });
 });

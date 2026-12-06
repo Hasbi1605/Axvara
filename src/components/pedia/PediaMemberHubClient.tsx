@@ -836,18 +836,53 @@ export function PediaMemberHubClient({
                         </div>
                       </div>
                       {detailSpec && (
-                        <div className="rounded-xl border border-white/[0.1] bg-[#0B1024] p-3.5 text-xs text-white/80">
-                          <div className="flex flex-wrap gap-x-4 gap-y-1.5 font-medium text-white">
-                            {detailSpec.startTime && <span>Start: {detailSpec.startTime}</span>}
-                            {detailSpec.speed && <span>Speed: {detailSpec.speed}</span>}
-                            {detailSpec.quality && <span>Quality: {detailSpec.quality}</span>}
-                            {detailSpec.refillText && <span>Refill: {detailSpec.refillText}</span>}
-                          </div>
-                          {detailSpec.description && (
-                            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-white/65">
+                        <div className="space-y-2 rounded-xl border border-white/[0.1] bg-[#0B1024] p-3.5 text-xs text-white/80">
+                          {(detailSpec.startTime || detailSpec.speed || detailSpec.quality || detailSpec.refillText) && (
+                            <div className="flex flex-wrap gap-x-4 gap-y-1.5 font-medium text-white">
+                              {detailSpec.startTime && (
+                                <span>
+                                  <span className="font-normal text-white/50">Start:</span> {detailSpec.startTime}
+                                </span>
+                              )}
+                              {detailSpec.speed && (
+                                <span>
+                                  <span className="font-normal text-white/50">Speed:</span> {detailSpec.speed}
+                                </span>
+                              )}
+                              {detailSpec.quality && (
+                                <span>
+                                  <span className="font-normal text-white/50">Quality:</span> {detailSpec.quality}
+                                </span>
+                              )}
+                              {detailSpec.refillText && (
+                                <span>
+                                  <span className="font-normal text-white/50">Refill:</span> {detailSpec.refillText}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {detailSpec.linkExample && (
+                            <div className="rounded-md border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5 text-[11px]">
+                              <span className="text-white/50">{t("Format tautan: ", "Link format: ")}</span>
+                              <span className="break-all font-mono text-white/85">{detailSpec.linkExample}</span>
+                            </div>
+                          )}
+                          {detailSpec.notes && detailSpec.notes.length > 0 ? (
+                            <ul className="space-y-1 text-[11.5px] leading-relaxed text-white/70">
+                              {detailSpec.notes.map((note) => (
+                                <li
+                                  key={note}
+                                  className="relative pl-3 before:absolute before:left-0 before:top-[0.62em] before:h-1 before:w-1 before:rounded-full before:bg-white/35"
+                                >
+                                  {note}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : detailSpec.description ? (
+                            <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-white/70">
                               {detailSpec.description}
                             </p>
-                          )}
+                          ) : null}
                         </div>
                       )}
                     </article>

@@ -139,6 +139,7 @@ export type MemberPediaServiceSpec = {
   refillText: string | null;
   linkExample: string | null;
   description: string;
+  notes?: string[];
   source: "bridge" | "catalog";
 };
 
@@ -251,12 +252,127 @@ function pauseReasonLabel(reason: unknown): string {
   return "Sedang dalam pemeliharaan";
 }
 
+const SPEC_EMOJI_RE = /\p{Extended_Pictographic}|\uFE0F|\u200D/gu;
+
+function cleanThirdPartyHandlesAndWording(text: string): string {
+  return text
+    .replace(SPEC_EMOJI_RE, "")
+    .replace(/\*{2,}/g, "")
+    .replace(/https?:\/\/t\.me\/jasajoki\b/gi, "https://t.me/namachannel")
+    .replace(/https?:\/\/shopee\.co\.id\/bonstore\b/gi, "https://shopee.co.id/namatoko")
+    .replace(/\bbonstore\b/gi, "namatoko")
+    .replace(/https?:\/\/www\.facebook\.com\/abc\/posts\/123\b/gi, "https://www.facebook.com/username/posts/123456")
+    .replace(/\bdi\s+provider\s+lain\b/gi, "di layanan lain")
+    .replace(/\bprovider\s+lain\b/gi, "layanan lain")
+    .replace(/\bprovider\b/gi, "sistem")
+    .replace(/\bmerubah\b/gi, "mengubah")
+    .replace(/\bdirubah\b/gi, "diubah")
+    .replace(/\brubah\b/gi, "ubah")
+    .replace(/\bdiprivate\b|\bdi\s+private\b|\bterprivate\b/gi, "diatur privat")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function sanitizeSpecText(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = decodeBasicHtmlEntities(whiteLabel(String(raw)))
     .replace(/https?:\/\/(?:www\.|ai\.)?indosmm\.(?:id|web\.id)[^\s)\]]*/gi, "https://pedia.axvara.tech")
+    .split("\n")
+    .map((line) => cleanThirdPartyHandlesAndWording(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
   return cleaned || null;
+}
+
+const REDUNDANT_SPEC_LINE_RE =
+  /^(?:(?:contoh\s+)?link(?:\s*format)?|url|contoh|quality|kualitas|start(?:\s*time)?|mulai|speed|kecepatan|refill|garansi|guarante(?:e|ed)|min(?:imum)?|max(?:imum)?|min\s*\/\s*max|drop(?:\s*rate)?|avg(?:\s*time)?)\s*[:\-]/i;
+
+const BOILERPLATE_HEADING_RE =
+  /^(?:mohon\s+dibaca|catatan|note|notes|penting|rules?|perhatian|ketentuan)\s*:?$/i;
+
+const INLINE_NOTE_PREFIX_RE = /^(?:catatan|note|notes|penting|perhatian)\s*[:\-]\s*/i;
+
+const POSITIVE_REFILL_CLAIM_RE =
+  /(?:free|gratis|auto|include|termasuk|ada|bergaransi|\d+\s*(?:hari|days?)|lifetime)\s*(?:refill|garansi)|(?:refill|garansi)\s*(?:otomatis|gratis|\d+\s*(?:hari|days?)|lifetime)/i;
+
+const NEGATIVE_REFILL_CLAIM_RE =
+  /\b(?:no\s*refill|non[\s-]*refill|tanpa\s*(?:refill|garansi)|tidak\s+(?:ada|dapat|bisa)\s*(?:refill|garansi))\b/i;
+
+/**
+ * Strip duplicate spec rows (Quality/Start/Speed/Refill/Min/Max), panel emojis, raw markdown,
+ * and third-party handles from supplier bridge descriptions, leaving only clean AXVARA notes
+ * and a neutral link example.
+ */
+export function cleanPediaSpecDescription(
+  rawDescription: string | null | undefined,
+  rawLinkExample?: string | null,
+  opts?: { refillDays?: number },
+): { linkExample: string | null; notes: string[]; description: string } {
+  const sanitizedLink = sanitizeSpecText(rawLinkExample);
+  let extractedLink: string | null = sanitizedLink;
+
+  const base = sanitizeSpecText(rawDescription) ?? "";
+  const seen = new Set<string>();
+  const notes: string[] = [];
+
+  for (const rawLine of base.split(/\r?\n/)) {
+    const trimmed = rawLine.replace(/^[\s\-•*—–=_~]+/, "").trim();
+    if (!trimmed) continue;
+    if (BOILERPLATE_HEADING_RE.test(trimmed)) continue;
+
+    // Extract link example if not already supplied separately
+    const linkMatch = trimmed.match(/^(?:(?:contoh\s+)?link(?:\s*format)?|url)\s*[:\-]\s*(.+)$/i);
+    if (linkMatch?.[1]) {
+      if (!extractedLink) extractedLink = linkMatch[1].trim().slice(0, 180);
+      continue;
+    }
+    const exampleMatch = trimmed.match(/^contoh\s*[:\-]\s*(.+)$/i);
+    if (exampleMatch?.[1]) {
+      if (!extractedLink || extractedLink.length < 40) {
+        const val = exampleMatch[1].trim();
+        if (/https?:\/\//i.test(val)) extractedLink = val.slice(0, 180);
+      }
+      continue;
+    }
+
+    // Omit raw spec rows that duplicate or contradict AXVARA's authoritative metadata
+    if (REDUNDANT_SPEC_LINE_RE.test(trimmed)) continue;
+
+    let cleanNote = trimmed.replace(INLINE_NOTE_PREFIX_RE, "").trim();
+    if (!cleanNote) continue;
+
+    // Never leak positive refill/warranty prose on No Refill tiers
+    if (
+      opts?.refillDays === 0 &&
+      POSITIVE_REFILL_CLAIM_RE.test(cleanNote) &&
+      !NEGATIVE_REFILL_CLAIM_RE.test(cleanNote)
+    ) {
+      continue;
+    }
+
+    // Normalize shouting all-caps warnings cleanly while preserving URLs
+    const letters = cleanNote.replace(/[^a-zA-Z]/g, "");
+    const upper = letters.replace(/[^A-Z]/g, "");
+    if (letters.length >= 16 && upper.length / letters.length > 0.72) {
+      cleanNote = cleanNote
+        .toLowerCase()
+        .replace(/^\s*([a-z])/, (_, c: string) => c.toUpperCase())
+        .replace(/https?:\/\/[^\s)]+/gi, (url) => url.toLowerCase());
+    }
+
+    const dedupeKey = cleanNote.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    notes.push(cleanNote);
+    if (notes.length >= 8) break;
+  }
+
+  return {
+    linkExample: extractedLink,
+    notes,
+    description: notes.join("\n").slice(0, 2000),
+  };
 }
 
 /**
@@ -611,12 +727,14 @@ export async function describePediaServiceForMember(
           ? "Refill Lifetime (otomatis)"
           : `${refillLabel(refillDays)} (otomatis)`
         : `${refillLabel(refillDays)} (manual via admin)`;
-  const fallbackDesc =
-    sanitizeSpecText(
-      [row.description_md, row.instructions_md]
-        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-        .join("\n\n"),
-    ) ?? serviceName;
+  const fallbackClean = cleanPediaSpecDescription(
+    [row.description_md, row.instructions_md]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .join("\n"),
+    null,
+    { refillDays },
+  );
+  const fallbackDesc = fallbackClean.description || serviceName;
 
   const supplierServiceId = Number(row.supplier_service_id ?? 0);
   if (Number.isSafeInteger(supplierServiceId) && supplierServiceId > 0) {
@@ -631,8 +749,13 @@ export async function describePediaServiceForMember(
         linkExample?: string | null;
       }>("indosmm", "service_description", { service: supplierServiceId }, 10_000);
       if (bridgeRes.ok && bridgeRes.data?.description) {
-        const sanitizedBridgeDesc = sanitizeSpecText(bridgeRes.data.description) ?? fallbackDesc;
-        const alignedDesc = alignSpecDescriptionRefill(sanitizedBridgeDesc, refillDays, apiRefill);
+        const cleaned = cleanPediaSpecDescription(
+          bridgeRes.data.description,
+          bridgeRes.data.linkExample,
+          { refillDays },
+        );
+        const notes = cleaned.notes.length > 0 ? cleaned.notes : fallbackClean.notes;
+        const description = (cleaned.description || fallbackDesc).slice(0, 2000);
         return {
           tierId: Number(row.tier_id),
           serviceName,
@@ -642,8 +765,9 @@ export async function describePediaServiceForMember(
           startTime: sanitizeSpecText(bridgeRes.data.startTime),
           speed: sanitizeSpecText(bridgeRes.data.speed) ?? sanitizeSpecText(String(row.speed_per_day ?? "")),
           refillText: authoritativeRefill,
-          linkExample: sanitizeSpecText(bridgeRes.data.linkExample),
-          description: alignedDesc.slice(0, 2000),
+          linkExample: cleaned.linkExample,
+          description,
+          notes,
           source: "bridge",
         };
       }
@@ -663,6 +787,7 @@ export async function describePediaServiceForMember(
     refillText: authoritativeRefill,
     linkExample: null,
     description: alignSpecDescriptionRefill(fallbackDesc, refillDays, apiRefill).slice(0, 2000),
+    notes: fallbackClean.notes,
     source: "catalog",
   };
 }

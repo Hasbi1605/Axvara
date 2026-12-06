@@ -449,4 +449,66 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
     const img = trigger.querySelector("img");
     expect(img?.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
+
+  it("renders structured Format tautan and bulleted notes cleanly inside ServiceInfoCard detail drawer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        if (String(input) === "/api/pedia/catalog?describeTierId=88") {
+          return Response.json({
+            ok: true,
+            spec: {
+              tierId: 88,
+              serviceName: "Followers Toko Indonesia",
+              platformLabel: "Shopee",
+              pricePer1k: 28000,
+              quality: "Real Active",
+              startTime: "0-1 Hours",
+              speed: "5K/Day",
+              refillText: "No Refill",
+              linkExample: "https://shopee.co.id/namatoko",
+              description: "Tidak menerima link pendek seperti https://shp.ee/abc\nPastikan toko publik.",
+              notes: [
+                "Tidak menerima link pendek seperti https://shp.ee/abc",
+                "Pastikan toko bersifat publik selama proses.",
+              ],
+              source: "bridge",
+            },
+          });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    render(
+      <DisplayPreferencesProvider>
+        <ServiceInfoCard
+          t={{
+            id: 88,
+            tier: "standar",
+            label_note: null,
+            refill_days: 0,
+            eta_start: null,
+            eta_finish: null,
+            prices: { "100": 3500 },
+            min_qty: 100,
+            max_qty: 10000,
+            public_name: "Followers Toko Indonesia",
+            description: "Diproses otomatis untuk toko Shopee yang bersifat publik.",
+          }}
+          productDescription="Diproses otomatis untuk toko Shopee yang bersifat publik."
+          productName="Shopee Followers"
+        />
+      </DisplayPreferencesProvider>,
+    );
+
+    // Duplicate identical tier + product description deduplicates into one sentence
+    expect(screen.getAllByText("Diproses otomatis untuk toko Shopee yang bersifat publik.")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Lihat deskripsi & catatan lengkap/i }));
+    await waitFor(() => expect(document.body.textContent).toContain("https://shopee.co.id/namatoko"));
+    expect(document.body.textContent).toContain("Format tautan:");
+    expect(screen.getByText("Tidak menerima link pendek seperti https://shp.ee/abc").tagName).toBe("LI");
+    expect(screen.getByText("Pastikan toko bersifat publik selama proses.").tagName).toBe("LI");
+  });
 });

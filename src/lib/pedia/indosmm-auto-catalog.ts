@@ -28,7 +28,7 @@ export const PEDIA_AUTO_MARKUP_PCT = 45;
 export const PEDIA_AUTO_MIN_PROFIT_RP = 1_500;
 export const PEDIA_POOL_TARGET_MAX = 520;
 export const PEDIA_POOL_REBALANCE_INTERVAL_HOURS = 6;
-export const PEDIA_POOL_REBALANCED_AT_KEY = "pedia_pool_v3_rebalanced_at";
+export const PEDIA_POOL_REBALANCED_AT_KEY = "pedia_pool_v4_rebalanced_at";
 
 export const PEDIA_AUTO_DEFAULT_PACKAGES = [
   1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
@@ -590,6 +590,32 @@ function productDisplayName(
   return `${pLabel} ${mLabel}${suffix}`.slice(0, 120);
 }
 
+const TARGET_KIND_ID_LABEL: Record<PediaTargetKind, string> = {
+  profile: "profil",
+  post: "postingan",
+  video: "video",
+  reel: "Reels",
+  story: "Story",
+  short: "Shorts",
+  channel: "channel",
+  group: "grup",
+  shop: "toko",
+  track: "lagu/track",
+  playlist: "playlist",
+  artist: "artis",
+  album: "album",
+  board: "board",
+  repository: "repositori",
+  invite: "undangan server",
+  company: "halaman perusahaan",
+  live: "siaran langsung",
+  website: "situs web",
+};
+
+function targetKindLabelId(kind: PediaTargetKind): string {
+  return TARGET_KIND_ID_LABEL[kind] ?? kind;
+}
+
 export function classifyIndoSmmService(
   svc: SupplierServiceMirrorRow,
 ): ClassifiedIndoSmmService | null {
@@ -674,6 +700,9 @@ export function classifyIndoSmmService(
     region,
   });
 
+  const targetLabelId = targetKindLabelId(mt.targetKind);
+  const platformLabelId = PEDIA_PLATFORM_LABEL[platform] ?? platform;
+
   return {
     serviceId: Number(svc.service_id),
     platform,
@@ -690,14 +719,17 @@ export function classifyIndoSmmService(
     dropRisk,
     refillDays,
     speedPerDay: extractSpeed(svc.name),
-    descriptionMd: `${productName} (${publicName}) diproses otomatis untuk target ${mt.targetKind} publik.`,
+    descriptionMd:
+      inputKind === "comments"
+        ? `Komentar custom dikirim sesuai daftar teks Anda pada ${targetLabelId} ${platformLabelId} yang bersifat publik.`
+        : `Diproses otomatis untuk ${targetLabelId} ${platformLabelId} yang bersifat publik.`,
     termsMd:
       refillDays >= 3650
         ? "Refill selama layanan masih tersedia, diproses otomatis 1× per 24 jam. Jangan ubah username/tautan atau mengunci akun menjadi privat."
         : refillDays > 0
           ? `Refill ${refillDays} hari sejak pesanan dibuat, diproses otomatis 1× per 24 jam selama layanan masih tersedia. Jangan ubah username/tautan atau mengunci akun menjadi privat.`
           : "No Refill: jumlah yang drop tidak diisi ulang. Pastikan target bersifat publik dan tidak ada pesanan aktif pada tautan yang sama.",
-    instructionsMd: `Masukkan tautan ${mt.targetKind} ${PEDIA_PLATFORM_LABEL[platform] ?? platform} yang masih publik${inputKind === "comments" ? ", lalu tulis komentar satu per baris sesuai jumlah" : ""}.`,
+    instructionsMd: `Masukkan tautan ${targetLabelId} ${platformLabelId} yang bersifat publik${inputKind === "comments" ? ", lalu tulis komentar satu per baris sesuai jumlah pesanan" : ""}.`,
   };
 }
 
@@ -929,6 +961,7 @@ type CanonicalProductEntry = {
   packages: number[];
   step: number;
   managed: string;
+  descriptionMd: string;
 };
 
 type CanonicalProductIndex = {
@@ -940,7 +973,7 @@ type CanonicalProductIndex = {
 
 async function loadCanonicalProductIndex(db: DatabaseAccess): Promise<CanonicalProductIndex> {
   const rows = await db.queryAll(
-    `SELECT id, slug, platform, metric, target_kind, packages_json, step, managed
+    `SELECT id, slug, platform, metric, target_kind, packages_json, step, managed, description_md
        FROM pedia_products
       ORDER BY CASE WHEN slug NOT LIKE 'auto-%' THEN 0 ELSE 1 END,
                CASE WHEN managed='curated' THEN 0 ELSE 1 END,
@@ -964,6 +997,7 @@ async function loadCanonicalProductIndex(db: DatabaseAccess): Promise<CanonicalP
       packages: pkgs,
       step: Math.max(1, Number(row.step ?? 1)),
       managed: String(row.managed ?? "curated"),
+      descriptionMd: String(row.description_md ?? ""),
     };
     bySlug.set(entry.slug, entry);
     byId.set(entry.id, entry);
@@ -1032,7 +1066,10 @@ async function resolveOrCreateProductForService(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 500, 1, 0, 'auto')
      ON CONFLICT(slug) DO UPDATE SET
        platform=excluded.platform, metric=excluded.metric, target_kind=excluded.target_kind,
-       name=excluded.name, updated_at=datetime('now')`,
+       name=excluded.name,
+       description_md=CASE WHEN pedia_products.managed='auto' THEN excluded.description_md ELSE pedia_products.description_md END,
+       checklist_json=CASE WHEN pedia_products.managed='auto' THEN excluded.checklist_json ELSE pedia_products.checklist_json END,
+       updated_at=datetime('now')`,
     cls.productSlug,
     cls.platform,
     cls.metric,
@@ -1044,7 +1081,7 @@ async function resolveOrCreateProductForService(
     JSON.stringify(defaultPkgs),
   );
   const inserted = await db.queryFirst(
-    "SELECT id, slug, packages_json, step, managed FROM pedia_products WHERE slug=?",
+    "SELECT id, slug, packages_json, step, managed, description_md FROM pedia_products WHERE slug=?",
     cls.productSlug,
   );
   if (!inserted?.id) return null;
@@ -1061,6 +1098,7 @@ async function resolveOrCreateProductForService(
     packages: loadedPkgs,
     step: Math.max(1, Number(inserted.step ?? 1)),
     managed: String(inserted.managed ?? "auto"),
+    descriptionMd: String(inserted.description_md ?? cls.descriptionMd),
   };
   index.bySlug.set(entry.slug, entry);
   index.byId.set(entry.id, entry);
@@ -1151,7 +1189,7 @@ export async function rebalancePediaCuratedPool(
   const existingTierRows = await db
     .queryAll(
       `SELECT t.id, t.product_id, t.supplier_service_id, t.is_active, t.managed,
-              t.auto_disabled_reason, t.public_name, t.rate_snapshot, t.refill_days,
+              t.auto_disabled_reason, t.public_name, t.description_md, t.rate_snapshot, t.refill_days,
               p.slug AS product_slug, p.platform
          FROM pedia_tiers t
          JOIN pedia_products p ON p.id=t.product_id
@@ -1167,6 +1205,7 @@ export async function rebalancePediaCuratedPool(
     managed: string;
     autoDisabledReason: string | null;
     publicName: string;
+    descriptionMd: string;
     rateSnapshot: number;
     refillDays: number;
     productSlug: string;
@@ -1188,6 +1227,7 @@ export async function rebalancePediaCuratedPool(
       managed: String(r.managed ?? "curated"),
       autoDisabledReason: reason,
       publicName: String(r.public_name ?? ""),
+      descriptionMd: String(r.description_md ?? ""),
       rateSnapshot: Number(r.rate_snapshot ?? 0),
       refillDays: Number(r.refill_days ?? 0),
       productSlug: String(r.product_slug ?? ""),
@@ -1250,6 +1290,8 @@ export async function rebalancePediaCuratedPool(
     if (onTarget.isActive !== 1) return true;
     if (recureLegacy && onTarget.managed !== "auto") return true;
     if (onTarget.publicName !== w.cls.publicName) return true;
+    if (onTarget.descriptionMd !== w.cls.descriptionMd) return true;
+    if (targetProd.managed === "auto" && targetProd.descriptionMd !== w.cls.descriptionMd) return true;
     if (onTarget.refillDays !== w.cls.refillDays) return true;
     if (Math.abs(onTarget.rateSnapshot - Number(w.row.rate_idr_per_1k)) >= 1) return true;
     return false;
@@ -1271,6 +1313,24 @@ export async function rebalancePediaCuratedPool(
       // Always consolidate onto the canonical product (never leave tiers stranded on duplicate `auto-*` slugs)
       const prod = await resolveOrCreateProductForService(db, cls, productIndex, true);
       if (!prod) continue;
+
+      if (prod.managed === "auto" && prod.descriptionMd !== cls.descriptionMd && db.canSpend(2)) {
+        const refreshedChecklist = JSON.stringify([
+          { id: "public", label: "Pastikan akun/target bersifat publik (tidak dikunci)" },
+          { id: "link", label: cls.instructionsMd },
+        ]);
+        await db
+          .execRun(
+            `UPDATE pedia_products
+                SET description_md=?, checklist_json=?, updated_at=datetime('now')
+              WHERE id=? AND managed='auto'`,
+            cls.descriptionMd,
+            refreshedChecklist,
+            prod.id,
+          )
+          .catch(() => null);
+        prod.descriptionMd = cls.descriptionMd;
+      }
 
       const prevOnTarget = rows.find((r) => r.productId === prod.id);
       const prevAnyActive = rows.find((r) => r.isActive === 1);

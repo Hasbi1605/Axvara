@@ -130,18 +130,53 @@ export function ServiceInfoCard({ t, productDescription, productName = "" }: { t
             {liveSpecBusy ? (
               <p className="text-white/50">{en ? "Loading full service details…" : "Memuat deskripsi lengkap layanan…"}</p>
             ) : loadedSpec ? (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-white/90">
-                  {loadedSpec.startTime && <span>Start: {loadedSpec.startTime}</span>}
-                  {loadedSpec.speed && <span>Speed: {loadedSpec.speed}</span>}
-                  {loadedSpec.quality && <span>Quality: {loadedSpec.quality}</span>}
-                  {loadedSpec.refillText && <span>Refill: {loadedSpec.refillText}</span>}
-                </div>
-                {loadedSpec.description && (
-                  <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-white/65">
+              <div className="space-y-2">
+                {(loadedSpec.startTime || loadedSpec.speed || loadedSpec.quality || loadedSpec.refillText) && (
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] font-medium text-white/90">
+                    {loadedSpec.startTime && (
+                      <span>
+                        <span className="font-normal text-white/50">Start:</span> {loadedSpec.startTime}
+                      </span>
+                    )}
+                    {loadedSpec.speed && (
+                      <span>
+                        <span className="font-normal text-white/50">Speed:</span> {loadedSpec.speed}
+                      </span>
+                    )}
+                    {loadedSpec.quality && (
+                      <span>
+                        <span className="font-normal text-white/50">Quality:</span> {loadedSpec.quality}
+                      </span>
+                    )}
+                    {loadedSpec.refillText && (
+                      <span>
+                        <span className="font-normal text-white/50">Refill:</span> {loadedSpec.refillText}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {loadedSpec.linkExample && (
+                  <div className="rounded-md border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5 text-[11px]">
+                    <span className="text-white/50">{en ? "Link format: " : "Format tautan: "}</span>
+                    <span className="break-all font-mono text-white/85">{loadedSpec.linkExample}</span>
+                  </div>
+                )}
+                {loadedSpec.notes && loadedSpec.notes.length > 0 ? (
+                  <ul className="space-y-1 text-[11.5px] leading-relaxed text-white/70">
+                    {loadedSpec.notes.map((note) => (
+                      <li
+                        key={note}
+                        className="relative pl-3 before:absolute before:left-0 before:top-[0.62em] before:h-1 before:w-1 before:rounded-full before:bg-white/35"
+                      >
+                        {note}
+                      </li>
+                    ))}
+                  </ul>
+                ) : loadedSpec.description ? (
+                  <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-white/70">
                     {loadedSpec.description}
                   </p>
-                )}
+                ) : null}
               </div>
             ) : (
               <p className="text-white/50">
