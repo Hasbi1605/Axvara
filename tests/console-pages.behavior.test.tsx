@@ -59,6 +59,7 @@ const SAMPLE_SESSION = {
     hasPassword: false,
     hasPin: false,
     totpEnabled: false,
+    imageUrl: "https://img.clerk.com/google-avatar.png",
     createdAt: "2026-11-10T05:00:00Z",
     notifPrefs: { orders: true, topup: true, affiliate: true },
   },
@@ -140,7 +141,19 @@ describe("console pages live API flows (zero dummy data)", () => {
       }),
     );
 
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
     wrap(<ConsoleOrdersPage />);
+    const copyBtns = await screen.findAllByRole("button", { name: "Salin invoice AXV-20261202-6B4X8CQ4" });
+    expect(copyBtns.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(copyBtns[copyBtns.length - 1]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("AXV-20261202-6B4X8CQ4"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
     const detailBtn = (await screen.findAllByRole("button", { name: /Detail pesanan.*AXV-20261202-6B4X8CQ4/ }))[0];
     fireEvent.click(detailBtn);
     const dialog = screen.getByRole("dialog", { name: "Spotify Premium — 1 Bulan" });
@@ -384,5 +397,18 @@ describe("console pages live API flows (zero dummy data)", () => {
       { timeout: 2500 },
     );
     expect(sessionStorage.getItem("axv_auth_handoff")).toBeNull();
+
+    // Topbar profile pill renders Google/Clerk avatar image and falls back to initials on error
+    const profileTrigger = await screen.findByRole("button", { name: "Menu profil" });
+    const avatarImg = await waitFor(() => {
+      const img = profileTrigger.querySelector("img");
+      expect(img).not.toBeNull();
+      return img as HTMLImageElement;
+    });
+    expect(avatarImg.getAttribute("src")).toBe("https://img.clerk.com/google-avatar.png");
+    expect(avatarImg.getAttribute("referrerpolicy")).toBe("no-referrer");
+    fireEvent.error(avatarImg);
+    expect(profileTrigger.querySelector("img")).toBeNull();
+    expect(profileTrigger.textContent).toContain("TP");
   });
 });

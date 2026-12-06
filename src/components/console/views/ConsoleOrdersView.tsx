@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Link2 } from "lucide-react";
+import { Check, Copy, Link2 } from "lucide-react";
 import OrderDetail from "@/components/console/OrderDetail";
 import { FieldError, Segmented, Sheet, StatusBadge } from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
@@ -35,6 +35,8 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<AccountOrderItem | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   // Guest order claim modal
   const [claimOpen, setClaimOpen] = useState(false);
@@ -92,6 +94,24 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
       fetchControllerRef.current?.abort();
     };
   }, [kind, status, query, loadOrders]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const copyInvoiceCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      toast.success(t("Kode invoice tersalin.", "Invoice code copied."));
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedCode(null), 1800);
+    } catch {
+      toast.error(t("Gagal menyalin kode invoice.", "Could not copy invoice code."));
+    }
+  };
 
   const hasFilter = query.trim() !== "" || status !== "all" || kind !== "all";
   const resetFilters = () => {
@@ -261,23 +281,18 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
           <>
             <ul className="divide-y divide-stone-200 md:hidden">
               {orders.map((order) => (
-                <li key={order.code}>
+                <li key={order.code} className="grid gap-1.5 px-5 py-3.5 text-[13px]">
                   <button
                     type="button"
                     onClick={() => setSelected(order)}
-                    className="cx-mobile-order"
+                    className="grid w-full cursor-pointer gap-1.5 text-left"
                     aria-label={t("Detail pesanan ", "Order details for ") + order.code}
                   >
                     <span className="flex flex-wrap items-baseline justify-between gap-x-2">
                       <strong className="text-stone-900">{order.title}</strong>
                       <span className="cx-num font-semibold text-stone-900">{formatRp(order.subtotal, locale)}</span>
                     </span>
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-500">
-                      <span className="font-mono break-all">{order.code}</span>
-                      <span>· {orderKindLabel(order.orderKind)}</span>
-                      <span>· {paymentMethodLabel(order.paymentMethod, locale)}</span>
-                    </span>
-                    <span className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
                         {(order.refundedAmount ?? 0) > 0 && (
@@ -289,6 +304,24 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                       <span className="text-xs text-stone-500">{formatWibDateTime(order.createdAt, locale)}</span>
                     </span>
                   </button>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-stone-500">
+                    <span className="font-mono break-all text-teal-800">{order.code}</span>
+                    <button
+                      type="button"
+                      onClick={() => void copyInvoiceCode(order.code)}
+                      title={copiedCode === order.code ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
+                      aria-label={t(`Salin invoice ${order.code}`, `Copy invoice ${order.code}`)}
+                      className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+                    >
+                      {copiedCode === order.code ? (
+                        <Check size={12} className="text-emerald-600" aria-hidden />
+                      ) : (
+                        <Copy size={12} aria-hidden />
+                      )}
+                    </button>
+                    <span>· {orderKindLabel(order.orderKind)}</span>
+                    <span>· {paymentMethodLabel(order.paymentMethod, locale)}</span>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -311,7 +344,22 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                   {orders.map((order) => (
                     <tr key={order.code} className="transition hover:bg-stone-50">
                       <td className="cx-num whitespace-nowrap px-5 py-2.5 font-mono text-xs font-medium text-teal-800">
-                        {order.code}
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{order.code}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyInvoiceCode(order.code)}
+                            title={copiedCode === order.code ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
+                            aria-label={t(`Salin invoice ${order.code}`, `Copy invoice ${order.code}`)}
+                            className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-stone-500 transition hover:border-stone-200 hover:bg-stone-100 hover:text-stone-900"
+                          >
+                            {copiedCode === order.code ? (
+                              <Check size={13} className="text-emerald-600" aria-hidden />
+                            ) : (
+                              <Copy size={13} aria-hidden />
+                            )}
+                          </button>
+                        </div>
                       </td>
                       <td className="max-w-[280px] px-3 py-2.5">
                         <p className="truncate font-medium text-stone-900">{order.title}</p>

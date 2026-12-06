@@ -186,6 +186,13 @@ function Topbar({ onOpenMenu, onSignOut }: { onOpenMenu: () => void; onSignOut: 
   const title = TITLES[pathname] ?? "Overview";
 
   const displayName = profile?.name?.trim() || "";
+  const avatarUrl = profile?.imageUrl?.trim() || null;
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
   const initials = displayName
     ? displayName
         .split(/\s+/)
@@ -218,8 +225,28 @@ function Topbar({ onOpenMenu, onSignOut }: { onOpenMenu: () => void; onSignOut: 
           <Dropdown.Root>
             <Dropdown.Trigger asChild>
               <button type="button" className="cx-tool flex items-center gap-2 px-1 sm:px-2" aria-label={t("Menu profil", "Profile menu")}>
-                <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full bg-stone-200 text-[10px] font-bold text-stone-700">
-                  {initials}
+                <span
+                  aria-hidden
+                  className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-stone-200 text-[10px] font-bold text-stone-700"
+                >
+                  {avatarUrl && !avatarFailed ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      ref={(el) => {
+                        if (el && el.complete && el.naturalWidth === 0) setAvatarFailed(true);
+                      }}
+                      src={avatarUrl}
+                      alt=""
+                      width={28}
+                      height={28}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                      draggable={false}
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : (
+                    initials
+                  )}
                 </span>
                 <span className="hidden max-w-[140px] truncate text-[13px] font-medium xl:block">
                   {displayName || t("Akun saya", "My account")}
