@@ -11,6 +11,7 @@ import {
 } from "react";
 import { accountAdapter, type AccountUser } from "@/lib/console/auth-adapter";
 import type { BuyerNotifPrefs } from "@/lib/buyer-account/store";
+import type { BuyerPayoutBank } from "@/lib/wallet/payout-banks";
 
 export type ConsoleProfile = {
   id: string;
@@ -26,6 +27,7 @@ export type ConsoleProfile = {
   suspendedUntil?: string | null;
   statusReason?: string | null;
   imageUrl?: string;
+  payoutBank?: BuyerPayoutBank | null;
   createdAt?: string;
   notifPrefs: BuyerNotifPrefs;
 };
@@ -53,6 +55,7 @@ function userToProfile(user: AccountUser): ConsoleProfile {
     suspendedUntil: user.suspendedUntil ?? null,
     statusReason: user.statusReason ?? null,
     imageUrl: user.imageUrl,
+    payoutBank: user.payoutBank ?? null,
     createdAt: user.createdAt,
     notifPrefs: user.notifPrefs,
   };
@@ -76,6 +79,10 @@ function readCachedProfile(): ConsoleProfile | null {
         suspendedUntil: typeof saved.suspendedUntil === "string" ? saved.suspendedUntil : null,
         statusReason: typeof saved.statusReason === "string" ? saved.statusReason : null,
         imageUrl: typeof saved.imageUrl === "string" ? saved.imageUrl : undefined,
+        payoutBank:
+          saved.payoutBank && typeof saved.payoutBank === "object"
+            ? (saved.payoutBank as BuyerPayoutBank)
+            : null,
         createdAt: typeof saved.createdAt === "string" ? saved.createdAt : undefined,
         notifPrefs: saved.notifPrefs ?? { orders: true, topup: true, affiliate: true },
       };
@@ -114,6 +121,7 @@ type ProfileContextValue = {
   loading: boolean;
   refreshProfile: () => Promise<void>;
   saveProfile: (value: { name: string; wa: string }) => Promise<void>;
+  savePayoutBank: (value: { bankCode: string; accountNumber: string; accountName: string }) => Promise<void>;
 };
 
 const ProfileContext = createContext<ProfileContextValue | null>(null);
@@ -166,9 +174,23 @@ export function ConsoleProfileProvider({
     }
   }, []);
 
+  const savePayoutBank = useCallback(
+    async (value: { bankCode: string; accountNumber: string; accountName: string }) => {
+      const res = await accountAdapter.updateProfile({ payoutBank: value });
+      if (res.kind === "ok") {
+        setProfile(cacheConsoleSessionUser(res.user));
+      } else if (res.kind === "error") {
+        throw new Error(res.message || "payout_bank_update_failed");
+      } else {
+        throw new Error("profile_service_unavailable");
+      }
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ profile, loading, refreshProfile, saveProfile }),
-    [profile, loading, refreshProfile, saveProfile],
+    () => ({ profile, loading, refreshProfile, saveProfile, savePayoutBank }),
+    [profile, loading, refreshProfile, saveProfile, savePayoutBank],
   );
   return createElement(ProfileContext.Provider, { value }, children);
 }
@@ -221,11 +243,26 @@ export function useConsoleProfile(): ProfileContextValue {
     }
   }, []);
 
+  const standaloneSavePayoutBank = useCallback(
+    async (value: { bankCode: string; accountNumber: string; accountName: string }) => {
+      const res = await accountAdapter.updateProfile({ payoutBank: value });
+      if (res.kind === "ok") {
+        setStandaloneProfile(cacheConsoleSessionUser(res.user));
+      } else if (res.kind === "error") {
+        throw new Error(res.message || "payout_bank_update_failed");
+      } else {
+        throw new Error("profile_service_unavailable");
+      }
+    },
+    [],
+  );
+
   if (ctx) return ctx;
   return {
     profile: standaloneProfile,
     loading: standaloneLoading,
     refreshProfile: standaloneRefresh,
     saveProfile: standaloneSave,
+    savePayoutBank: standaloneSavePayoutBank,
   };
 }

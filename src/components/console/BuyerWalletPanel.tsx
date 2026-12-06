@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRightLeft } from "lucide-react";
+import { ArrowRightLeft, Landmark } from "lucide-react";
 import { useConsoleWallet } from "./useConsoleWallet";
 import { useConsoleProfile } from "./useConsoleProfile";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { WalletCard } from "./WalletCard";
+import { AffiliateWithdrawSheet } from "./AffiliateWithdrawSheet";
 import { FieldError, Panel, Segmented, Sheet } from "./ui";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
@@ -79,6 +80,9 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
     }
     void loadLedger(pocket, 0, false);
   }, [wallet, pocket, loadLedger]);
+
+  // --- Affiliate → Bank withdraw sheet ---
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
 
   // --- Affiliate → Shopping transfer sheet ---
   const [transferOpen, setTransferOpen] = useState(false);
@@ -212,26 +216,36 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
               title={t("Saldo Affiliate", "Affiliate Balance")}
               amount={amount(wallet.affiliate)}
               description={t(
-                "Dicatat terpisah dari Saldo Belanja. Bisa dipindahkan ke Saldo Belanja kapan saja.",
-                "Recorded separately from Shopping Balance. Transfer to Shopping Balance anytime.",
+                "Dicatat terpisah dari Saldo Belanja. Pindahkan ke Saldo Belanja (min. Rp1.000) atau tarik ke rekening bank (min. Rp50.000).",
+                "Recorded separately from Shopping Balance. Transfer to Shopping Balance (min. Rp1,000) or withdraw to bank (min. Rp50,000).",
               )}
             >
-              {wallet.affiliate >= 1_000 ? (
+              <div className="flex flex-wrap gap-2">
+                {wallet.affiliate >= 1_000 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      transferKeyRef.current = makeIdempotencyKey("trf");
+                      setTransferAmount(String(wallet.affiliate));
+                      setTransferPin("");
+                      setTransferError("");
+                      setTransferOpen(true);
+                    }}
+                    className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-3.5 text-[13px] font-semibold text-stone-900 transition hover:bg-stone-100"
+                  >
+                    <ArrowRightLeft size={14} aria-hidden />
+                    {t("Pindah ke Saldo Belanja", "Transfer to Shopping")}
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => {
-                    transferKeyRef.current = makeIdempotencyKey("trf");
-                    setTransferAmount(String(wallet.affiliate));
-                    setTransferPin("");
-                    setTransferError("");
-                    setTransferOpen(true);
-                  }}
-                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-semibold text-stone-900 transition hover:bg-stone-100"
+                  onClick={() => setWithdrawOpen(true)}
+                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-3.5 text-[13px] font-semibold text-stone-900 transition hover:bg-stone-100"
                 >
-                  <ArrowRightLeft size={14} aria-hidden />
-                  {t("Pindah ke Saldo Belanja", "Transfer to Shopping Balance")}
+                  <Landmark size={14} aria-hidden />
+                  {t("Tarik ke Rekening", "Withdraw to Bank")}
                 </button>
-              ) : null}
+              </div>
             </WalletCard>
           </div>
 
@@ -372,6 +386,15 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
           {transferError && <FieldError id="transfer-err">{transferError}</FieldError>}
         </div>
       </Sheet>
+      <AffiliateWithdrawSheet
+        open={withdrawOpen}
+        onClose={() => setWithdrawOpen(false)}
+        affiliateBalance={wallet?.affiliate ?? 0}
+        onSubmitted={({ wallet: nextWallet }) => {
+          if (nextWallet) setWallet(nextWallet);
+          else refresh();
+        }}
+      />
     </div>
   );
 }

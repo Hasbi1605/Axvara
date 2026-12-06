@@ -9,6 +9,7 @@ import * as telegramRoute from "@/lib/buyer-account/routes/telegram";
 import * as walletRoute from "@/lib/buyer-account/routes/wallet";
 import * as walletTopupRoute from "@/lib/buyer-account/routes/wallet-topup";
 import * as walletTransferRoute from "@/lib/buyer-account/routes/wallet-transfer";
+import * as walletWithdrawRoute from "@/lib/buyer-account/routes/wallet-withdraw";
 import * as ordersRoute from "@/lib/buyer-account/routes/orders";
 import * as ordersDetailRoute from "@/lib/buyer-account/routes/orders-detail";
 import * as ordersClaimRoute from "@/lib/buyer-account/routes/orders-claim";
@@ -38,6 +39,7 @@ const ROUTES: Record<string, RouteModule> = {
   wallet: walletRoute,
   "wallet/topup": walletTopupRoute,
   "wallet/transfer": walletTransferRoute,
+  "wallet/withdraw": walletWithdrawRoute,
   orders: ordersRoute,
   "orders/detail": ordersDetailRoute,
   "orders/claim": ordersClaimRoute,

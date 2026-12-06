@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { guardBuyerAccountApi, jsonNoStore, requireClerkBuyerId } from "@/lib/buyer-account/http";
 import { GAMES_ORDER_LABEL_SQL } from "@/lib/games/order-display";
+import { deriveOrderAccessCode, isBuyerPinOrder } from "@/lib/order-access";
 import { computeAccountOrderPediaMeta, type AccountOrderPediaMeta } from "@/lib/pedia/refill-policy";
 
 export const runtime = "edge";
@@ -23,6 +24,7 @@ export type AccountOrderItem = {
   paidAt: string | null;
   expiresAt: string | null;
   trackingUrl: string;
+  accessPin?: string | null;
   refundedAmount?: number;
   pedia?: AccountOrderPediaMeta;
 };
@@ -116,6 +118,7 @@ export async function GET(req: NextRequest) {
     auth.db.queryAll(
       `SELECT o.code, o.order_kind, o.items, o.subtotal, o.payment_method, o.status,
               o.payment_status, o.fulfillment_status, o.sales_channel, o.created_at, o.paid_at, o.expires_at,
+              o.buyer_access_version, o.buyer_access_format,
               CASE WHEN o.order_kind='games' AND gi.order_code IS NOT NULL THEN (${GAMES_ORDER_LABEL_SQL}) ELSE NULL END AS games_label,
               CASE WHEN o.order_kind='pedia' AND pi.order_code IS NOT NULL THEN COALESCE(pp.name,'Pesanan Pedia') ELSE NULL END AS pedia_label,
               pi.status AS pedia_item_status,
@@ -171,31 +174,50 @@ export async function GET(req: NextRequest) {
     ),
   ]);
 
-  const orders: AccountOrderItem[] = rows.map((row) => {
-    const kind = (["games", "pedia"].includes(String(row.order_kind)) ? String(row.order_kind) : "apps") as "apps" | "games" | "pedia";
-    const { title, itemCount } = parseOrderTitle(row);
-    const code = String(row.code);
-    const refundedAmount = Math.max(0, Number(row.wallet_refunded ?? 0));
-    const pedia = kind === "pedia" ? computeAccountOrderPediaMeta(row) : undefined;
-    return {
-      code,
-      orderKind: kind,
-      title,
-      itemCount,
-      subtotal: Number(row.subtotal ?? 0),
-      paymentMethod: String(row.payment_method ?? ""),
-      status: String(row.status ?? "pending"),
-      paymentStatus: String(row.payment_status ?? "unpaid"),
-      fulfillmentStatus: String(row.fulfillment_status ?? "not_required"),
-      salesChannel: String(row.sales_channel ?? "web"),
-      createdAt: String(row.created_at ?? ""),
-      paidAt: row.paid_at == null ? null : String(row.paid_at),
-      expiresAt: row.expires_at == null ? null : String(row.expires_at),
-      trackingUrl: trackingUrlFor(kind, code),
-      ...(refundedAmount > 0 ? { refundedAmount } : {}),
-      ...(pedia ? { pedia } : {}),
-    };
-  });
+  const orders: AccountOrderItem[] = await Promise.all(
+    rows.map(async (row) => {
+      const kind = (["games", "pedia"].includes(String(row.order_kind)) ? String(row.order_kind) : "apps") as "apps" | "games" | "pedia";
+      const { title, itemCount } = parseOrderTitle(row);
+      const code = String(row.code);
+      const status = String(row.status ?? "pending");
+      const paymentStatus = String(row.payment_status ?? "unpaid");
+      const refundedAmount = Math.max(0, Number(row.wallet_refunded ?? 0));
+      const pedia = kind === "pedia" ? computeAccountOrderPediaMeta(row) : undefined;
+      let accessPin: string | null = null;
+      if (
+        kind === "apps" &&
+        status === "lunas" &&
+        paymentStatus === "paid" &&
+        isBuyerPinOrder(row) &&
+        Number(row.buyer_access_version ?? 0) >= 1
+      ) {
+        try {
+          accessPin = (await deriveOrderAccessCode(row)) || null;
+        } catch {
+          accessPin = null;
+        }
+      }
+      return {
+        code,
+        orderKind: kind,
+        title,
+        itemCount,
+        subtotal: Number(row.subtotal ?? 0),
+        paymentMethod: String(row.payment_method ?? ""),
+        status,
+        paymentStatus,
+        fulfillmentStatus: String(row.fulfillment_status ?? "not_required"),
+        salesChannel: String(row.sales_channel ?? "web"),
+        createdAt: String(row.created_at ?? ""),
+        paidAt: row.paid_at == null ? null : String(row.paid_at),
+        expiresAt: row.expires_at == null ? null : String(row.expires_at),
+        trackingUrl: trackingUrlFor(kind, code),
+        accessPin,
+        ...(refundedAmount > 0 ? { refundedAmount } : {}),
+        ...(pedia ? { pedia } : {}),
+      };
+    }),
+  );
 
   return jsonNoStore({
     ok: true,

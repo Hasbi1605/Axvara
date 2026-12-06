@@ -81,6 +81,7 @@ const SAMPLE_ORDER = {
   paidAt: "2026-12-02 10:01:00",
   expiresAt: null,
   trackingUrl: "/lacak-pesanan?code=AXV-20261202-6B4X8CQ4",
+  accessPin: "K7M9P2",
 };
 
 describe("console pages live API flows (zero dummy data)", () => {
@@ -164,6 +165,7 @@ describe("console pages live API flows (zero dummy data)", () => {
       fulfillmentStatus: "not_required",
       paidAt: null,
       expiresAt: futureIso,
+      accessPin: null,
     };
     let cancelledPending = false;
     vi.stubGlobal(
@@ -289,11 +291,19 @@ describe("console pages live API flows (zero dummy data)", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("AXV-20261202-6B4X8CQ4"));
     expect(screen.queryByRole("dialog")).toBeNull();
 
+    // Paid Market order exposes PIN openly right next to INVOICE with inline copy button
+    expect(screen.getAllByText("K7M9P2").length).toBeGreaterThan(0);
+    const pinCopyBtns = screen.getAllByRole("button", { name: "Salin PIN pesanan AXV-20261202-6B4X8CQ4" });
+    expect(pinCopyBtns.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(pinCopyBtns[pinCopyBtns.length - 1]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("K7M9P2"));
+
     // Paid Market order opens directly with decrypted credentials & collapsible guide (NO redirect CTA)
     const detailBtn = (await screen.findAllByRole("button", { name: /Detail pesanan.*AXV-20261202-6B4X8CQ4/ }))[0];
     fireEvent.click(detailBtn);
     const dialog = screen.getByRole("dialog", { name: "Spotify Premium — 1 Bulan" });
     await waitFor(() => expect(dialog.textContent).toContain("spotify.demo@axvara.mail"));
+    expect(dialog.textContent).toContain("K7M9P2");
     expect(dialog.textContent).toContain("DemoPass#2026");
     expect(within(dialog).getByRole("link", { name: "https://axvara.tech/panduan" }).getAttribute("href")).toBe(
       "/panduan",
@@ -569,5 +579,184 @@ describe("console pages live API flows (zero dummy data)", () => {
     fireEvent.error(avatarImg);
     expect(profileTrigger.querySelector("img")).toBeNull();
     expect(profileTrigger.textContent).toContain("TP");
+  });
+
+  it("blocks all dashboard features behind WhatsAppOnboardingGate until Google member submits a valid WhatsApp number", async () => {
+    let savedWa = "";
+    const fetcher = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/account/session")) {
+        return Response.json({
+          ...SAMPLE_SESSION,
+          user: { ...SAMPLE_SESSION.user, whatsapp: savedWa },
+        });
+      }
+      if (u.includes("/api/account/profile") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { whatsapp?: string };
+        savedWa = "6281234567890";
+        return Response.json({
+          ok: true,
+          user: { ...SAMPLE_SESSION.user, whatsapp: body.whatsapp ? savedWa : "" },
+        });
+      }
+      if (u.includes("/api/account/wallet")) {
+        return Response.json({ shopping: 0, affiliate: 0, linked: false, history: [] });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <ConsoleShell>
+        <div>Konten Dashboard Terkunci</div>
+      </ConsoleShell>,
+    );
+
+    // Gate appears and completely hides dashboard content & sidebar navigation
+    expect(await screen.findByRole("heading", { name: "Lengkapi nomor WhatsApp" })).toBeDefined();
+    expect(screen.queryByText("Konten Dashboard Terkunci")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Navigasi akun" })).toBeNull();
+
+    // Rejects invalid number inline
+    fireEvent.change(screen.getByLabelText("Nomor WhatsApp aktif"), { target: { value: "123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan & buka Dashboard" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+
+    // Submitting valid Indonesian WA saves profile and unlocks dashboard immediately
+    fireEvent.change(screen.getByLabelText("Nomor WhatsApp aktif"), { target: { value: "081234567890" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan & buka Dashboard" }));
+
+    expect(await screen.findByText("Konten Dashboard Terkunci")).toBeDefined();
+    expect(document.querySelector("[data-whatsapp-onboarding-gate]")).toBeNull();
+  });
+
+  it("renders Google avatar and permanent Rekening Bank card in Pengaturan, plus commission withdrawal flow in Affiliate", async () => {
+    let lockedBank: {
+      bankCode: string;
+      bankLabel: string;
+      accountNumber: string;
+      accountName: string;
+      lockedAt: string;
+    } | null = null;
+    const withdrawalsList: Array<Record<string, unknown>> = [];
+
+    const fetcher = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (u.includes("/api/account/session")) {
+        return Response.json({
+          ...SAMPLE_SESSION,
+          user: { ...SAMPLE_SESSION.user, payoutBank: lockedBank },
+        });
+      }
+      if (u.includes("/api/account/profile") && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          payoutBank?: { bankCode: string; accountNumber: string; accountName: string };
+        };
+        if (body.payoutBank) {
+          lockedBank = {
+            bankCode: body.payoutBank.bankCode,
+            bankLabel: "Bank BCA",
+            accountNumber: body.payoutBank.accountNumber,
+            accountName: body.payoutBank.accountName,
+            lockedAt: "2026-12-06T12:00:00Z",
+          };
+        }
+        return Response.json({
+          ok: true,
+          user: { ...SAMPLE_SESSION.user, payoutBank: lockedBank },
+        });
+      }
+      if (u.includes("/api/account/wallet/withdraw") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { amount: number };
+        const created = {
+          id: 1,
+          code: "WD-20261206-TEST0001",
+          amount: body.amount,
+          channel: "BCA",
+          bankLabel: "Bank BCA",
+          accountNumber: "1234567890",
+          accountName: "Terry Pratama",
+          status: "pending",
+          adminNote: null,
+          processedBy: null,
+          processedAt: null,
+          createdAt: "2026-12-06 12:05:00",
+          updatedAt: "2026-12-06 12:05:00",
+        };
+        withdrawalsList.unshift(created);
+        return Response.json(
+          {
+            ok: true,
+            withdrawal: created,
+            wallet: { shopping: 0, affiliate: 25_000, linked: false, history: [] },
+            withdrawals: withdrawalsList,
+          },
+          { status: 201 },
+        );
+      }
+      if (u.includes("/api/account/wallet/withdraw")) {
+        return Response.json({
+          ok: true,
+          withdrawals: withdrawalsList,
+          payoutBank: lockedBank,
+          affiliateBalance: 100_000,
+          shoppingBalance: 0,
+          minAmount: 50_000,
+          maxAmount: 10_000_000,
+          hasActiveWithdrawal: withdrawalsList.length > 0,
+        });
+      }
+      if (u.includes("/api/account/wallet")) {
+        return Response.json({ shopping: 0, affiliate: 100_000, linked: false, history: [] });
+      }
+      if (u.includes("/api/account/affiliate")) {
+        return Response.json({
+          ok: true,
+          referralCode: "TERRY9K2",
+          referralLink: "https://axvara.tech/r/TERRY9K2",
+          affiliateBalance: 100_000,
+          referredCount: 2,
+          referrals: [],
+          history: [],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const settingsUi = wrap(<ConsoleSettingsPage />);
+    expect(await screen.findByRole("heading", { name: "Rekening Bank" })).toBeDefined();
+
+    // Google avatar photo renders in Settings Profil card
+    await waitFor(() => {
+      const img = settingsUi.container.querySelector('img[src="https://img.clerk.com/google-avatar.png"]');
+      expect(img).not.toBeNull();
+    });
+
+    // Save payout bank via permanent-lock confirmation sheet
+    fireEvent.change(screen.getByLabelText("Nama Bank"), { target: { value: "BCA" } });
+    fireEvent.change(screen.getByLabelText("Nomor Rekening"), { target: { value: "1234567890" } });
+    fireEvent.change(screen.getByLabelText("Nama Pemilik"), { target: { value: "Terry Pratama" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan rekening" }));
+
+    const lockDialog = screen.getByRole("dialog", { name: /Simpan & kunci rekening permanen/ });
+    fireEvent.click(within(lockDialog).getByRole("button", { name: "Ya, simpan permanen" }));
+
+    expect(await screen.findByText("Terkunci")).toBeDefined();
+    expect(screen.getByText("1234567890")).toBeDefined();
+
+    // Affiliate page shows withdrawal flow and updates history after submitting withdrawal
+    cleanup();
+    wrap(<ConsoleAffiliatePage />);
+    expect(await screen.findByRole("heading", { name: "Penarikan Komisi ke Rekening" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Ajukan penarikan" }));
+
+    const wdDialog = screen.getByRole("dialog", { name: "Tarik Komisi ke Rekening" });
+    fireEvent.change(within(wdDialog).getByLabelText(/Nominal penarikan/), { target: { value: "75000" } });
+    fireEvent.click(within(wdDialog).getByRole("button", { name: "Ajukan penarikan" }));
+
+    expect(await screen.findByText("WD-20261206-TEST0001")).toBeDefined();
+    expect(screen.getByText("Menunggu").getAttribute("data-tone")).toBe("warning");
   });
 });

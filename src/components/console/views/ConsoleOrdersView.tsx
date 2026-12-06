@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Check, Copy, Link2 } from "lucide-react";
 import OrderDetail from "@/components/console/OrderDetail";
-import { FieldError, Segmented, Sheet, StatusBadge } from "@/components/console/ui";
+import { Badge, FieldError, Segmented, Sheet, StatusBadge } from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { accountAdapter } from "@/lib/console/auth-adapter";
@@ -101,15 +101,15 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
     };
   }, []);
 
-  const copyInvoiceCode = async (code: string) => {
+  const copyValue = async (key: string, value: string, successMessage: string, failMessage: string) => {
     try {
-      await navigator.clipboard.writeText(code);
-      setCopiedCode(code);
-      toast.success(t("Kode invoice tersalin.", "Invoice code copied."));
+      await navigator.clipboard.writeText(value);
+      setCopiedCode(key);
+      toast.success(successMessage);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopiedCode(null), 1800);
     } catch {
-      toast.error(t("Gagal menyalin kode invoice.", "Could not copy invoice code."));
+      toast.error(failMessage);
     }
   };
 
@@ -296,29 +296,67 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                       <span className="flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
                         {(order.refundedAmount ?? 0) > 0 && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          <Badge tone="success">
                             Refund {formatRp(order.refundedAmount!, locale)}
-                          </span>
+                          </Badge>
                         )}
                       </span>
                       <span className="text-xs text-stone-500">{formatWibDateTime(order.createdAt, locale)}</span>
                     </span>
                   </button>
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-stone-500">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-stone-500">
                     <span className="font-mono break-all text-teal-800">{order.code}</span>
                     <button
                       type="button"
-                      onClick={() => void copyInvoiceCode(order.code)}
-                      title={copiedCode === order.code ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
+                      onClick={() =>
+                        void copyValue(
+                          `inv:${order.code}`,
+                          order.code,
+                          t("Kode invoice tersalin.", "Invoice code copied."),
+                          t("Gagal menyalin kode invoice.", "Could not copy invoice code."),
+                        )
+                      }
+                      title={copiedCode === `inv:${order.code}` ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
                       aria-label={t(`Salin invoice ${order.code}`, `Copy invoice ${order.code}`)}
                       className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
                     >
-                      {copiedCode === order.code ? (
+                      {copiedCode === `inv:${order.code}` ? (
                         <Check size={12} className="text-emerald-600" aria-hidden />
                       ) : (
                         <Copy size={12} aria-hidden />
                       )}
                     </button>
+                    {order.accessPin ? (
+                      <>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <span>PIN</span>
+                          <span className="cx-num font-mono font-semibold tracking-wider text-stone-900">
+                            {order.accessPin}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyValue(
+                                `pin:${order.code}`,
+                                order.accessPin!,
+                                t("PIN pesanan tersalin.", "Order PIN copied."),
+                                t("Gagal menyalin PIN pesanan.", "Could not copy order PIN."),
+                              )
+                            }
+                            title={copiedCode === `pin:${order.code}` ? t("Tersalin", "Copied") : t("Salin PIN", "Copy PIN")}
+                            aria-label={t(`Salin PIN pesanan ${order.code}`, `Copy PIN for order ${order.code}`)}
+                            className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+                          >
+                            {copiedCode === `pin:${order.code}` ? (
+                              <Check size={12} className="text-emerald-600" aria-hidden />
+                            ) : (
+                              <Copy size={12} aria-hidden />
+                            )}
+                          </button>
+                        </span>
+                      </>
+                    ) : null}
                     <span>· {orderKindLabel(order.orderKind)}</span>
                     <span>· {paymentMethodLabel(order.paymentMethod, locale)}</span>
                   </div>
@@ -327,10 +365,11 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
             </ul>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[860px] text-left text-[13px]">
+              <table className="w-full min-w-[960px] text-left text-[13px]">
                 <thead>
                   <tr className="border-b border-stone-200 bg-stone-50 text-[11px] uppercase tracking-[0.08em] text-stone-500">
                     <th scope="col" className="px-5 py-2.5 font-medium">Invoice</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">PIN</th>
                     <th scope="col" className="px-3 py-2.5 font-medium">{t("Produk", "Product")}</th>
                     <th scope="col" className="px-3 py-2.5 font-medium">{t("Lini", "Store")}</th>
                     <th scope="col" className="px-3 py-2.5 text-right font-medium">Total</th>
@@ -348,18 +387,54 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                           <span>{order.code}</span>
                           <button
                             type="button"
-                            onClick={() => void copyInvoiceCode(order.code)}
-                            title={copiedCode === order.code ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
+                            onClick={() =>
+                              void copyValue(
+                                `inv:${order.code}`,
+                                order.code,
+                                t("Kode invoice tersalin.", "Invoice code copied."),
+                                t("Gagal menyalin kode invoice.", "Could not copy invoice code."),
+                              )
+                            }
+                            title={copiedCode === `inv:${order.code}` ? t("Tersalin", "Copied") : t("Salin invoice", "Copy invoice")}
                             aria-label={t(`Salin invoice ${order.code}`, `Copy invoice ${order.code}`)}
                             className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-stone-500 transition hover:border-stone-200 hover:bg-stone-100 hover:text-stone-900"
                           >
-                            {copiedCode === order.code ? (
+                            {copiedCode === `inv:${order.code}` ? (
                               <Check size={13} className="text-emerald-600" aria-hidden />
                             ) : (
                               <Copy size={13} aria-hidden />
                             )}
                           </button>
                         </div>
+                      </td>
+                      <td className="cx-num whitespace-nowrap px-3 py-2.5 font-mono text-xs">
+                        {order.accessPin ? (
+                          <div className="inline-flex items-center gap-1">
+                            <span className="font-semibold tracking-wider text-stone-900">{order.accessPin}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyValue(
+                                  `pin:${order.code}`,
+                                  order.accessPin!,
+                                  t("PIN pesanan tersalin.", "Order PIN copied."),
+                                  t("Gagal menyalin PIN pesanan.", "Could not copy order PIN."),
+                                )
+                              }
+                              title={copiedCode === `pin:${order.code}` ? t("Tersalin", "Copied") : t("Salin PIN", "Copy PIN")}
+                              aria-label={t(`Salin PIN pesanan ${order.code}`, `Copy PIN for order ${order.code}`)}
+                              className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-stone-500 transition hover:border-stone-200 hover:bg-stone-100 hover:text-stone-900"
+                            >
+                              {copiedCode === `pin:${order.code}` ? (
+                                <Check size={13} className="text-emerald-600" aria-hidden />
+                              ) : (
+                                <Copy size={13} aria-hidden />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-stone-400">—</span>
+                        )}
                       </td>
                       <td className="max-w-[280px] px-3 py-2.5">
                         <p className="truncate font-medium text-stone-900">{order.title}</p>
@@ -376,9 +451,9 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <StatusBadge status={order.status} fulfillmentStatus={order.fulfillmentStatus} />
                           {(order.refundedAmount ?? 0) > 0 && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            <Badge tone="success">
                               Refund {formatRp(order.refundedAmount!, locale)}
-                            </span>
+                            </Badge>
                           )}
                         </div>
                       </td>

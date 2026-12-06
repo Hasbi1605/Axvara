@@ -1,17 +1,20 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, Copy, Link2, Wallet } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, Copy, Landmark, Link2, Wallet } from "lucide-react";
 import { CxIcon } from "@/components/console/CxIcon";
 import styles from "@/components/console/AffiliateHero.module.css";
 import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
 import { formatWibDateTime } from "@/lib/console/orders";
-import { FieldError, Panel, Sheet } from "@/components/console/ui";
+import { Badge, FieldError, Panel, Sheet } from "@/components/console/ui";
+import { AffiliateWithdrawSheet, withdrawalStatusMeta } from "@/components/console/AffiliateWithdrawSheet";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { useConsoleWallet } from "@/components/console/useConsoleWallet";
 import { useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { useOptionalToast } from "@/components/ui/Toast";
 import type { WalletLedgerEntry, WalletView } from "@/lib/wallet/link";
+import { maskPayoutAccountNumber } from "@/lib/wallet/payout-banks";
+import type { WalletWithdrawalRecord } from "@/lib/wallet/withdrawals";
 
 type AffiliateResponse = {
   ok: boolean;
@@ -56,6 +59,9 @@ export default function ConsoleAffiliatePage() {
   const toast = useOptionalToast();
 
   const [data, setData] = useState<AffiliateResponse | null>(null);
+  const [withdrawals, setWithdrawals] = useState<WalletWithdrawalRecord[]>([]);
+  const [hasActiveWithdrawal, setHasActiveWithdrawal] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState<"link" | "code" | null>(null);
@@ -73,13 +79,33 @@ export default function ConsoleAffiliatePage() {
     setLoading(true);
     setFailed(false);
     try {
-      const res = await fetch("/api/account/affiliate", {
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      if (!res.ok) throw new Error("affiliate_failed");
-      const payload = (await res.json()) as AffiliateResponse;
+      const [affRes, wdRes] = await Promise.all([
+        fetch("/api/account/affiliate", {
+          cache: "no-store",
+          credentials: "same-origin",
+        }),
+        fetch("/api/account/wallet/withdraw", {
+          cache: "no-store",
+          credentials: "same-origin",
+        }).catch(() => null),
+      ]);
+      if (!affRes.ok) throw new Error("affiliate_failed");
+      const payload = (await affRes.json()) as AffiliateResponse;
       setData(payload);
+      if (wdRes && wdRes.ok) {
+        const wdPayload = (await wdRes.json().catch(() => null)) as {
+          withdrawals?: WalletWithdrawalRecord[];
+          hasActiveWithdrawal?: boolean;
+        } | null;
+        if (Array.isArray(wdPayload?.withdrawals)) {
+          setWithdrawals(wdPayload.withdrawals);
+          setHasActiveWithdrawal(
+            typeof wdPayload.hasActiveWithdrawal === "boolean"
+              ? wdPayload.hasActiveWithdrawal
+              : wdPayload.withdrawals.some((w) => w.status === "pending" || w.status === "processing"),
+          );
+        }
+      }
     } catch {
       setFailed(true);
     } finally {
@@ -200,6 +226,14 @@ export default function ConsoleAffiliatePage() {
           Affiliate
         </h1>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setWithdrawOpen(true)}
+            className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700"
+          >
+            <Landmark size={14} aria-hidden />
+            {t("Tarik ke Rekening", "Withdraw to Bank")}
+          </button>
           {affiliateBalance != null && affiliateBalance >= 1_000 ? (
             <button
               type="button"
@@ -210,7 +244,7 @@ export default function ConsoleAffiliatePage() {
                 setTransferError("");
                 setTransferOpen(true);
               }}
-              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700"
+              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-4 text-[13px] font-semibold text-stone-900 transition hover:bg-stone-100"
             >
               <ArrowRightLeft size={14} aria-hidden />
               {t("Pindah ke Saldo Belanja", "Transfer to Shopping Balance")}
@@ -251,8 +285,8 @@ export default function ConsoleAffiliatePage() {
 
           <p className="mt-3.5 max-w-[520px] text-[13px] leading-relaxed text-[#dfd5c8]">
             {t(
-              "Bagikan link referral Anda. Komisi terverifikasi masuk ke Saldo Affiliate dan dapat dipindahkan ke Saldo Belanja kapan saja (min. Rp1.000, khusus untuk belanja di AXVARA).",
-              "Share your referral link. Verified commissions credit to your Affiliate Balance and can be transferred to Shopping Balance anytime (min. Rp1,000, usable for AXVARA purchases).",
+              "Bagikan link referral Anda. Komisi terverifikasi masuk ke Saldo Affiliate dan dapat dipindahkan ke Saldo Belanja (min. Rp1.000) atau ditarik ke rekening bank (min. Rp50.000).",
+              "Share your referral link. Verified commissions credit to your Affiliate Balance and can be transferred to Shopping Balance (min. Rp1,000) or withdrawn to your bank account (min. Rp50,000).",
             )}
           </p>
 
@@ -279,9 +313,11 @@ export default function ConsoleAffiliatePage() {
             {affiliateBalance != null ? amount(affiliateBalance) : "—"}
           </strong>
           <span className="mt-1.5 text-xs text-stone-600">
-            {affiliateBalance != null && affiliateBalance >= 1_000
-              ? t("Siap dipindah ke Saldo Belanja", "Ready to transfer to Shopping Balance")
-              : t("Minimal Rp1.000 untuk dipindah ke Saldo Belanja", "Min. Rp1,000 to transfer to Shopping Balance")}
+            {affiliateBalance != null && affiliateBalance >= 50_000
+              ? t("Siap dipindah atau ditarik ke rekening", "Ready to transfer or withdraw to bank")
+              : affiliateBalance != null && affiliateBalance >= 1_000
+                ? t("Siap dipindah ke Saldo Belanja (min. Rp50.000 untuk rekening)", "Ready for Shopping Balance (min. Rp50,000 for bank)")
+                : t("Min. Rp1.000 ke Saldo Belanja · Rp50.000 ke rekening", "Min. Rp1,000 to Shopping · Rp50,000 to bank")}
           </span>
         </Link>
 
@@ -314,7 +350,96 @@ export default function ConsoleAffiliatePage() {
           </button>
         </Panel>
       ) : (
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+        <>
+          <section aria-labelledby="withdrawals-title" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 id="withdrawals-title" className="text-base font-semibold tracking-tight text-stone-900">
+                  {t("Penarikan Komisi ke Rekening", "Commission Bank Withdrawals")}
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-600">
+                  {profile?.payoutBank ? (
+                    <>
+                      {t("Rekening terdaftar:", "Registered account:")}{" "}
+                      <span className="font-medium text-stone-900">{profile.payoutBank.bankLabel}</span>{" "}
+                      <span className="cx-num font-mono text-stone-700">
+                        {maskPayoutAccountNumber(profile.payoutBank.accountNumber)}
+                      </span>{" "}
+                      ({profile.payoutBank.accountName})
+                    </>
+                  ) : (
+                    t(
+                      "Atur rekening bank permanen di Pengaturan akun untuk mulai mencairkan komisi.",
+                      "Set your permanent bank account in Settings to withdraw commissions.",
+                    )
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!profile?.payoutBank ? (
+                  <Link
+                    href="/akun/pengaturan#rekening-bank"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-stone-900 transition hover:bg-stone-100"
+                  >
+                    <Landmark size={13} aria-hidden />
+                    {t("Atur rekening", "Set bank account")}
+                  </Link>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setWithdrawOpen(true)}
+                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg cx-primary px-3.5 text-xs font-semibold text-white transition hover:bg-stone-700"
+                >
+                  {t("Ajukan penarikan", "Request withdrawal")}
+                </button>
+              </div>
+            </div>
+
+            {withdrawals.length === 0 ? (
+              <div className="px-6 py-7 text-center">
+                <p className="text-sm font-medium text-stone-900">
+                  {t("Belum ada pengajuan penarikan komisi.", "No withdrawal requests yet.")}
+                </p>
+                <p className="mt-1 text-xs text-stone-600">
+                  {t(
+                    "Minimal penarikan Rp50.000 ke rekening bank atau e-wallet terdaftar Anda.",
+                    "Minimum withdrawal is Rp50,000 to your registered bank or e-wallet.",
+                  )}
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-stone-200">
+                {withdrawals.map((w) => {
+                  const st = withdrawalStatusMeta(w.status, locale === "en");
+                  return (
+                    <li key={w.code} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 text-sm sm:px-6">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="cx-num font-mono text-xs font-semibold text-stone-900">{w.code}</span>
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                        </div>
+                        <p className="text-xs text-stone-600">
+                          {w.bankLabel} · <span className="cx-num font-mono">{maskPayoutAccountNumber(w.accountNumber)}</span> ·{" "}
+                          {w.accountName}
+                        </p>
+                        {w.adminNote ? (
+                          <p className="text-xs text-stone-500">
+                            {t("Catatan admin:", "Admin note:")} {w.adminNote}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <strong className="cx-num text-stone-900">{amount(w.amount)}</strong>
+                        <p className="text-xs text-stone-500">{formatWibDateTime(w.createdAt, locale)}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <div className="grid min-w-0 gap-4 xl:grid-cols-2">
           <section aria-labelledby="referral-title" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
             <div className="border-b border-stone-200 px-5 py-4 sm:px-6">
               <h2 id="referral-title" className="text-base font-semibold tracking-tight text-stone-900">
@@ -397,7 +522,26 @@ export default function ConsoleAffiliatePage() {
             )}
           </section>
         </div>
+        </>
       )}
+
+      <AffiliateWithdrawSheet
+        open={withdrawOpen}
+        onClose={() => setWithdrawOpen(false)}
+        affiliateBalance={affiliateBalance ?? 0}
+        hasActiveWithdrawal={hasActiveWithdrawal}
+        onSubmitted={({ wallet: nextWallet, withdrawals: nextWithdrawals }) => {
+          if (nextWallet) setWallet(nextWallet);
+          else refreshWallet();
+          if (Array.isArray(nextWithdrawals)) {
+            setWithdrawals(nextWithdrawals);
+            setHasActiveWithdrawal(
+              nextWithdrawals.some((w) => w.status === "pending" || w.status === "processing"),
+            );
+          }
+          void loadAffiliate();
+        }}
+      />
 
       <Sheet
         open={transferOpen}

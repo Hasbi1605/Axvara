@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, CircleAlert, Trash2 } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Landmark, Lock, Trash2 } from "lucide-react";
 import { Collapse } from "@/components/ui/Collapse";
 import { CxIcon } from "@/components/console/CxIcon";
 import { Badge, FieldError, Panel, PanelHeader, Sheet } from "@/components/console/ui";
@@ -13,14 +13,16 @@ import { useConsoleWallet } from "@/components/console/useConsoleWallet";
 import { useBuyerAuth } from "@/components/console/ClerkRuntimeContext";
 import { accountAdapter } from "@/lib/console/auth-adapter";
 import { walletAmount } from "@/lib/i18n/wallet";
-import { formatWibMonthYear, type AccountOrdersResponse } from "@/lib/console/orders";
+import { formatWibDateTime, formatWibMonthYear, type AccountOrdersResponse } from "@/lib/console/orders";
+import { isValidWaNumber } from "@/lib/order-contact";
+import { PAYOUT_BANK_OPTIONS, payoutBankLabel } from "@/lib/wallet/payout-banks";
 import { useOptionalToast } from "@/components/ui/Toast";
 
 export default function ConsoleSettingsPage() {
   const router = useRouter();
   const buyerAuth = useBuyerAuth();
   const toast = useOptionalToast();
-  const { profile, saveProfile: persistProfile } = useConsoleProfile();
+  const { profile, saveProfile: persistProfile, savePayoutBank } = useConsoleProfile();
   const { wallet } = useConsoleWallet();
   const { locale, setLocale, t } = useConsolePreferences();
 
@@ -28,9 +30,19 @@ export default function ConsoleSettingsPage() {
   const [name, setName] = useState<string>(profile?.name ?? "");
   const [wa, setWa] = useState<string>(profile?.wa ?? "");
   const email = profile?.email ?? "";
+  const avatarUrl = profile?.imageUrl?.trim() || null;
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [nameError, setNameError] = useState("");
   const [waError, setWaError] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Payout bank card state
+  const [bankCode, setBankCode] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [bankError, setBankError] = useState("");
+  const [bankConfirmOpen, setBankConfirmOpen] = useState(false);
+  const [savingBank, setSavingBank] = useState(false);
 
   // Real active orders count for delete-account guard
   const [activeOrdersCount, setActiveOrdersCount] = useState<number | null>(null);
@@ -48,6 +60,10 @@ export default function ConsoleSettingsPage() {
   const [deletePin, setDeletePin] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
 
   useEffect(() => {
     if (!profile) return;
@@ -81,11 +97,11 @@ export default function ConsoleSettingsPage() {
     } else {
       setNameError("");
     }
-    if (
-      trimmedWa.length > 0 &&
-      (!/^[+\d\s()-]+$/.test(trimmedWa) || trimmedWa.replace(/\D/g, "").length < 8 || trimmedWa.replace(/\D/g, "").length > 15)
-    ) {
-      setWaError(t("Masukkan nomor WhatsApp yang valid (8–15 angka).", "Enter a valid WhatsApp number (8–15 digits)."));
+    if (!trimmedWa) {
+      setWaError(t("Nomor WhatsApp wajib diisi dan tidak dapat dikosongkan.", "A WhatsApp number is required and cannot be empty."));
+      hasErr = true;
+    } else if (!isValidWaNumber(trimmedWa)) {
+      setWaError(t("Masukkan nomor WhatsApp yang valid (08… atau format internasional +62…).", "Enter a valid WhatsApp number (08… or international +62…)."));
       hasErr = true;
     } else {
       setWaError("");
@@ -96,10 +112,60 @@ export default function ConsoleSettingsPage() {
     try {
       await persistProfile({ name: trimmedName, wa: trimmedWa });
       toast.success(t("Perubahan profil berhasil disimpan.", "Profile changes saved."));
-    } catch {
-      toast.error(t("Gagal menyimpan perubahan profil.", "Could not save profile changes."));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(
+        msg && msg !== "profile_update_failed" && msg !== "profile_service_unavailable"
+          ? msg
+          : t("Gagal menyimpan perubahan profil.", "Could not save profile changes."),
+      );
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const requestSaveBank = () => {
+    const cleanNumber = accountNumber.replace(/[\s-]+/g, "").trim();
+    const cleanName = accountName.replace(/\s+/g, " ").trim();
+    if (!bankCode) {
+      setBankError(t("Pilih nama bank atau e-wallet terlebih dahulu.", "Please choose a bank or e-wallet."));
+      return;
+    }
+    if (!/^\d{8,20}$/.test(cleanNumber)) {
+      setBankError(t("Nomor rekening harus berupa 8–20 digit angka.", "Account number must be 8–20 digits."));
+      return;
+    }
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      setBankError(t("Masukkan nama pemilik rekening sesuai buku tabungan (min. 2 karakter).", "Enter account holder name (min. 2 characters)."));
+      return;
+    }
+    setBankError("");
+    setBankConfirmOpen(true);
+  };
+
+  const confirmSaveBank = async () => {
+    const cleanNumber = accountNumber.replace(/[\s-]+/g, "").trim();
+    const cleanName = accountName.replace(/\s+/g, " ").trim();
+    setSavingBank(true);
+    setBankError("");
+    try {
+      await savePayoutBank({
+        bankCode,
+        accountNumber: cleanNumber,
+        accountName: cleanName,
+      });
+      setBankConfirmOpen(false);
+      toast.success(t("Rekening bank tersimpan dan dikunci permanen.", "Bank account saved and permanently locked."));
+    } catch (err) {
+      setBankConfirmOpen(false);
+      const msg = err instanceof Error ? err.message : "";
+      setBankError(
+        msg && msg !== "payout_bank_update_failed" && msg !== "profile_service_unavailable"
+          ? msg
+          : t("Gagal menyimpan rekening bank. Coba lagi sebentar.", "Could not save bank account. Please try again."),
+      );
+    } finally {
+      setSavingBank(false);
     }
   };
 
@@ -172,6 +238,16 @@ export default function ConsoleSettingsPage() {
   };
 
   const joinedLabel = formatWibMonthYear(profile?.createdAt, locale);
+  const payoutBank = profile?.payoutBank ?? null;
+  const bankOptions = PAYOUT_BANK_OPTIONS.filter((opt) => opt.kind === "bank");
+  const ewalletOptions = PAYOUT_BANK_OPTIONS.filter((opt) => opt.kind === "ewallet");
+  const initials =
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") || "AX";
   const inputCls =
     "h-10 w-full rounded-md border border-stone-200 bg-stone-50 px-3.5 text-[13px] text-stone-900 placeholder:text-stone-500";
 
@@ -188,8 +264,25 @@ export default function ConsoleSettingsPage() {
           <PanelHeader id="profil-title" title={t("Profil", "Profile")} />
           <div className="space-y-4">
             <div className="flex items-center gap-4">
-              <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center rounded-lg bg-stone-200 font-display text-base font-bold text-stone-700">
-                {name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "AX"}
+              <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-200 font-display text-base font-bold text-stone-700">
+                {avatarUrl && !avatarFailed ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    ref={(el) => {
+                      if (el && el.complete && el.naturalWidth === 0) setAvatarFailed(true);
+                    }}
+                    src={avatarUrl}
+                    alt=""
+                    width={56}
+                    height={56}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                    draggable={false}
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  initials
+                )}
               </span>
               <div>
                 <p className="text-[13px] font-medium text-stone-900">{name || t("Memuat profil…", "Loading profile…")}</p>
@@ -250,6 +343,152 @@ export default function ConsoleSettingsPage() {
         </Panel>
 
         <div className="min-w-0 space-y-5">
+          <section id="rekening-bank" aria-labelledby="bank-title" className="cx-panel min-w-0 p-5 sm:p-6">
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border border-stone-200 bg-stone-50 text-stone-700">
+                  <CxIcon icon={Landmark} size={18} />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="bank-title" className="text-base font-semibold tracking-tight text-stone-900">
+                    {t("Rekening Bank", "Bank Account")}
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-stone-600">
+                    {t("Untuk penarikan komisi (Permanen)", "For commission withdrawals (Permanent)")}
+                  </p>
+                </div>
+              </div>
+              <Badge tone={payoutBank ? "success" : "neutral"}>
+                {payoutBank ? t("Terkunci", "Locked") : t("Belum diatur", "Not set")}
+              </Badge>
+            </div>
+
+            {payoutBank ? (
+              <div className="space-y-4">
+                <dl className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-stone-50 px-4 text-[13px]">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <dt className="text-stone-600">{t("Bank / E-Wallet", "Bank / E-Wallet")}</dt>
+                    <dd className="font-semibold text-stone-900">{payoutBank.bankLabel}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <dt className="text-stone-600">{t("Nomor Rekening", "Account Number")}</dt>
+                    <dd className="cx-num font-mono font-semibold text-stone-900">{payoutBank.accountNumber}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <dt className="text-stone-600">{t("Nama Pemilik", "Account Holder")}</dt>
+                    <dd className="font-medium text-stone-900">{payoutBank.accountName}</dd>
+                  </div>
+                  {payoutBank.lockedAt ? (
+                    <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                      <dt className="text-stone-500">{t("Tersimpan sejak", "Saved since")}</dt>
+                      <dd className="text-stone-600">{formatWibDateTime(payoutBank.lockedAt, locale)}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock size={13} className="shrink-0 text-stone-500" aria-hidden />
+                    {t(
+                      "Rekening dikunci permanen. Hubungi admin jika perlu perubahan.",
+                      "Locked permanently. Contact admin if you need changes.",
+                    )}
+                  </span>
+                  <Link href="/akun/affiliate" className="font-semibold text-teal-800 hover:underline">
+                    {t("Tarik komisi →", "Withdraw commission →")}
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="bank-code" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.04em] text-stone-600">
+                    {t("Nama Bank", "Bank Name")}
+                  </label>
+                  <select
+                    id="bank-code"
+                    value={bankCode}
+                    onChange={(e) => {
+                      setBankCode(e.target.value);
+                      if (bankError) setBankError("");
+                    }}
+                    className={inputCls}
+                  >
+                    <option value="">{t("Pilih Bank / E-Wallet", "Select Bank / E-Wallet")}</option>
+                    <optgroup label={t("Bank", "Banks")}>
+                      {bankOptions.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="E-Wallet">
+                      {ewalletOptions.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="bank-account-number" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.04em] text-stone-600">
+                    {t("Nomor Rekening", "Account Number")}
+                  </label>
+                  <input
+                    id="bank-account-number"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={accountNumber}
+                    onChange={(e) => {
+                      setAccountNumber(e.target.value.replace(/[^\d\s-]/g, ""));
+                      if (bankError) setBankError("");
+                    }}
+                    placeholder={t("Contoh: 1234567890", "Example: 1234567890")}
+                    className={`${inputCls} cx-num font-mono`}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="bank-account-name" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.04em] text-stone-600">
+                    {t("Nama Pemilik", "Account Holder Name")}
+                  </label>
+                  <input
+                    id="bank-account-name"
+                    autoComplete="name"
+                    maxLength={80}
+                    value={accountName}
+                    onChange={(e) => {
+                      setAccountName(e.target.value);
+                      if (bankError) setBankError("");
+                    }}
+                    placeholder={t("Sesuai buku tabungan", "As shown on bank account")}
+                    className={inputCls}
+                  />
+                </div>
+
+                {bankError ? <FieldError id="bank-err">{bankError}</FieldError> : null}
+
+                <p className="text-xs leading-relaxed text-stone-500">
+                  {t(
+                    "Pastikan data sesuai. Setelah disimpan, rekening akan dikunci permanen demi keamanan penarikan komisi.",
+                    "Double-check your details. Once saved, the account locks permanently to protect your payouts.",
+                  )}
+                </p>
+
+                <button
+                  type="button"
+                  disabled={savingBank}
+                  onClick={requestSaveBank}
+                  className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md cx-primary px-4 text-[13px] font-semibold text-white transition hover:bg-stone-700 active:translate-y-px disabled:opacity-60"
+                >
+                  {savingBank ? t("Menyimpan…", "Saving…") : t("Simpan rekening", "Save bank account")}
+                </button>
+              </div>
+            )}
+          </section>
+
           <section className="cx-panel p-5 sm:p-6" aria-labelledby="claim-guest-title">
             <button
               type="button"
@@ -390,6 +629,53 @@ export default function ConsoleSettingsPage() {
           </button>
         </div>
       </section>
+
+      <Sheet
+        open={bankConfirmOpen}
+        onClose={() => !savingBank && setBankConfirmOpen(false)}
+        title={t("Simpan & kunci rekening permanen?", "Save & lock bank account permanently?")}
+        desc={t(
+          "Periksa kembali rincian rekening di bawah ini. Setelah dikonfirmasi, perubahan rekening hanya bisa dilakukan oleh admin AXVARA.",
+          "Review the account details below. Once confirmed, only AXVARA admin can modify or reset it.",
+        )}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={savingBank}
+              onClick={() => setBankConfirmOpen(false)}
+              className="cx-order-secondary cursor-pointer"
+            >
+              {t("Periksa lagi", "Review again")}
+            </button>
+            <button
+              type="button"
+              disabled={savingBank}
+              onClick={() => void confirmSaveBank()}
+              className="cx-order-action cx-primary cursor-pointer"
+            >
+              {savingBank ? t("Menyimpan…", "Saving…") : t("Ya, simpan permanen", "Yes, lock permanently")}
+            </button>
+          </>
+        }
+      >
+        <dl className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-stone-50 px-4 text-[13px]">
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <dt className="text-stone-600">{t("Bank / E-Wallet", "Bank / E-Wallet")}</dt>
+            <dd className="font-semibold text-stone-900">{payoutBankLabel(bankCode)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <dt className="text-stone-600">{t("Nomor Rekening", "Account Number")}</dt>
+            <dd className="cx-num font-mono font-semibold text-stone-900">
+              {accountNumber.replace(/[\s-]+/g, "").trim()}
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <dt className="text-stone-600">{t("Nama Pemilik", "Account Holder")}</dt>
+            <dd className="font-medium text-stone-900">{accountName.replace(/\s+/g, " ").trim()}</dd>
+          </div>
+        </dl>
+      </Sheet>
 
       <Sheet
         open={accountAction !== null}

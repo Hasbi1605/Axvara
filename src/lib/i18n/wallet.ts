@@ -17,6 +17,7 @@ export function walletActivityLabel(reason: string, locale: Locale): string {
     case "bonus": return en ? "Balance bonus" : "Bonus Saldo";
     case "penalty_deduction": return en ? "Admin deduction" : "Pemotongan Admin";
     case "withdrawal": return en ? "Withdrawal" : "Penarikan Saldo";
+    case "withdrawal_refund": return en ? "Withdrawal refund" : "Pengembalian Penarikan";
     default: return en ? "Wallet transaction" : "Transaksi Wallet";
   }
 }

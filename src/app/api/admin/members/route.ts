@@ -12,7 +12,14 @@ import { resolveEffectiveBuyerStatus, type BuyerAccountStatus } from "@/lib/buye
 import { escapeHtml } from "@/lib/telegram/messages/format";
 import { creditWallet, debitWallet, getWalletSnapshot } from "@/lib/wallet";
 import { unlinkBuyerTelegram } from "@/lib/wallet/link";
+import {
+  buildBuyerPayoutBankView,
+  normalizePayoutAccountName,
+  normalizePayoutAccountNumber,
+  normalizePayoutBankCode,
+} from "@/lib/wallet/payout-banks";
 import { retireStaleTopups } from "@/lib/wallet/topups";
+import { listAdminWithdrawals, processAdminWithdrawal } from "@/lib/wallet/withdrawals";
 import { recordSecurityEvent, securitySubject } from "@/lib/security-events";
 import { isForwardEmailConfigured, sendForwardEmail } from "@/lib/warung-rebahan/forward-sender";
 
@@ -88,6 +95,23 @@ const postSchema = z.discriminatedUnion("action", [
     note: z.string().trim().max(240).optional(),
     notifyMember: z.boolean().optional(),
     idempotencyKey: z.string().regex(/^[a-zA-Z0-9:_./-]{8,160}$/),
+  }),
+  z.object({
+    action: z.literal("update_payout_bank"),
+    buyerId: BUYER_ID_Z,
+    bankCode: z.string().trim().min(2).max(24),
+    accountNumber: z.string().trim().min(6).max(32),
+    accountName: z.string().trim().min(2).max(80),
+  }),
+  z.object({
+    action: z.literal("reset_payout_bank"),
+    buyerId: BUYER_ID_Z,
+  }),
+  z.object({
+    action: z.literal("process_withdrawal"),
+    code: z.string().trim().regex(/^WD-\d{8}-[A-Z0-9]{6,12}$/, "Kode penarikan tidak valid."),
+    decision: z.enum(["mark_processing", "mark_paid", "reject"]),
+    adminNote: z.string().trim().max(240).optional(),
   }),
 ]);
 
@@ -220,12 +244,105 @@ async function notifyMemberWalletAdjusted(params: {
   }
 }
 
+async function notifyMemberWithdrawalProcessed(params: {
+  db: ReturnType<typeof createDatabaseAccess>;
+  buyerId: string | null;
+  email: string;
+  name: string;
+  code: string;
+  amount: number;
+  bankLabel: string;
+  accountNumber: string;
+  decision: "mark_paid" | "reject";
+  adminNote: string | null;
+}): Promise<void> {
+  const rpAmount = `Rp${Math.max(0, params.amount).toLocaleString("id-ID")}`;
+  const isPaid = params.decision === "mark_paid";
+
+  if (params.buyerId) {
+    const waRow = await params.db
+      .queryFirst("SELECT telegram_user_id FROM wallet_accounts WHERE buyer_id=? LIMIT 1", params.buyerId)
+      .catch(() => null);
+    const tgId = waRow?.telegram_user_id ? String(waRow.telegram_user_id) : null;
+    if (
+      tgId &&
+      /^[1-9]\d*$/.test(tgId) &&
+      Number.isSafeInteger(Number(tgId)) &&
+      process.env.TELEGRAM_BOT_ENABLED === "true" &&
+      process.env.TELEGRAM_BOT_TOKEN
+    ) {
+      try {
+        const { sendMessage } = await import("@/lib/telegram/api");
+        const lines = isPaid
+          ? [
+              `✅ <b>Penarikan Komisi Berhasil Ditransfer</b>`,
+              ``,
+              `Kode    : <code>${escapeHtml(params.code)}</code>`,
+              `Nominal : <b>${escapeHtml(rpAmount)}</b>`,
+              `Tujuan  : ${escapeHtml(params.bankLabel)} (${escapeHtml(params.accountNumber)})`,
+              ...(params.adminNote ? [`Catatan : ${escapeHtml(params.adminNote)}`] : []),
+            ]
+          : [
+              `⚠️ <b>Pengajuan Penarikan Komisi Ditolak</b>`,
+              ``,
+              `Kode    : <code>${escapeHtml(params.code)}</code>`,
+              `Nominal : <b>${escapeHtml(rpAmount)}</b> (dikembalikan ke Saldo Affiliate)`,
+              ...(params.adminNote ? [`Alasan  : ${escapeHtml(params.adminNote)}`] : []),
+            ];
+        await sendMessage({
+          chat_id: tgId,
+          text: lines.join("\n"),
+          parse_mode: "HTML",
+        }).catch(() => undefined);
+      } catch {
+        /* best-effort Telegram notification */
+      }
+    }
+  }
+
+  const email = params.email.trim();
+  if (email && email.includes("@") && !email.endsWith(".invalid") && isForwardEmailConfigured()) {
+    try {
+      const greeting = params.name ? `Halo ${params.name.split(/\s+/)[0]},` : "Halo,";
+      const noteText = params.adminNote ? `\nCatatan admin: ${params.adminNote}` : "";
+      const subject = isPaid
+        ? `Penarikan Komisi ${params.code} Berhasil (${rpAmount})`
+        : `Pengajuan Penarikan ${params.code} Ditolak — Saldo Dikembalikan`;
+      const text = isPaid
+        ? `${greeting}\n\nPengajuan penarikan komisi ${params.code} sebesar ${rpAmount} telah ditransfer ke ${params.bankLabel} (${params.accountNumber}).${noteText}\n\nLihat riwayat di https://axvara.tech/akun/affiliate`
+        : `${greeting}\n\nPengajuan penarikan komisi ${params.code} sebesar ${rpAmount} ditolak oleh admin dan saldo telah dikembalikan penuh ke Saldo Affiliate Anda.${noteText}\n\nLihat riwayat di https://axvara.tech/akun/affiliate`;
+      const html = isPaid
+        ? `<p>${escapeHtml(greeting)}</p><p>Pengajuan penarikan komisi <strong>${escapeHtml(params.code)}</strong> sebesar <strong>${escapeHtml(rpAmount)}</strong> telah ditransfer ke <strong>${escapeHtml(params.bankLabel)} (${escapeHtml(params.accountNumber)})</strong>.</p>${params.adminNote ? `<p>Catatan admin: ${escapeHtml(params.adminNote)}</p>` : ""}<p><a href="https://axvara.tech/akun/affiliate">Lihat Riwayat Penarikan →</a></p>`
+        : `<p>${escapeHtml(greeting)}</p><p>Pengajuan penarikan komisi <strong>${escapeHtml(params.code)}</strong> sebesar <strong>${escapeHtml(rpAmount)}</strong> ditolak oleh admin. Saldo telah dikembalikan penuh ke Saldo Affiliate Anda.</p>${params.adminNote ? `<p>Alasan: ${escapeHtml(params.adminNote)}</p>` : ""}<p><a href="https://axvara.tech/akun/affiliate">Lihat Riwayat Penarikan →</a></p>`;
+      await sendForwardEmail({
+        to: email,
+        subject,
+        text,
+        html,
+        timeoutMs: 8_000,
+        idempotencyKey: `wallet-withdrawal-notify:${params.code}:${params.decision}`.slice(0, 180),
+      }).catch(() => undefined);
+    } catch {
+      /* best-effort email notification */
+    }
+  }
+}
+
 export async function GET(req: NextRequest) {
   if (!(await requireAdmin(req))) return jsonAdmin({ error: "Unauthorized" }, 401);
   const db = createDatabaseAccess();
   if (!db.d1) return jsonAdmin({ error: "database_unavailable" }, 503);
 
   const url = new URL(req.url);
+  const view = url.searchParams.get("view")?.trim().toLowerCase() || "";
+  if (view === "withdrawals") {
+    const wdStatus = url.searchParams.get("withdrawalStatus")?.trim().toLowerCase() || undefined;
+    const wdLimitRaw = Number.parseInt(url.searchParams.get("limit") ?? "60", 10);
+    const wdLimit = Number.isFinite(wdLimitRaw) ? Math.min(Math.max(wdLimitRaw, 1), 100) : 60;
+    const list = await listAdminWithdrawals(db, { status: wdStatus, limit: wdLimit });
+    return jsonAdmin({ ok: true, ...list });
+  }
+
   const buyerId = url.searchParams.get("buyerId")?.trim() || null;
 
   if (buyerId) {
@@ -237,6 +354,7 @@ export async function GET(req: NextRequest) {
               bu.pin_hash IS NOT NULL AS has_pin, bu.pin_failed_attempts, bu.pin_locked_until,
               bu.account_status, bu.suspended_until, bu.status_reason, bu.status_updated_at,
               bu.admin_notes, bu.session_epoch,
+              bu.payout_bank_code, bu.payout_account_number, bu.payout_account_name, bu.payout_bank_locked_at,
               bu.deleted_at, bu.created_at, bu.updated_at,
               wa.id AS wallet_account_id, wa.telegram_user_id,
               ${SHOPPING_BAL_EXPR} AS shopping_balance,
@@ -349,6 +467,12 @@ export async function GET(req: NextRequest) {
         statusUpdatedAt: member.status_updated_at ? String(member.status_updated_at) : null,
         adminNotes: member.admin_notes ? String(member.admin_notes) : null,
         sessionEpoch: Number(member.session_epoch ?? 1),
+        payoutBank: buildBuyerPayoutBankView({
+          payout_bank_code: member.payout_bank_code != null ? String(member.payout_bank_code) : null,
+          payout_account_number: member.payout_account_number != null ? String(member.payout_account_number) : null,
+          payout_account_name: member.payout_account_name != null ? String(member.payout_account_name) : null,
+          payout_bank_locked_at: member.payout_bank_locked_at != null ? String(member.payout_bank_locked_at) : null,
+        }),
         deletedAt,
         createdAt: String(member.created_at),
         telegramUserId: tgUserId,
@@ -438,11 +562,12 @@ export async function GET(req: NextRequest) {
         ? "order_count DESC, bu.created_at DESC"
         : "bu.created_at DESC";
 
-  const [rows, countsRow] = await Promise.all([
+  const [rows, countsRow, pendingWdRow] = await Promise.all([
     db.queryAll(
       `SELECT bu.id, bu.email, bu.name, bu.whatsapp, bu.referral_code,
               bu.pin_hash IS NOT NULL AS has_pin, bu.pin_locked_until,
               bu.account_status, bu.suspended_until, bu.status_reason, bu.admin_notes,
+              bu.payout_bank_code, bu.payout_account_number, bu.payout_account_name, bu.payout_bank_locked_at,
               bu.deleted_at, bu.created_at,
               wa.telegram_user_id,
               ${SHOPPING_BAL_EXPR} AS shopping_balance,
@@ -468,6 +593,11 @@ export async function GET(req: NextRequest) {
          FROM buyer_users bu
          LEFT JOIN wallet_accounts wa ON wa.buyer_id=bu.id`,
     ),
+    db
+      .queryFirst(
+        `SELECT COUNT(*) AS n FROM wallet_withdrawals WHERE status IN ('pending','processing')`,
+      )
+      .catch(() => null),
   ]);
 
   const mapped = rows.map((row) => {
@@ -491,6 +621,12 @@ export async function GET(req: NextRequest) {
       suspendedUntil,
       statusReason: row.status_reason ? String(row.status_reason) : null,
       adminNotes: row.admin_notes ? String(row.admin_notes) : null,
+      payoutBank: buildBuyerPayoutBankView({
+        payout_bank_code: row.payout_bank_code != null ? String(row.payout_bank_code) : null,
+        payout_account_number: row.payout_account_number != null ? String(row.payout_account_number) : null,
+        payout_account_name: row.payout_account_name != null ? String(row.payout_account_name) : null,
+        payout_bank_locked_at: row.payout_bank_locked_at != null ? String(row.payout_bank_locked_at) : null,
+      }),
       deletedAt,
       createdAt: String(row.created_at),
       telegramUserId: row.telegram_user_id ? String(row.telegram_user_id) : null,
@@ -568,6 +704,7 @@ export async function GET(req: NextRequest) {
       banned: Number(countsRow?.banned_count ?? 0),
       deleted: Number(countsRow?.deleted_count ?? 0),
     },
+    pendingWithdrawalsCount: Math.max(0, Number(pendingWdRow?.n ?? 0)),
     limit,
     offset,
   });
@@ -586,6 +723,46 @@ export async function POST(req: NextRequest) {
   }
 
   const data = parsed.data;
+
+  if (data.action === "process_withdrawal") {
+    const result = await processAdminWithdrawal(db, {
+      code: data.code,
+      decision: data.decision,
+      adminNote: data.adminNote,
+      adminActor: "admin",
+    });
+    if (!result.ok) {
+      return jsonAdmin({ error: result.error }, result.status);
+    }
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject(`admin-withdrawal-${data.decision}`, result.withdrawal.code),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    if (data.decision === "mark_paid" || data.decision === "reject") {
+      await notifyMemberWithdrawalProcessed({
+        db,
+        buyerId: result.withdrawal.buyerId,
+        email: result.withdrawal.buyerEmail,
+        name: result.withdrawal.buyerName,
+        code: result.withdrawal.code,
+        amount: result.withdrawal.amount,
+        bankLabel: result.withdrawal.bankLabel,
+        accountNumber: result.withdrawal.accountNumber,
+        decision: data.decision,
+        adminNote: result.withdrawal.adminNote,
+      });
+    }
+    return jsonAdmin({
+      ok: true,
+      action: "process_withdrawal",
+      withdrawal: result.withdrawal,
+      refunded: result.refunded,
+    });
+  }
+
   const target = await db.queryFirst(
     `SELECT bu.id, bu.email, bu.name, bu.deleted_at, bu.account_status,
             wa.telegram_user_id
@@ -743,6 +920,54 @@ export async function POST(req: NextRequest) {
       db,
     );
     return jsonAdmin({ ok: true, action: "update_member", buyerId: data.buyerId });
+  }
+
+  if (data.action === "update_payout_bank") {
+    const bankCode = normalizePayoutBankCode(data.bankCode);
+    const accountNumber = normalizePayoutAccountNumber(data.accountNumber);
+    const accountName = normalizePayoutAccountName(data.accountName);
+    if (!bankCode) return jsonAdmin({ error: "Kode bank/e-wallet tidak valid." }, 400);
+    if (!accountNumber) return jsonAdmin({ error: "Nomor rekening harus 8–20 digit angka." }, 400);
+    if (!accountName) return jsonAdmin({ error: "Nama pemilik rekening tidak valid." }, 400);
+    const nowIso = new Date().toISOString();
+    await db.execRun(
+      `UPDATE buyer_users
+          SET payout_bank_code=?, payout_account_number=?, payout_account_name=?,
+              payout_bank_locked_at=COALESCE(payout_bank_locked_at, ?), updated_at=?
+        WHERE id=?`,
+      bankCode,
+      accountNumber,
+      accountName,
+      nowIso,
+      nowIso,
+      data.buyerId,
+    );
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-update-payout-bank", data.buyerId),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({ ok: true, action: "update_payout_bank", buyerId: data.buyerId });
+  }
+
+  if (data.action === "reset_payout_bank") {
+    await db.execRun(
+      `UPDATE buyer_users
+          SET payout_bank_code=NULL, payout_account_number=NULL, payout_account_name=NULL,
+              payout_bank_locked_at=NULL, updated_at=datetime('now')
+        WHERE id=?`,
+      data.buyerId,
+    );
+    await recordSecurityEvent(
+      "admin_authorized",
+      await securitySubject("admin-member-reset-payout-bank", data.buyerId),
+      "/api/admin/members",
+      "POST",
+      db,
+    );
+    return jsonAdmin({ ok: true, action: "reset_payout_bank", buyerId: data.buyerId });
   }
 
   if (data.action === "set_status") {

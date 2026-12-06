@@ -32,7 +32,7 @@ export function PanelHeader({ id, title, desc, action }: { id?: string; title: s
 
 export type BadgeTone = "success" | "progress" | "warning" | "danger" | "neutral" | "gold" | "cyan";
 
-export function Badge({ tone = "neutral", dot = true, children, className }: { tone?: BadgeTone; dot?: boolean; children: ReactNode; className?: string }) {
+export function Badge({ tone = "neutral", dot = false, children, className }: { tone?: BadgeTone; dot?: boolean; children: ReactNode; className?: string }) {
   return (
     <span data-tone={tone} className={cx("cx-badge", className)}>
       {dot ? <span aria-hidden className="cx-badge-dot" /> : null}
@@ -45,7 +45,7 @@ export function StatusBadge({ status, fulfillmentStatus }: { status: string; ful
   const { t } = useConsolePreferences();
   const meta = orderStatusMeta(status, fulfillmentStatus);
   return (
-    <Badge tone={meta.tone} dot>
+    <Badge tone={meta.tone}>
       {t(meta.label, meta.english)}
     </Badge>
   );

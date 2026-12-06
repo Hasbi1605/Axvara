@@ -30,6 +30,7 @@ import {
   type BuyerNotifPrefs,
   type BuyerUserRecord,
 } from "./store";
+import { buildBuyerPayoutBankView, type BuyerPayoutBank } from "@/lib/wallet/payout-banks";
 
 export type BuyerPublicUser = {
   id: string;
@@ -46,6 +47,7 @@ export type BuyerPublicUser = {
   suspendedUntil: string | null;
   statusReason: string | null;
   imageUrl?: string;
+  payoutBank: BuyerPayoutBank | null;
   notifPrefs: BuyerNotifPrefs;
   createdAt: string;
 };
@@ -101,6 +103,7 @@ export function publicUserView(
     suspendedUntil: suspended ? user.suspended_until : null,
     statusReason: suspended ? user.status_reason : null,
     ...(flags.imageUrl ? { imageUrl: flags.imageUrl } : {}),
+    payoutBank: buildBuyerPayoutBankView(user),
     notifPrefs: parseNotifPrefs(user.notif_prefs_json),
     createdAt: user.created_at,
   };

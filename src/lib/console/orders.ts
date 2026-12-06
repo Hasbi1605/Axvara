@@ -31,6 +31,7 @@ export type AccountOrderItem = {
   paidAt: string | null;
   expiresAt: string | null;
   trackingUrl: string;
+  accessPin?: string | null;
   refundedAmount?: number;
   pedia?: AccountOrderPediaMeta;
 };
@@ -134,6 +135,7 @@ export type AccountOrderDetail = {
   expiresAt: string | null;
   customerWaMasked: string;
   customerEmailMasked: string | null;
+  accessPin?: string | null;
   refundedAmount: number;
   canCancelPending: boolean;
   items: AccountOrderLineItem[];

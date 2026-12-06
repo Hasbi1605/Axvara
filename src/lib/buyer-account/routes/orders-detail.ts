@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DatabaseAccess } from "@/lib/db-access";
 import { OrderTransitionError, transitionPendingOrder } from "@/lib/db";
 import { readJsonBody } from "@/lib/http-body";
+import { deriveOrderAccessCode, isBuyerPinOrder } from "@/lib/order-access";
 import { withoutPrivateBuyerData } from "@/lib/buyer-fields";
 import {
   buyerRequestLocale,
@@ -540,6 +541,21 @@ async function buildAccountOrderDetail(
     }
   }
 
+  let accessPin: string | null = null;
+  if (
+    orderKind === "apps" &&
+    String(order.status ?? "") === "lunas" &&
+    String(order.payment_status ?? "") === "paid" &&
+    isBuyerPinOrder(order) &&
+    Number(order.buyer_access_version ?? 0) >= 1
+  ) {
+    try {
+      accessPin = (await deriveOrderAccessCode(order)) || null;
+    } catch {
+      accessPin = null;
+    }
+  }
+
   return {
     code: String(order.code),
     orderKind,
@@ -563,6 +579,7 @@ async function buildAccountOrderDetail(
           : null,
     customerWaMasked: waMasked,
     customerEmailMasked: emailMasked ? String(emailMasked) : null,
+    accessPin,
     refundedAmount,
     canCancelPending: canCancelPendingOrder(order, tx),
     items,

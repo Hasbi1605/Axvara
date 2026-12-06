@@ -15,11 +15,9 @@ import { Collapse } from "@/components/ui/Collapse";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { Badge, FieldError, GhostLink, Panel, Sheet, type BadgeTone } from "./ui";
 import { useConsoleWallet } from "./useConsoleWallet";
-import { useConsoleProfile } from "./useConsoleProfile";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { walletAmount } from "@/lib/i18n/wallet";
 import { formatWibDateTime } from "@/lib/console/orders";
-import { isValidWaNumber } from "@/lib/order-contact";
 import {
   isAvailableGateway,
   parsePayOptions,
@@ -96,7 +94,7 @@ function historyStatusMeta(status: RecentWalletTopupStatus, en: boolean): { labe
     case "pending":
       return { label: en ? "Awaiting payment" : "Menunggu bayar", tone: "gold" };
     case "dibatalkan":
-      return { label: en ? "Cancelled" : "Dibatalkan", tone: "neutral" };
+      return { label: en ? "Cancelled" : "Dibatalkan", tone: "danger" };
     case "kadaluarsa":
     default:
       return { label: en ? "Expired" : "Kedaluwarsa", tone: "neutral" };
@@ -141,7 +139,6 @@ function GatewayBrandLogo({ option, shortName }: { option: GatewayOption; shortN
 
 export function BuyerTopupPanel() {
   const { wallet, failed, refresh } = useConsoleWallet();
-  const { profile } = useConsoleProfile();
   const { t, locale } = useConsolePreferences();
   const toast = useOptionalToast();
   const en = locale === "en";
@@ -188,7 +185,6 @@ export function BuyerTopupPanel() {
   const [selectedId, setSelectedId] = useState<string | null>("qris");
   const [openGroup, setOpenGroup] = useState<AccordionGroupKey | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
-  const [gatewayPhone, setGatewayPhone] = useState<string>("");
 
   // --- Action & modal state ---
   const [busy, setBusy] = useState<boolean>(false);
@@ -417,8 +413,6 @@ export function BuyerTopupPanel() {
   }, [selectedOption]);
 
   const isLocked = Boolean(bill && bill.status === "pending" && (!bill.expired || isBillUnderReview(bill)));
-  const hasStoredPhone = Boolean(profile?.wa && isValidWaNumber(profile.wa));
-  const needsPhoneInput = !isLocked && selectedOption?.kind === "gateway" && !hasStoredPhone;
 
   const selectMethod = (id: string) => {
     setSelectedId(id);
@@ -437,15 +431,6 @@ export function BuyerTopupPanel() {
 
   const createTopup = async () => {
     if (busy || !amountValidation.valid || !selectedOption || !selectedOption.available) return;
-    if (needsPhoneInput && !isValidWaNumber(gatewayPhone)) {
-      setTopupError(
-        t(
-          "Masukkan nomor HP / WhatsApp yang valid (contoh 0812…) untuk pembayaran VA atau E-Wallet.",
-          "Enter a valid mobile / WhatsApp number (e.g. 0812…) to pay via VA or E-Wallet.",
-        ),
-      );
-      return;
-    }
     setBusy(true);
     setTopupError("");
     setTopupPaidNotice(false);
@@ -461,7 +446,6 @@ export function BuyerTopupPanel() {
           method: selectedOption.id,
           intent,
           idempotencyKey: `topup_${intent}`,
-          ...(needsPhoneInput ? { phone: gatewayPhone.trim() } : {}),
         }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -1186,34 +1170,6 @@ export function BuyerTopupPanel() {
                   {selectionNotice}
                 </p>
               )}
-
-              {/* Conditional mobile/WhatsApp input only when user selects VA/E-Wallet and profile lacks a phone */}
-              <Collapse open={needsPhoneInput} id="topup-gateway-phone">
-                <div className={styles.phoneBox}>
-                  <label htmlFor="topup-phone-input" className="mb-1.5 block text-xs font-semibold text-stone-900">
-                    {t("Nomor HP / WhatsApp", "Mobile / WhatsApp number")}
-                  </label>
-                  <input
-                    id="topup-phone-input"
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    placeholder="081234567890"
-                    value={gatewayPhone}
-                    onChange={(e) => {
-                      setGatewayPhone(e.target.value);
-                      setTopupError("");
-                    }}
-                    className={styles.phoneInput}
-                  />
-                  <p className={styles.hint}>
-                    {t(
-                      "Diperlukan penyedia pembayaran untuk menerbitkan tagihan Virtual Account & E-Wallet.",
-                      "Required by the payment provider to issue Virtual Account & E-Wallet invoices.",
-                    )}
-                  </p>
-                </div>
-              </Collapse>
             </section>
           </div>
 

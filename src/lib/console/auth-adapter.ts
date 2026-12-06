@@ -1,4 +1,5 @@
 import type { BuyerNotifPrefs, BuyerSessionPublic } from "@/lib/buyer-account/store";
+import type { BuyerPayoutBank } from "@/lib/wallet/payout-banks";
 
 export type AccountUser = {
   id: string;
@@ -15,6 +16,7 @@ export type AccountUser = {
   suspendedUntil?: string | null;
   statusReason?: string | null;
   imageUrl?: string;
+  payoutBank?: BuyerPayoutBank | null;
   createdAt?: string;
   notifPrefs: BuyerNotifPrefs;
 };
@@ -62,9 +64,10 @@ export type AuthAdapter = {
     name?: string;
     whatsapp?: string;
     notifPrefs?: Partial<BuyerNotifPrefs>;
+    payoutBank?: { bankCode: string; accountNumber: string; accountName: string };
   }) => Promise<
     | { kind: "ok"; user: AccountUser }
-    | { kind: "error"; message?: string }
+    | { kind: "error"; message?: string; errorCode?: string }
     | { kind: "unavailable" }
   >;
 };
@@ -269,6 +272,7 @@ export const accountAdapter: AuthAdapter = {
         return {
           kind: "error",
           message: typeof data?.error === "string" ? data.error : undefined,
+          errorCode: typeof data?.error_code === "string" ? data.error_code : undefined,
         };
       }
       return { kind: "ok", user: data.user as AccountUser };

@@ -1097,6 +1097,36 @@ export default function OrderDetail({
                     )}
                   </button>
                 </span>
+                {(detail?.accessPin ?? order.accessPin) ? (
+                  <>
+                    <span aria-hidden className="text-stone-400">·</span>
+                    <span className="inline-flex items-center gap-1 text-xs">
+                      <span className="text-stone-500">PIN</span>
+                      <span className="cx-num font-mono font-semibold tracking-wider text-stone-900">
+                        {detail?.accessPin ?? order.accessPin}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyValue(
+                            "order-pin",
+                            (detail?.accessPin ?? order.accessPin)!,
+                            t("PIN pesanan", "Order PIN"),
+                          )
+                        }
+                        aria-label={t("Salin PIN pesanan", "Copy order PIN")}
+                        title={copiedKey === "order-pin" ? t("Tersalin", "Copied") : t("Salin PIN pesanan", "Copy order PIN")}
+                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+                      >
+                        {copiedKey === "order-pin" ? (
+                          <Check size={12} className="text-emerald-600" aria-hidden />
+                        ) : (
+                          <Copy size={12} aria-hidden />
+                        )}
+                      </button>
+                    </span>
+                  </>
+                ) : null}
                 <span aria-hidden className="text-stone-400">·</span>
                 <span className="text-xs text-stone-600">{orderKindLabel(effectiveKind)}</span>
                 <StatusBadge status={effectiveStatus} fulfillmentStatus={effectiveFulfillment} />
@@ -1151,7 +1181,7 @@ export default function OrderDetail({
                 <span className="font-medium">
                   {t("Refund masuk ke Saldo Belanja", "Refunded to Shopping Balance")}
                 </span>
-                <Badge tone="success" dot>
+                <Badge tone="success">
                   +{formatRp(effectiveRefunded, locale)}
                 </Badge>
               </div>

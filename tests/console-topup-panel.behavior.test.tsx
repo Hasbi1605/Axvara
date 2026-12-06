@@ -157,7 +157,7 @@ const SAMPLE_RECENT = [
 ];
 
 describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wallet, and history", () => {
-  it("supports custom amount input, exclusive accordions (VA/E-Wallet/Crypto+Binance Pay), conditional phone input, gateway invoice & fee consent, and full status history", async () => {
+  it("supports custom amount input, exclusive accordions (VA/E-Wallet/Crypto+Binance Pay), automatic profile phone (no phone field), gateway invoice & fee consent, and consistent status badges", async () => {
     let createdPayload: Record<string, unknown> | null = null;
     const futureIso = new Date(Date.now() + 25 * 60_000).toISOString();
 
@@ -170,7 +170,7 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
             id: "u_topup_1",
             email: "hasbi@example.com",
             name: "Hasbi",
-            whatsapp: "",
+            whatsapp: "6281234567890",
             referralCode: "HASBI001",
             hasGoogle: true,
             hasPassword: false,
@@ -328,10 +328,10 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
     expect(qrisLabel?.textContent).not.toContain("Instan");
     expect(qrisLabel?.textContent).not.toContain("Tanpa biaya admin");
 
-    // History table shows Completed, Cancelled, and Expired statuses
-    expect(screen.getAllByText("Berhasil").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Dibatalkan").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Kedaluwarsa").length).toBeGreaterThan(0);
+    // History table shows Completed (success), Cancelled (danger), and Expired (neutral) badges consistently
+    expect(screen.getAllByText("Berhasil")[0].getAttribute("data-tone")).toBe("success");
+    expect(screen.getAllByText("Dibatalkan")[0].getAttribute("data-tone")).toBe("danger");
+    expect(screen.getAllByText("Kedaluwarsa")[0].getAttribute("data-tone")).toBe("neutral");
 
     // Open Crypto accordion -> Binance Pay is grouped inside Crypto below USDT
     const cryptoBtn = await screen.findByRole("button", { name: /Crypto/ });
@@ -362,14 +362,13 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
       { timeout: 1500 },
     );
 
-    // Select BCA VA inside Virtual Account accordion -> conditional phone field opens because profile.whatsapp is empty
+    // Select BCA VA inside Virtual Account accordion -> NO phone input field (member WhatsApp already saved via onboarding gate)
     const bcaRadio = within(vaPanel as HTMLElement).getByRole("radio", { name: /BCA/ });
     fireEvent.click(bcaRadio);
-    const phoneWrap = view.container.querySelector("#topup-gateway-phone");
-    expect(phoneWrap?.getAttribute("data-collapse")).toBe("open");
+    expect(view.container.querySelector("#topup-gateway-phone")).toBeNull();
+    expect(screen.queryByLabelText("Nomor HP / WhatsApp")).toBeNull();
 
-    // Enter phone and create gateway invoice
-    fireEvent.change(screen.getByLabelText("Nomor HP / WhatsApp"), { target: { value: "081234567890" } });
+    // Create gateway invoice directly without filling any phone field
     const createBtn = await screen.findByRole("button", { name: /Buat tagihan.*Rp79\.000/ });
     fireEvent.click(createBtn);
 
@@ -377,7 +376,8 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
     expect(await screen.findByText("Invoice top up")).toBeDefined();
     expect(screen.getByText("Konfirmasi total pembayaran akhir")).toBeDefined();
     expect(screen.queryByText("8077081234567890")).toBeNull();
-    expect(createdPayload).toMatchObject({ amount: 75_000, method: "sekalipay_gateway:BCA", phone: "081234567890" });
+    expect(createdPayload).toMatchObject({ amount: 75_000, method: "sekalipay_gateway:BCA" });
+    expect((createdPayload as Record<string, unknown> | null)?.phone).toBeUndefined();
 
     // Approve final fee -> VA number + payment link appear immediately in right panel
     fireEvent.click(screen.getByRole("button", { name: /Setujui Rp79\.500 & lanjut bayar/ }));

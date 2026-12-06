@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download } from "lucide-react";
+import { Check, Copy, Download, Landmark, RotateCcw } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { AsyncConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Badge, Button, Card, Checkbox, Input, Label, NativeSelect, Textarea } from "./ui";
 import { formatRupiah } from "@/lib/utils";
 import { formatWibDateTime, orderKindLabel, paymentMethodLabel } from "@/lib/console/orders";
 import { walletActivityLabel } from "@/lib/i18n/wallet";
+import { PAYOUT_BANK_OPTIONS, type BuyerPayoutBank } from "@/lib/wallet/payout-banks";
+import type { AdminWalletWithdrawalRecord, WalletWithdrawalStatus } from "@/lib/wallet/withdrawals";
 
 type AccountStatus = "active" | "suspended" | "deactivated" | "banned";
 type EffectiveStatus = AccountStatus | "deleted";
@@ -15,6 +17,8 @@ type StatusFilter = "all" | EffectiveStatus;
 type ExtraFilter = "all" | "has_balance" | "pin_locked" | "telegram_linked";
 type SortOption = "newest" | "balance_desc" | "orders_desc";
 type DetailTab = "wallet" | "security" | "orders" | "profile";
+type AdminView = "members" | "withdrawals";
+type WithdrawalFilter = "all" | "pending" | "processing" | "paid" | "rejected";
 type WalletDirection = "credit" | "debit" | "set";
 type WalletReason = "admin_adjustment" | "bonus" | "penalty_deduction" | "refund" | "affiliate_commission";
 
@@ -31,6 +35,7 @@ type MemberSummary = {
   suspendedUntil: string | null;
   statusReason: string | null;
   adminNotes: string | null;
+  payoutBank?: BuyerPayoutBank | null;
   deletedAt: string | null;
   createdAt: string;
   telegramUserId: string | null;
@@ -123,8 +128,34 @@ function statusBadgeMeta(status: EffectiveStatus): {
   }
 }
 
+function withdrawalBadgeMeta(status: WalletWithdrawalStatus): {
+  label: string;
+  variant: "success" | "warning" | "info" | "destructive" | "secondary";
+} {
+  switch (status) {
+    case "pending":
+      return { label: "Menunggu", variant: "warning" };
+    case "processing":
+      return { label: "Diproses", variant: "info" };
+    case "paid":
+      return { label: "Terbayar", variant: "success" };
+    case "rejected":
+      return { label: "Ditolak", variant: "destructive" };
+    default:
+      return { label: "Dibatalkan", variant: "secondary" };
+  }
+}
+
 export function MembersManager() {
   const toast = useToast();
+  const [adminView, setAdminView] = useState<AdminView>("members");
+  const [pendingWithdrawalsCount, setPendingWithdrawalsCount] = useState(0);
+  const [withdrawals, setWithdrawals] = useState<AdminWalletWithdrawalRecord[]>([]);
+  const [withdrawalFilter, setWithdrawalFilter] = useState<WithdrawalFilter>("all");
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
+  const [wdNotes, setWdNotes] = useState<Record<string, string>>({});
+  const [copiedAccount, setCopiedAccount] = useState<string | null>(null);
+
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [extraFilter, setExtraFilter] = useState<ExtraFilter>("all");
@@ -162,6 +193,11 @@ export function MembersManager() {
   const [editWhatsapp, setEditWhatsapp] = useState("");
   const [editAdminNotes, setEditAdminNotes] = useState("");
 
+  // Payout bank edit state
+  const [editBankCode, setEditBankCode] = useState("BCA");
+  const [editBankNumber, setEditBankNumber] = useState("");
+  const [editBankName, setEditBankName] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
@@ -191,6 +227,9 @@ export function MembersManager() {
     setEditName("");
     setEditWhatsapp("");
     setEditAdminNotes("");
+    setEditBankCode("BCA");
+    setEditBankNumber("");
+    setEditBankName("");
   }, []);
 
   const listQueryString = useMemo(() => {
@@ -225,11 +264,15 @@ export function MembersManager() {
         members: MemberSummary[];
         total: number;
         counts?: MemberCounts;
+        pendingWithdrawalsCount?: number;
       };
       if (controller.signal.aborted) return;
       setMembers(data.members ?? []);
       setTotal(data.total ?? 0);
       setCounts(data.counts ?? { ...EMPTY_COUNTS, total: data.total ?? 0 });
+      if (typeof data.pendingWithdrawalsCount === "number") {
+        setPendingWithdrawalsCount(data.pendingWithdrawalsCount);
+      }
     } catch {
       if (!controller.signal.aborted) toast.error("Gagal memuat daftar member.");
     } finally {
@@ -237,10 +280,35 @@ export function MembersManager() {
     }
   }, [listQueryString, toast]);
 
+  const loadWithdrawals = useCallback(async () => {
+    setWithdrawalsLoading(true);
+    try {
+      const qs = new URLSearchParams({ view: "withdrawals", limit: "80" });
+      if (withdrawalFilter !== "all") qs.set("withdrawalStatus", withdrawalFilter);
+      const res = await fetch(`/api/admin/members?${qs.toString()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("load_withdrawals_failed");
+      const data = (await res.json()) as {
+        withdrawals?: AdminWalletWithdrawalRecord[];
+        pendingCount?: number;
+      };
+      setWithdrawals(data.withdrawals ?? []);
+      if (typeof data.pendingCount === "number") {
+        setPendingWithdrawalsCount(data.pendingCount);
+      }
+    } catch {
+      toast.error("Gagal memuat antrean penarikan komisi.");
+    } finally {
+      setWithdrawalsLoading(false);
+    }
+  }, [withdrawalFilter, toast]);
+
   const syncProfileAndStatusForms = useCallback((member: MemberDetail) => {
     setEditName(member.name);
     setEditWhatsapp(member.whatsapp ?? "");
     setEditAdminNotes(member.adminNotes ?? "");
+    setEditBankCode(member.payoutBank?.bankCode || "BCA");
+    setEditBankNumber(member.payoutBank?.accountNumber || "");
+    setEditBankName(member.payoutBank?.accountName || "");
     setStatusReasonInput(member.statusReason ?? "");
     if (member.effectiveStatus === "active") {
       setTargetStatus("suspended");
@@ -294,6 +362,12 @@ export function MembersManager() {
   }, [q, loadList]);
 
   useEffect(() => {
+    if (adminView === "withdrawals") {
+      void loadWithdrawals();
+    }
+  }, [adminView, loadWithdrawals]);
+
+  useEffect(() => {
     resetForms();
     setPendingConfirm(null);
     if (selectedId) {
@@ -332,6 +406,9 @@ export function MembersManager() {
       toast.success(data?.outcome === "noop" ? "Saldo akhir sudah sama; tidak ada perubahan." : successMsg);
       if (selectedId) await loadDetail(selectedId);
       await loadList();
+      if (adminView === "withdrawals" || payload.action === "process_withdrawal") {
+        await loadWithdrawals();
+      }
     } catch (err) {
       if (err instanceof Error && err.message) throw err;
       toast.error("Koneksi gagal.");
@@ -474,6 +551,37 @@ export function MembersManager() {
     ).catch(() => undefined);
   };
 
+  const handleSavePayoutBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    const digits = editBankNumber.replace(/[\s-]+/g, "").trim();
+    if (!/^\d{8,20}$/.test(digits)) {
+      toast.error("Nomor rekening harus 8–20 digit angka.");
+      return;
+    }
+    if (editBankName.trim().length < 2) {
+      toast.error("Nama pemilik rekening minimal 2 karakter.");
+      return;
+    }
+    await runAction(
+      {
+        action: "update_payout_bank",
+        buyerId: detail.id,
+        bankCode: editBankCode,
+        accountNumber: digits,
+        accountName: editBankName.trim(),
+      },
+      "Rekening bank member diperbarui.",
+    ).catch(() => undefined);
+  };
+
+  const copyAccountNumber = (code: string, accountNumber: string) => {
+    void navigator.clipboard?.writeText(accountNumber).then(() => {
+      setCopiedAccount(code);
+      window.setTimeout(() => setCopiedAccount((prev) => (prev === code ? null : prev)), 1500);
+    });
+  };
+
   const statusTabs: Array<{ key: StatusFilter; label: string; count: number }> = [
     { key: "all", label: "Semua", count: counts.total },
     { key: "active", label: "Aktif", count: counts.active },
@@ -489,78 +597,330 @@ export function MembersManager() {
         <div>
           <h2 className="text-lg font-semibold text-admin-fg">Member &amp; Wallet</h2>
           <p className="text-xs text-admin-muted">
-            {total} akun terdaftar · kelola saldo, status akun, PIN, sesi login, dan tautan Telegram
+            {total} akun terdaftar · kelola saldo, status akun, rekening penarikan komisi, PIN, dan sesi login
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari email, nama, WA, kode ref, TG…"
-            className="h-9 w-60 text-xs"
-          />
-          <NativeSelect
-            aria-label="Filter kondisi member"
-            value={extraFilter}
-            onChange={(e) => setExtraFilter(e.target.value as ExtraFilter)}
-            className="h-9 w-40 text-xs"
+        <div className="flex items-center gap-1.5 rounded-lg border border-admin-border bg-admin-bg p-1" role="tablist" aria-label="Tampilan Member & Penarikan">
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={adminView === "members"}
+            size="sm"
+            variant={adminView === "members" ? "secondary" : "ghost"}
+            onClick={() => setAdminView("members")}
+            className={`h-8 rounded-md px-3 text-xs ${
+              adminView === "members"
+                ? "bg-admin-card text-admin-fg shadow-sm hover:bg-admin-card"
+                : "text-admin-muted hover:text-admin-fg"
+            }`}
           >
-            <option value="all">Semua kondisi</option>
-            <option value="has_balance">Saldo &gt; Rp0</option>
-            <option value="pin_locked">PIN terkunci</option>
-            <option value="telegram_linked">Telegram tertaut</option>
-          </NativeSelect>
-          <NativeSelect
-            aria-label="Urutkan member"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as SortOption)}
-            className="h-9 w-36 text-xs"
+            Daftar Member
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={adminView === "withdrawals"}
+            size="sm"
+            variant={adminView === "withdrawals" ? "secondary" : "ghost"}
+            onClick={() => setAdminView("withdrawals")}
+            className={`h-8 gap-1.5 rounded-md px-3 text-xs ${
+              adminView === "withdrawals"
+                ? "bg-admin-card text-admin-fg shadow-sm hover:bg-admin-card"
+                : "text-admin-muted hover:text-admin-fg"
+            }`}
           >
-            <option value="newest">Terbaru</option>
-            <option value="balance_desc">Saldo tertinggi</option>
-            <option value="orders_desc">Order terbanyak</option>
-          </NativeSelect>
-          <a
-            href={exportCsvUrl}
-            download
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-admin-border bg-admin-card px-3 text-xs font-medium text-admin-fg transition hover:bg-admin-subtle"
-          >
-            <Download className="size-3.5" aria-hidden />
-            Export CSV
-          </a>
-          <Button type="button" variant="outline" size="sm" onClick={() => void loadList()}>
-            Muat ulang
+            <Landmark className="size-3.5" aria-hidden />
+            <span>Penarikan Komisi</span>
+            {pendingWithdrawalsCount > 0 && (
+              <Badge variant="warning" className="px-1.5 py-0 font-mono text-[10px]">
+                {pendingWithdrawalsCount}
+              </Badge>
+            )}
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter status member">
-        {statusTabs.map((tab) => {
-          const selected = statusFilter === tab.key;
-          return (
-            <Button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              variant={selected ? "default" : "outline"}
-              size="sm"
-              onClick={() => setStatusFilter(tab.key)}
-              className={`h-8 gap-1.5 rounded-lg px-2.5 text-xs ${
-                selected
-                  ? "border border-admin-primary bg-admin-primary/15 text-admin-fg hover:bg-admin-primary/20"
-                  : "text-admin-muted hover:text-admin-fg"
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className="rounded bg-admin-subtle px-1.5 py-0.5 font-mono text-[10px] text-admin-fg">
-                {tab.count}
-              </span>
+      {adminView === "withdrawals" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter status penarikan">
+              {(
+                [
+                  ["all", "Semua"],
+                  ["pending", "Menunggu"],
+                  ["processing", "Diproses"],
+                  ["paid", "Terbayar"],
+                  ["rejected", "Ditolak"],
+                ] as const
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={withdrawalFilter === key}
+                  size="sm"
+                  variant={withdrawalFilter === key ? "default" : "outline"}
+                  onClick={() => setWithdrawalFilter(key)}
+                  className="h-8 rounded-lg px-2.5 text-xs"
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => void loadWithdrawals()}>
+              Muat ulang
             </Button>
-          );
-        })}
-      </div>
+          </div>
+
+          <Card className="overflow-hidden p-0">
+            {withdrawalsLoading ? (
+              <div className="p-8 text-center text-xs text-admin-muted">Memuat antrean penarikan…</div>
+            ) : withdrawals.length === 0 ? (
+              <div className="p-8 text-center text-xs text-admin-muted">
+                Belum ada pengajuan penarikan pada filter ini.
+              </div>
+            ) : (
+              <div className="divide-y divide-admin-border/70">
+                {withdrawals.map((w) => {
+                  const meta = withdrawalBadgeMeta(w.status);
+                  const active = w.status === "pending" || w.status === "processing";
+                  const noteVal = wdNotes[w.code] ?? w.adminNote ?? "";
+                  return (
+                    <div key={w.code} className="space-y-3 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-admin-fg">{w.code}</span>
+                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                            <span className="text-[11px] text-admin-muted">
+                              {formatWibDateTime(w.createdAt, "id")}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            {w.buyerId ? (
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                onClick={() => {
+                                  setAdminView("members");
+                                  setSelectedId(w.buyerId);
+                                }}
+                                className="h-auto p-0 text-xs font-medium text-admin-fg"
+                              >
+                                {w.buyerName}
+                              </Button>
+                            ) : (
+                              <span className="font-medium text-admin-fg">{w.buyerName}</span>
+                            )}
+                            {w.buyerEmail && <span className="text-admin-muted">{w.buyerEmail}</span>}
+                            {w.buyerWhatsapp && (
+                              <span className="font-mono text-[11px] text-admin-muted">WA {w.buyerWhatsapp}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-mono text-base font-semibold text-admin-fg">
+                            {formatRupiah(w.amount)}
+                          </p>
+                          {w.processedAt && (
+                            <p className="text-[11px] text-admin-muted">
+                              Selesai {formatWibDateTime(w.processedAt, "id")}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-admin-border bg-admin-bg px-3 py-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-admin-fg">{w.bankLabel}</span>
+                          <span className="mx-1.5 text-admin-muted">·</span>
+                          <span className="font-mono font-medium text-admin-fg">{w.accountNumber}</span>
+                          <span className="mx-1.5 text-admin-muted">a.n.</span>
+                          <span className="text-admin-fg">{w.accountName}</span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => copyAccountNumber(w.code, w.accountNumber)}
+                          className="h-7 gap-1 px-2 text-[11px]"
+                        >
+                          {copiedAccount === w.code ? (
+                            <>
+                              <Check className="size-3" aria-hidden />
+                              Tersalin
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="size-3" aria-hidden />
+                              Salin no. rek
+                            </>
+                          )}
+                        </Button>
+                      </div>
+
+                      {active ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input
+                            value={noteVal}
+                            maxLength={240}
+                            onChange={(e) => setWdNotes((prev) => ({ ...prev, [w.code]: e.target.value }))}
+                            placeholder="Catatan / nomor referensi transfer atau alasan penolakan (opsional)"
+                            className="h-8 min-w-[220px] flex-1 text-xs"
+                          />
+                          {w.status === "pending" && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() =>
+                                setPendingConfirm({
+                                  title: `Tandai ${w.code} sedang diproses?`,
+                                  description: `Status penarikan ${formatRupiah(w.amount)} milik ${w.buyerName} akan diubah menjadi Diproses.`,
+                                  confirmLabel: "Tandai Diproses",
+                                  variant: "default",
+                                  payload: {
+                                    action: "process_withdrawal",
+                                    code: w.code,
+                                    decision: "mark_processing",
+                                    ...(noteVal.trim() ? { adminNote: noteVal.trim() } : {}),
+                                  },
+                                  successMsg: `Penarikan ${w.code} ditandai sedang diproses.`,
+                                })
+                              }
+                            >
+                              Tandai Diproses
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              setPendingConfirm({
+                                title: `Konfirmasi transfer ${w.code} selesai?`,
+                                description: `Pastikan dana ${formatRupiah(w.amount)} sudah benar-benar ditransfer ke ${w.bankLabel} ${w.accountNumber} a.n. ${w.accountName}. Member akan diberi notifikasi.`,
+                                confirmLabel: "Ya, Tandai Terbayar",
+                                variant: "default",
+                                payload: {
+                                  action: "process_withdrawal",
+                                  code: w.code,
+                                  decision: "mark_paid",
+                                  ...(noteVal.trim() ? { adminNote: noteVal.trim() } : {}),
+                                },
+                                successMsg: `Penarikan ${w.code} ditandai terbayar.`,
+                              })
+                            }
+                          >
+                            Tandai Terbayar
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              setPendingConfirm({
+                                title: `Tolak & kembalikan saldo ${w.code}?`,
+                                description: `Pengajuan ${w.code} akan ditolak dan dana ${formatRupiah(w.amount)} akan otomatis dikembalikan ke Saldo Affiliate milik ${w.buyerName}.`,
+                                confirmLabel: "Tolak & Refund Saldo",
+                                variant: "danger",
+                                payload: {
+                                  action: "process_withdrawal",
+                                  code: w.code,
+                                  decision: "reject",
+                                  ...(noteVal.trim() ? { adminNote: noteVal.trim() } : {}),
+                                },
+                                successMsg: `Penarikan ${w.code} ditolak dan saldo dikembalikan.`,
+                              })
+                            }
+                          >
+                            Tolak &amp; Refund
+                          </Button>
+                        </div>
+                      ) : w.adminNote ? (
+                        <p className="text-[11px] text-admin-muted">Catatan admin: {w.adminNote}</p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter status member">
+              {statusTabs.map((tab) => {
+                const selected = statusFilter === tab.key;
+                return (
+                  <Button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    variant={selected ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setStatusFilter(tab.key)}
+                    className={`h-8 gap-1.5 rounded-lg px-2.5 text-xs ${
+                      selected
+                        ? "border border-admin-primary bg-admin-primary/15 text-admin-fg hover:bg-admin-primary/20"
+                        : "text-admin-muted hover:text-admin-fg"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="rounded bg-admin-subtle px-1.5 py-0.5 font-mono text-[10px] text-admin-fg">
+                      {tab.count}
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="search"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Cari email, nama, WA, kode ref, TG…"
+                className="h-9 w-60 text-xs"
+              />
+              <NativeSelect
+                aria-label="Filter kondisi member"
+                value={extraFilter}
+                onChange={(e) => setExtraFilter(e.target.value as ExtraFilter)}
+                className="h-9 w-40 text-xs"
+              >
+                <option value="all">Semua kondisi</option>
+                <option value="has_balance">Saldo &gt; Rp0</option>
+                <option value="pin_locked">PIN terkunci</option>
+                <option value="telegram_linked">Telegram tertaut</option>
+              </NativeSelect>
+              <NativeSelect
+                aria-label="Urutkan member"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as SortOption)}
+                className="h-9 w-36 text-xs"
+              >
+                <option value="newest">Terbaru</option>
+                <option value="balance_desc">Saldo tertinggi</option>
+                <option value="orders_desc">Order terbanyak</option>
+              </NativeSelect>
+              <a
+                href={exportCsvUrl}
+                download
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-admin-border bg-admin-card px-3 text-xs font-medium text-admin-fg transition hover:bg-admin-subtle"
+              >
+                <Download className="size-3.5" aria-hidden />
+                Export CSV
+              </a>
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadList()}>
+                Muat ulang
+              </Button>
+            </div>
+          </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)]">
         <Card className="overflow-hidden p-0">
@@ -1113,62 +1473,141 @@ export function MembersManager() {
               )}
 
               {detailTab === "profile" && (
-                <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
-                  <div>
-                    <Label htmlFor="member-edit-name" className="mb-1 block text-xs text-admin-muted">
-                      Nama Member
-                    </Label>
-                    <Input
-                      id="member-edit-name"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      minLength={2}
-                      maxLength={80}
-                      required
-                      disabled={Boolean(detail.deletedAt) || busy}
-                      className="h-8 text-xs"
-                    />
+                <div className="space-y-4">
+                  <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
+                    <div>
+                      <Label htmlFor="member-edit-name" className="mb-1 block text-xs text-admin-muted">
+                        Nama Member
+                      </Label>
+                      <Input
+                        id="member-edit-name"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        minLength={2}
+                        maxLength={80}
+                        required
+                        disabled={Boolean(detail.deletedAt) || busy}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="member-edit-wa" className="mb-1 block text-xs text-admin-muted">
+                        Nomor WhatsApp
+                      </Label>
+                      <Input
+                        id="member-edit-wa"
+                        value={editWhatsapp}
+                        onChange={(e) => setEditWhatsapp(e.target.value)}
+                        maxLength={24}
+                        placeholder="08… atau +62…"
+                        disabled={Boolean(detail.deletedAt) || busy}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="member-admin-notes" className="mb-1 block text-xs text-admin-muted">
+                        Catatan Internal Admin (rahasia, tidak dilihat member)
+                      </Label>
+                      <Textarea
+                        id="member-admin-notes"
+                        value={editAdminNotes}
+                        onChange={(e) => setEditAdminNotes(e.target.value)}
+                        maxLength={1_000}
+                        rows={4}
+                        placeholder="Catatan riwayat komplain, verifikasi manual, atau flag risiko…"
+                        disabled={Boolean(detail.deletedAt) || busy}
+                        className="text-xs"
+                      />
+                    </div>
+                    {!detail.deletedAt && (
+                      <Button type="submit" size="sm" disabled={busy} className="w-full">
+                        {busy ? "Menyimpan…" : "Simpan Profil & Catatan"}
+                      </Button>
+                    )}
+                  </form>
+
+                  <div className="space-y-2.5 rounded-lg border border-admin-border bg-admin-bg p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-admin-fg">Rekening Bank Komisi</p>
+                      <Badge variant={detail.payoutBank ? "success" : "secondary"}>
+                        {detail.payoutBank ? "Terkunci" : "Belum diatur"}
+                      </Badge>
+                    </div>
+                    {detail.payoutBank && (
+                      <p className="text-[11px] text-admin-muted">
+                        {detail.payoutBank.bankLabel} ·{" "}
+                        <span className="font-mono text-admin-fg">{detail.payoutBank.accountNumber}</span> · a.n.{" "}
+                        {detail.payoutBank.accountName}
+                      </p>
+                    )}
+                    {!detail.deletedAt && (
+                      <form onSubmit={(e) => void handleSavePayoutBank(e)} className="space-y-2 pt-1">
+                        <NativeSelect
+                          aria-label="Bank rekening member"
+                          value={editBankCode}
+                          onChange={(e) => setEditBankCode(e.target.value)}
+                          disabled={busy}
+                          className="h-8 text-xs"
+                        >
+                          {PAYOUT_BANK_OPTIONS.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </NativeSelect>
+                        <Input
+                          inputMode="numeric"
+                          value={editBankNumber}
+                          onChange={(e) => setEditBankNumber(e.target.value.replace(/[^\d\s-]/g, ""))}
+                          placeholder="Nomor rekening (8–20 digit)"
+                          disabled={busy}
+                          className="h-8 font-mono text-xs"
+                        />
+                        <Input
+                          value={editBankName}
+                          onChange={(e) => setEditBankName(e.target.value)}
+                          placeholder="Nama pemilik sesuai buku tabungan"
+                          maxLength={80}
+                          disabled={busy}
+                          className="h-8 text-xs"
+                        />
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          <Button type="submit" size="sm" variant="outline" disabled={busy} className="flex-1">
+                            Simpan Rekening
+                          </Button>
+                          {detail.payoutBank && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={busy}
+                              onClick={() =>
+                                setPendingConfirm({
+                                  title: "Reset & buka kunci rekening member?",
+                                  description: `Data rekening ${detail.payoutBank?.bankLabel} (${detail.payoutBank?.accountNumber}) milik ${detail.name} akan dihapus agar member bisa mengisi ulang rekening baru.`,
+                                  confirmLabel: "Reset Rekening",
+                                  variant: "danger",
+                                  payload: { action: "reset_payout_bank", buyerId: detail.id },
+                                  successMsg: "Rekening bank member direset dan dibuka kuncinya.",
+                                })
+                              }
+                            >
+                              <RotateCcw className="mr-1 size-3" aria-hidden />
+                              Reset
+                            </Button>
+                          )}
+                        </div>
+                      </form>
+                    )}
                   </div>
-                  <div>
-                    <Label htmlFor="member-edit-wa" className="mb-1 block text-xs text-admin-muted">
-                      Nomor WhatsApp (opsional)
-                    </Label>
-                    <Input
-                      id="member-edit-wa"
-                      value={editWhatsapp}
-                      onChange={(e) => setEditWhatsapp(e.target.value)}
-                      maxLength={24}
-                      placeholder="08… atau +62…"
-                      disabled={Boolean(detail.deletedAt) || busy}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="member-admin-notes" className="mb-1 block text-xs text-admin-muted">
-                      Catatan Internal Admin (rahasia, tidak dilihat member)
-                    </Label>
-                    <Textarea
-                      id="member-admin-notes"
-                      value={editAdminNotes}
-                      onChange={(e) => setEditAdminNotes(e.target.value)}
-                      maxLength={1_000}
-                      rows={4}
-                      placeholder="Catatan riwayat komplain, verifikasi manual, atau flag risiko…"
-                      disabled={Boolean(detail.deletedAt) || busy}
-                      className="text-xs"
-                    />
-                  </div>
-                  {!detail.deletedAt && (
-                    <Button type="submit" size="sm" disabled={busy} className="w-full">
-                      {busy ? "Menyimpan…" : "Simpan Profil & Catatan"}
-                    </Button>
-                  )}
-                </form>
+                </div>
               )}
             </div>
           )}
         </Card>
       </div>
+        </>
+      )}
 
       {pendingConfirm && (
         <AsyncConfirmDialog

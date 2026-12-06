@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   ReceiptText,
   Settings,
   ShieldCheck,
@@ -24,8 +25,9 @@ import {
   X,
 } from "lucide-react";
 import { safeBuyerRedirectPath } from "@/lib/buyer-account/config";
+import { isValidWaNumber } from "@/lib/order-contact";
 import { useBuyerAuth } from "./ClerkRuntimeContext";
-import { ToastProvider } from "@/components/ui/Toast";
+import { ToastProvider, useToast } from "@/components/ui/Toast";
 import {
   ConsoleProfileProvider,
   clearConsoleCachedProfile,
@@ -34,7 +36,7 @@ import {
 import { ConsoleWalletProvider } from "./useConsoleWallet";
 import BrandMark, { PrismMark } from "./BrandMark";
 import { CxIcon } from "./CxIcon";
-import { cx, useConsoleDialog } from "./ui";
+import { cx, FieldError, useConsoleDialog } from "./ui";
 
 type NavItem = { href: string; label: string; icon: typeof LayoutGrid };
 type NavGroup = { label: string; items: NavItem[] };
@@ -476,13 +478,254 @@ function SuspendedAccountBanner() {
   );
 }
 
-function ShellBody({ children }: { children: ReactNode }) {
+function WhatsAppOnboardingGate({ onSignOut }: { onSignOut: () => void }) {
+  const { profile, saveProfile } = useConsoleProfile();
   const { t } = useConsolePreferences();
+  const toast = useToast();
+  const [wa, setWa] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const displayName = profile?.name?.trim() || t("Akun AXVARA", "AXVARA Account");
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase() || "AX";
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || saving) return;
+    const trimmed = wa.trim();
+    if (!trimmed) {
+      setError(t("Nomor WhatsApp wajib diisi untuk melanjutkan.", "A WhatsApp number is required to continue."));
+      return;
+    }
+    if (!isValidWaNumber(trimmed)) {
+      setError(
+        t(
+          "Format nomor tidak valid. Gunakan 08… atau format internasional seperti +62… / +60…",
+          "Invalid format. Use 08… or an international number such as +62… / +60…",
+        ),
+      );
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await saveProfile({ name: profile.name, wa: trimmed });
+      toast.success(t("Nomor WhatsApp tersimpan. Selamat datang di dashboard!", "WhatsApp saved. Welcome to your dashboard!"));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setError(
+        msg && msg !== "profile_update_failed" && msg !== "profile_service_unavailable"
+          ? msg
+          : t("Gagal menyimpan nomor WhatsApp. Coba lagi sebentar.", "Could not save WhatsApp number. Please try again."),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div data-whatsapp-onboarding-gate className="flex min-h-[100dvh] flex-col">
+      <header className="sticky top-0 z-40 border-b border-stone-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-[60px] w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <BrandMark />
+          <div className="flex items-center gap-2">
+            <PreferenceControls />
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="cx-tool inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 text-[13px] font-medium"
+            >
+              <CxIcon icon={LogOut} size={16} />
+              <span className="hidden sm:inline">{t("Keluar", "Sign out")}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex flex-1 items-center justify-center p-4 sm:p-6">
+        <section
+          aria-labelledby="wa-gate-title"
+          className="cx-panel w-full max-w-[440px] p-6 sm:p-7"
+        >
+          <div className="mb-5 flex items-center gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border border-stone-200 bg-stone-50 text-stone-700">
+              <CxIcon icon={MessageCircle} size={18} />
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-stone-500">
+                {t("Langkah terakhir", "One last step")}
+              </p>
+              <h1 id="wa-gate-title" className="text-lg font-semibold tracking-tight text-stone-900">
+                {t("Lengkapi nomor WhatsApp", "Add your WhatsApp number")}
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-[13.5px] leading-relaxed text-stone-600">
+            {t(
+              "Diperlukan agar admin AXVARA dapat menghubungi Anda bila ada kendala pesanan, sekaligus dipakai otomatis untuk pembayaran Virtual Account dan E-Wallet.",
+              "Required so AXVARA support can reach you if any order issue occurs, and used automatically for Virtual Account and E-Wallet top-ups.",
+            )}
+          </p>
+
+          {profile ? (
+            <div className="mt-4 flex items-center gap-2.5 rounded-[10px] border border-stone-200 bg-stone-50 px-3 py-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-stone-200 text-[11px] font-bold text-stone-700">
+                {profile.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={profile.imageUrl}
+                    alt=""
+                    width={32}
+                    height={32}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                    draggable={false}
+                  />
+                ) : (
+                  initials
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-medium text-stone-900">{displayName}</p>
+                {profile.email ? (
+                  <p className="truncate text-xs text-stone-500">{profile.email}</p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 space-y-4">
+            <div>
+              <label htmlFor="onboarding-wa" className="mb-1.5 block text-[13px] font-medium text-stone-900">
+                {t("Nomor WhatsApp aktif", "Active WhatsApp number")}
+              </label>
+              <input
+                id="onboarding-wa"
+                name="whatsapp"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                autoFocus
+                required
+                value={wa}
+                onChange={(e) => {
+                  setWa(e.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="0812 3456 7890"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "onboarding-wa-err" : "onboarding-wa-hint"}
+                className="min-h-11 w-full rounded-[10px] border border-stone-200 bg-white px-3.5 text-sm font-mono text-stone-900 outline-none focus:border-stone-500"
+              />
+              {error ? (
+                <FieldError id="onboarding-wa-err">{error}</FieldError>
+              ) : (
+                <p id="onboarding-wa-hint" className="mt-1.5 text-xs leading-relaxed text-stone-500">
+                  {t(
+                    "Nomor Indonesia (08…) disimpan otomatis sebagai 628…; nomor internasional (+60, +65, dll.) juga diterima.",
+                    "Indonesian numbers (08…) are normalized to 628…; international numbers (+60, +65, etc.) are supported.",
+                  )}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="cx-primary flex min-h-11 w-full cursor-pointer items-center justify-center rounded-[10px] px-4 text-[13.5px] font-semibold transition disabled:opacity-60"
+            >
+              {saving
+                ? t("Menyimpan…", "Saving…")
+                : t("Simpan & buka Dashboard", "Save & open Dashboard")}
+            </button>
+          </form>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function ShellFrame({
+  children,
+  onSignOut,
+}: {
+  children: ReactNode;
+  onSignOut: () => void;
+}) {
+  const { t } = useConsolePreferences();
+  const { profile, loading } = useConsoleProfile();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const drawerRef = useConsoleDialog(menuOpen);
+
+  const needsWhatsApp =
+    !loading &&
+    Boolean(profile) &&
+    profile?.accountStatus !== "suspended" &&
+    !isValidWaNumber(profile?.wa ?? "");
+
+  if (needsWhatsApp) {
+    return (
+      <>
+        <ConsoleArrivalCurtain />
+        <WhatsAppOnboardingGate onSignOut={onSignOut} />
+      </>
+    );
+  }
+
+  return (
+    <ConsoleWalletProvider>
+      <ConsoleArrivalCurtain />
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[226px] lg:block" aria-label={t("Sidebar akun", "Account sidebar")}>
+        <SidebarContent onSignOut={onSignOut} />
+      </aside>
+      {menuOpen ? (
+        <dialog
+          ref={drawerRef}
+          aria-label={t("Menu akun", "Account menu")}
+          onCancel={(e) => {
+            e.preventDefault();
+            setMenuOpen(false);
+          }}
+          className="cx-dialog"
+        >
+          <div aria-hidden onClick={() => setMenuOpen(false)} className="absolute inset-0" />
+          <div className="cx-sheet absolute inset-y-0 left-0 w-[272px] max-w-[88vw] border-r border-stone-200 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(false)}
+              aria-label={t("Tutup menu akun", "Close account menu")}
+              className="absolute right-2.5 top-6 z-10 grid h-8 w-8 place-items-center rounded-md border border-stone-200 bg-white text-stone-700"
+            >
+              <CxIcon icon={X} />
+            </button>
+            <SidebarContent onNavigate={() => setMenuOpen(false)} onSignOut={() => { setMenuOpen(false); onSignOut(); }} />
+          </div>
+        </dialog>
+      ) : null}
+      <div className="sm:p-4 lg:pl-[226px]">
+        <div className="cx-workspace">
+          <Topbar onOpenMenu={() => setMenuOpen(true)} onSignOut={onSignOut} />
+          <main className="w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
+            <SuspendedAccountBanner />
+            {children}
+          </main>
+        </div>
+      </div>
+      <MobileNav />
+    </ConsoleWalletProvider>
+  );
+}
+
+function ShellBody({ children }: { children: ReactNode }) {
   const buyerAuth = useBuyerAuth();
   const pathname = usePathname();
   const router = useRouter();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const drawerRef = useConsoleDialog(menuOpen);
 
   const handleUnauthenticated = useCallback(() => {
     const search = typeof window !== "undefined" ? window.location.search : "";
@@ -491,7 +734,6 @@ function ShellBody({ children }: { children: ReactNode }) {
   }, [pathname, router]);
 
   const handleSignOut = async () => {
-    setMenuOpen(false);
     clearAuthHandoff();
     clearConsoleCachedProfile();
     if (buyerAuth.clerkEnabled) {
@@ -504,46 +746,7 @@ function ShellBody({ children }: { children: ReactNode }) {
 
   return (
     <ConsoleProfileProvider onUnauthenticated={handleUnauthenticated}>
-      <ConsoleWalletProvider>
-        <ConsoleArrivalCurtain />
-        <aside className="fixed inset-y-0 left-0 z-40 hidden w-[226px] lg:block" aria-label={t("Sidebar akun", "Account sidebar")}>
-          <SidebarContent onSignOut={() => void handleSignOut()} />
-        </aside>
-        {menuOpen ? (
-          <dialog
-            ref={drawerRef}
-            aria-label={t("Menu akun", "Account menu")}
-            onCancel={(e) => {
-              e.preventDefault();
-              setMenuOpen(false);
-            }}
-            className="cx-dialog"
-          >
-            <div aria-hidden onClick={() => setMenuOpen(false)} className="absolute inset-0" />
-            <div className="cx-sheet absolute inset-y-0 left-0 w-[272px] max-w-[88vw] border-r border-stone-200 shadow-2xl">
-              <button
-                type="button"
-                onClick={() => setMenuOpen(false)}
-                aria-label={t("Tutup menu akun", "Close account menu")}
-                className="absolute right-2.5 top-6 z-10 grid h-8 w-8 place-items-center rounded-md border border-stone-200 bg-white text-stone-700"
-              >
-                <CxIcon icon={X} />
-              </button>
-              <SidebarContent onNavigate={() => setMenuOpen(false)} onSignOut={() => void handleSignOut()} />
-            </div>
-          </dialog>
-        ) : null}
-        <div className="sm:p-4 lg:pl-[226px]">
-          <div className="cx-workspace">
-            <Topbar onOpenMenu={() => setMenuOpen(true)} onSignOut={() => void handleSignOut()} />
-            <main className="w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
-              <SuspendedAccountBanner />
-              {children}
-            </main>
-          </div>
-        </div>
-        <MobileNav />
-      </ConsoleWalletProvider>
+      <ShellFrame onSignOut={() => void handleSignOut()}>{children}</ShellFrame>
     </ConsoleProfileProvider>
   );
 }

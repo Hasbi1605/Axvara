@@ -31,6 +31,10 @@ export type BuyerUserRecord = {
   status_updated_at: string | null;
   admin_notes: string | null;
   session_epoch: number;
+  payout_bank_code: string | null;
+  payout_account_number: string | null;
+  payout_account_name: string | null;
+  payout_bank_locked_at: string | null;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -61,6 +65,10 @@ interface AccountBackend {
     userId: string,
     params: { name: string; whatsapp: string; notifPrefsJson: string; nowIso: string },
   ): Promise<void>;
+  savePayoutBankLocked(
+    userId: string,
+    params: { bankCode: string; accountNumber: string; accountName: string; nowIso: string },
+  ): Promise<boolean>;
   anonymizeOrDeleteUser(userId: string, nowIso: string): Promise<void>;
 }
 
@@ -172,6 +180,10 @@ function mapUserRow(row: Record<string, unknown> | null): BuyerUserRecord | null
     status_updated_at: row.status_updated_at == null ? null : String(row.status_updated_at),
     admin_notes: row.admin_notes == null ? null : String(row.admin_notes),
     session_epoch: Number.isSafeInteger(rawEpoch) && rawEpoch >= 1 ? rawEpoch : 1,
+    payout_bank_code: row.payout_bank_code == null ? null : String(row.payout_bank_code),
+    payout_account_number: row.payout_account_number == null ? null : String(row.payout_account_number),
+    payout_account_name: row.payout_account_name == null ? null : String(row.payout_account_name),
+    payout_bank_locked_at: row.payout_bank_locked_at == null ? null : String(row.payout_bank_locked_at),
     deleted_at: row.deleted_at == null ? null : String(row.deleted_at),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -294,6 +306,21 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
         userId,
       );
     },
+    async savePayoutBankLocked(userId, { bankCode, accountNumber, accountName, nowIso }) {
+      const res = await db.execRun(
+        `UPDATE buyer_users
+            SET payout_bank_code=?, payout_account_number=?, payout_account_name=?,
+                payout_bank_locked_at=?, updated_at=?
+          WHERE id=? AND payout_bank_locked_at IS NULL`,
+        bankCode,
+        accountNumber,
+        accountName,
+        nowIso,
+        nowIso,
+        userId,
+      );
+      return Number(res.changes) === 1;
+    },
     async anonymizeOrDeleteUser(userId, nowIso) {
       const hasWallet = await db.queryFirst("SELECT id FROM wallet_accounts WHERE buyer_id=? LIMIT 1", userId);
       if (hasWallet) {
@@ -304,7 +331,10 @@ function createD1Backend(db: DatabaseAccess): AccountBackend {
             .prepare(
               `UPDATE buyer_users
                SET email=?, name='Akun Dihapus', whatsapp='', pin_hash=NULL,
-                   pin_failed_attempts=0, pin_locked_until=NULL, deleted_at=?, updated_at=?
+                   pin_failed_attempts=0, pin_locked_until=NULL,
+                   payout_bank_code=NULL, payout_account_number=NULL,
+                   payout_account_name=NULL, payout_bank_locked_at=NULL,
+                   deleted_at=?, updated_at=?
                WHERE id=?`,
             )
             .bind(`deleted+${userId}@deleted.axvara.invalid`, nowIso, nowIso, userId),
@@ -403,6 +433,16 @@ function createDevMemoryBackend(): AccountBackend {
       u.notif_prefs_json = notifPrefsJson;
       u.updated_at = nowIso;
     },
+    async savePayoutBankLocked(userId, { bankCode, accountNumber, accountName, nowIso }) {
+      const u = getDevState().users.get(userId);
+      if (!u || u.payout_bank_locked_at) return false;
+      u.payout_bank_code = bankCode;
+      u.payout_account_number = accountNumber;
+      u.payout_account_name = accountName;
+      u.payout_bank_locked_at = nowIso;
+      u.updated_at = nowIso;
+      return true;
+    },
     async anonymizeOrDeleteUser(userId) {
       getDevState().users.delete(userId);
     },
@@ -462,6 +502,10 @@ export class BuyerProfileStore {
         status_updated_at: null,
         admin_notes: null,
         session_epoch: 1,
+        payout_bank_code: null,
+        payout_account_number: null,
+        payout_account_name: null,
+        payout_bank_locked_at: null,
         deleted_at: null,
         created_at: nowIso,
         updated_at: nowIso,
@@ -512,6 +556,34 @@ export class BuyerProfileStore {
       nowIso: asIso(nowMs),
     });
     return (await this.backend.findUserById(params.user.id)) ?? params.user;
+  }
+
+  async savePayoutBank(params: {
+    user: BuyerUserRecord;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    nowMs?: number;
+  }): Promise<{ ok: true; user: BuyerUserRecord } | { ok: false; reason: "already_locked" }> {
+    const nowIso = asIso(params.nowMs ?? Date.now());
+    const saved = await this.backend.savePayoutBankLocked(params.user.id, {
+      bankCode: params.bankCode,
+      accountNumber: params.accountNumber,
+      accountName: params.accountName,
+      nowIso,
+    });
+    if (!saved) {
+      return { ok: false, reason: "already_locked" };
+    }
+    const updated = (await this.backend.findUserById(params.user.id)) ?? {
+      ...params.user,
+      payout_bank_code: params.bankCode,
+      payout_account_number: params.accountNumber,
+      payout_account_name: params.accountName,
+      payout_bank_locked_at: nowIso,
+      updated_at: nowIso,
+    };
+    return { ok: true, user: updated };
   }
 
   async verifyPin(params: {

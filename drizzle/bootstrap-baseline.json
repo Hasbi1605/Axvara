@@ -1,7 +1,7 @@
 {
   "$comment": "Audit AU-G2-1 bootstrap ledger. Exact migration filenames already represented by drizzle/schema.sql as of schema_through. Consumed ONLY by scripts/d1-fresh-init.cjs; regenerate deliberately with --print-baseline after intentionally editing schema.sql or adding a migration.",
-  "schema_through": "0189_wallet_topups_flexible_and_gateway.sql",
-  "schema_sha256": "e3d18c6624c6fe599c88880a6dd2b01a70715f11e99c9f194ea28ea51622c818",
+  "schema_through": "0190_buyer_payout_bank_and_withdrawals.sql",
+  "schema_sha256": "6ad6cf759ebc696c4fb2aeec5efe45c78609231214ff59295f760ee368b77ec1",
   "migrations": [
     "0002_editorial_agent.sql",
     "0003_checkout_integrity.sql",
@@ -190,6 +190,7 @@
     "0186_binance_pay_rail.sql",
     "0187_member_governance_and_pedia_cancel.sql",
     "0188_pedia_tickets_and_updates.sql",
-    "0189_wallet_topups_flexible_and_gateway.sql"
+    "0189_wallet_topups_flexible_and_gateway.sql",
+    "0190_buyer_payout_bank_and_withdrawals.sql"
   ]
 }

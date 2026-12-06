@@ -2797,6 +2797,10 @@ CREATE TABLE IF NOT EXISTS buyer_users (
   status_updated_at TEXT DEFAULT NULL,
   admin_notes TEXT DEFAULT NULL,
   session_epoch INTEGER NOT NULL DEFAULT 1,
+  payout_bank_code TEXT DEFAULT NULL,
+  payout_account_number TEXT DEFAULT NULL,
+  payout_account_name TEXT DEFAULT NULL,
+  payout_bank_locked_at TEXT DEFAULT NULL,
   deleted_at TEXT DEFAULT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -2902,11 +2906,16 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
   account_number TEXT NOT NULL,
   account_name TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','paid','rejected','cancelled')),
+  admin_note TEXT DEFAULT NULL,
+  processed_by TEXT DEFAULT NULL,
+  processed_at TEXT DEFAULT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_account
   ON wallet_withdrawals(wallet_account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status
+  ON wallet_withdrawals(status, created_at DESC);
 -- A pending top-up is a payment order, not merchandise. Bind its owner and
 -- face value before calling a provider. Reused callbacks keep the same intent.
 CREATE TABLE IF NOT EXISTS wallet_topups (
