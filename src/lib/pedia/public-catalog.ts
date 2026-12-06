@@ -10,6 +10,7 @@ import { PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { PEDIA_CATALOG_BOUNDS_SQL } from "@/lib/pedia/catalog-queries";
 import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
+import { decodeBasicHtmlEntities } from "@/lib/pedia/service-updates";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { CUSTOM_COMMENT_MAX_LINES } from "@/lib/pedia/custom-comments";
 
@@ -184,7 +185,7 @@ async function readCatalog() {
     const dropRisk = ["rendah", "sedang", "tinggi"].includes(String(t.drop_risk)) ? String(t.drop_risk) as PediaCatalogTier["drop_risk"] : "sedang";
     list.push({
       id: Number(t.id), tier: String(t.tier),
-      label_note: t.label_note != null ? whiteLabel(String(t.label_note)) : null,
+      label_note: t.label_note != null ? decodeBasicHtmlEntities(whiteLabel(String(t.label_note))) : null,
       refill_days: Number(t.refill_days) || 0,
       refill_anchor: t.refill_anchor === "completed" ? "completed" : "created",
       eta_start: t.eta_start != null ? String(t.eta_start) : null,
@@ -193,7 +194,7 @@ async function readCatalog() {
       prices: Object.fromEntries(
         Object.entries(prices).filter(([k, v]) => Number.isSafeInteger(Number(k)) && Number(k) >= limits.min && Number(k) <= limits.max && Number(k) % limits.step === 0 && typeof v === "number" && Number.isFinite(v) && v > 0),
       ),
-      public_name: t.public_name != null && String(t.public_name).trim() ? whiteLabel(String(t.public_name)) : null,
+      public_name: t.public_name != null && String(t.public_name).trim() ? decodeBasicHtmlEntities(whiteLabel(String(t.public_name))) : null,
       description: t.description_md != null && String(t.description_md).trim() ? whiteLabel(String(t.description_md)) : null,
       terms: t.terms_md != null ? whiteLabel(String(t.terms_md)) : null,
       instructions: t.instructions_md != null ? whiteLabel(String(t.instructions_md)) : null,

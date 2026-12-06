@@ -1,7 +1,10 @@
 "use client";
 
 // src/components/pedia/ServiceInfoCard.tsx — Info layanan terpilih untuk pembeli (2026-11-01).
+import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type { PediaCatalogTier } from "@/app/api/pedia/catalog/route";
+import type { MemberPediaServiceSpec } from "@/lib/buyer-account/routes/pedia-monitor";
 import { hasInstantStart, pediaDropLabel, pediaDropMeaning, pediaTerms, refillLabel, refillPromise, serviceTermNames } from "@/lib/pedia/terms";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
 import { fill, pediaCopy, pediaNumber, pediaServiceName, pediaServiceText } from "@/lib/pedia/copy";
@@ -28,7 +31,41 @@ const BOTH_ANCHORS = ["created", "completed"] as const;
 
 export function ServiceInfoCard({ t, productDescription, productName = "" }: { t: PediaCatalogTier; productDescription?: string; productName?: string }) {
   const locale = useDisplayLocale();
+  const en = locale === "en";
   const copy = pediaCopy(locale);
+  const [liveSpecOpen, setLiveSpecOpen] = useState(false);
+  const [liveSpecBusy, setLiveSpecBusy] = useState(false);
+  const [liveSpecCache, setLiveSpecCache] = useState<Record<number, MemberPediaServiceSpec | null>>({});
+
+  useEffect(() => {
+    setLiveSpecOpen(false);
+  }, [t.id]);
+
+  async function toggleLiveDetail() {
+    if (liveSpecOpen) {
+      setLiveSpecOpen(false);
+      return;
+    }
+    setLiveSpecOpen(true);
+    if (Object.prototype.hasOwnProperty.call(liveSpecCache, t.id) || !Number.isSafeInteger(t.id) || t.id <= 0) {
+      return;
+    }
+    setLiveSpecBusy(true);
+    try {
+      const res = await fetch(`/api/pedia/catalog?describeTierId=${encodeURIComponent(String(t.id))}`);
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; spec?: MemberPediaServiceSpec } | null;
+      setLiveSpecCache((prev) => ({
+        ...prev,
+        [t.id]: res.ok && json?.ok && json.spec ? json.spec : null,
+      }));
+    } catch {
+      setLiveSpecCache((prev) => ({ ...prev, [t.id]: null }));
+    } finally {
+      setLiveSpecBusy(false);
+    }
+  }
+
+  const loadedSpec = liveSpecCache[t.id] ?? null;
   const fmt = (n: number) => pediaNumber(n, locale);
   const drop = t.drop_label ?? "unknown";
   const refillPct = t.refill_days > 0 && t.refill_pct != null && Number.isFinite(t.refill_pct) && t.refill_pct >= 0 && t.refill_pct <= 100 ? t.refill_pct : null;
@@ -75,6 +112,47 @@ export function ServiceInfoCard({ t, productDescription, productName = "" }: { t
         <dt className="font-medium text-white/90">{pediaDropLabel(drop, locale)}</dt><dd className="text-[12.5px] text-white/65 sm:text-[13px]">{pediaDropMeaning(drop, locale)}</dd>
       </dl>
       {conditions.length > 0 && <div className="mt-3 sm:mt-4"><h4 className={sectionLabel}>{copy.infoConditions}</h4><ul className="mt-1 space-y-0.5 break-words text-[12.5px] sm:mt-1.5 sm:space-y-1 sm:text-[13px]">{conditions.map((line) => <li key={line} className="relative pl-3.5 text-white/70 before:absolute before:left-0 before:top-[0.6em] before:h-1 before:w-1 before:rounded-full before:bg-white/30">{pediaServiceText(line, locale)}</li>)}</ul></div>}
+      <div className="mt-3 border-t border-white/[0.06] pt-2.5">
+        <button
+          type="button"
+          onClick={() => void toggleLiveDetail()}
+          aria-expanded={liveSpecOpen}
+          className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md text-[12.5px] font-medium text-white/75 transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+        >
+          <span>{en ? "View full service description & notes" : "Lihat deskripsi & catatan lengkap"}</span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-white/55 transition-transform ${liveSpecOpen ? "rotate-180" : ""}`}
+            aria-hidden
+          />
+        </button>
+        {liveSpecOpen && (
+          <div className="mt-2 rounded-lg border border-white/[0.08] bg-[#0B1024]/70 p-3 text-xs text-white/75">
+            {liveSpecBusy ? (
+              <p className="text-white/50">{en ? "Loading full service details…" : "Memuat deskripsi lengkap layanan…"}</p>
+            ) : loadedSpec ? (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-white/90">
+                  {loadedSpec.startTime && <span>Start: {loadedSpec.startTime}</span>}
+                  {loadedSpec.speed && <span>Speed: {loadedSpec.speed}</span>}
+                  {loadedSpec.quality && <span>Quality: {loadedSpec.quality}</span>}
+                  {loadedSpec.refillText && <span>Refill: {loadedSpec.refillText}</span>}
+                </div>
+                {loadedSpec.description && (
+                  <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-white/65">
+                    {loadedSpec.description}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-white/50">
+                {en
+                  ? "No additional technical notes available beyond the summary above."
+                  : "Tidak ada catatan teknis tambahan di luar ringkasan di atas."}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </div>
     <details className="mt-3 border-t border-white/[0.06] pt-1 sm:mt-4 sm:pt-2">
       <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md text-[13px] font-semibold text-[#00E5FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF] [&::-webkit-details-marker]:hidden">{copy.infoTerms}</summary>

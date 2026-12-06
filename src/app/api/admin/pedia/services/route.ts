@@ -16,6 +16,13 @@ export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const resyncSchema = z.object({ action: z.literal("resync"), supplier: z.enum(PEDIA_PROVIDERS) });
+const rebalancePoolSchema = z.object({
+  action: z.literal("rebalance_pool"),
+  force: z.boolean().optional().default(true),
+  recureLegacy: z.boolean().optional().default(true),
+  maxUpserts: z.coerce.number().int().min(1).max(200).optional().default(120),
+  maxTotal: z.coerce.number().int().min(50).max(800).optional(),
+});
 const autoSyncSchema = z.object({
   action: z.literal("auto_sync"),
   cursor: z.coerce.number().int().min(0).optional().default(0),
@@ -110,6 +117,28 @@ export async function POST(request: NextRequest) {
   if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const body = await readJsonBody(request, 2_000);
   if (!body.ok) return body.response;
+
+  const rebalanceParsed = rebalancePoolSchema.safeParse(body.data);
+  if (rebalanceParsed.success) {
+    try {
+      const db = createDatabaseAccess();
+      const { rebalancePediaCuratedPool } = await import("@/lib/pedia/indosmm-auto-catalog");
+      const poolRes = await rebalancePediaCuratedPool(db, {
+        force: rebalanceParsed.data.force,
+        recureLegacy: rebalanceParsed.data.recureLegacy,
+        maxUpserts: rebalanceParsed.data.maxUpserts,
+        maxTotal: rebalanceParsed.data.maxTotal,
+      });
+      let health: { paused: number; reactivated: number; productsSynced: number } | undefined;
+      if (poolRes.done) {
+        const { reconcilePediaAutoTierHealth } = await import("@/lib/pedia/service-stats");
+        health = await reconcilePediaAutoTierHealth(db);
+      }
+      return NextResponse.json({ ...poolRes, ...(health ? { health } : {}) });
+    } catch {
+      return NextResponse.json({ error: "rebalance_pool_failed" }, { status: 500 });
+    }
+  }
 
   const autoParsed = autoSyncSchema.safeParse(body.data);
   if (autoParsed.success) {

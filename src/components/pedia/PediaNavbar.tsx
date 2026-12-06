@@ -90,7 +90,7 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
                 aria-current={path === "/pedia/monitoring" ? "page" : undefined}
                 className="whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 transition hover:bg-white/[0.08] hover:text-white"
               >
-                {locale === "en" ? "AI & Monitor" : "AI & Monitoring"}
+                {locale === "en" ? "Monitoring" : "Monitoring"}
               </Link>
             )}
             <Link prefetch={false} href="/pedia/lacak" aria-current={path === "/pedia/lacak" ? "page" : undefined} className="whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 transition hover:bg-white/[0.08] hover:text-white">{t.navTrack}</Link>

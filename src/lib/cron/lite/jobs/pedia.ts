@@ -87,11 +87,14 @@ export async function run(ctx: LiteContext): Promise<Record<string, unknown>> {
   }
   if (process.env.PEDIA_AUTO_CATALOG_ENABLED !== "false" && db.canSpend(15)) {
     try {
-      const { materializeIndoSmmAutoCatalog } = await import("@/lib/pedia/indosmm-auto-catalog");
-      out.pedia_auto_catalog = await materializeIndoSmmAutoCatalog(db, { limit: 15 });
+      const { rebalancePediaCuratedPool } = await import("@/lib/pedia/indosmm-auto-catalog");
+      out.pedia_pool = await rebalancePediaCuratedPool(db, {
+        recureLegacy: true,
+        maxUpserts: 15,
+      });
     } catch (error) {
       if (error instanceof QueryBudgetExceeded) throw error;
-      out.pedia_auto_catalog = "failed";
+      out.pedia_pool = "failed";
     }
   }
   return out;

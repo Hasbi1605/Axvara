@@ -29,6 +29,7 @@ export type Tier = {
   public_name?: string | null; description_md?: string | null; terms_md?: string | null; instructions_md?: string | null;
   recommendation_note?: string | null; speed_per_day?: string | null; drop_label?: string | null; input_kind?: string | null;
   target_format?: "url" | "username"; refill_anchor?: "created" | "completed";
+  managed?: "curated" | "auto" | string;
 };
 export type Catalog = { products: Product[]; tiers: Tier[] };
 export type ProviderHealth = { supplier: string; balance: { value: number | null; stale: boolean; history?: { created_at: string }[] }; error: string | null; pricing_verified: boolean; last_sync_at: string | null };

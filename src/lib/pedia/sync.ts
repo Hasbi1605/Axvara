@@ -254,5 +254,9 @@ export async function applyPediaDiff(
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("pedia", db);
   }
+  if (out.tiersAutoDisabled.length > 0 || out.markedMissing > 0) {
+    const { invalidatePediaPoolRebalanceCheckpoint } = await import("@/lib/pedia/indosmm-auto-catalog");
+    await invalidatePediaPoolRebalanceCheckpoint(db);
+  }
   return out;
 }

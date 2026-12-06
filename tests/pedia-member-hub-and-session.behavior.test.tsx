@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PediaMemberHubClient } from "@/components/pedia/PediaMemberHubClient";
+import { ServiceInfoCard } from "@/components/pedia/ServiceInfoCard";
 import { PediaHomeClient } from "@/app/pedia/home-client";
 import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { BuyerAccountProvider } from "@/components/shared/BuyerAccountContext";
@@ -59,13 +60,13 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
 
     const locked = document.querySelector('[data-pedia-member-gate="locked"]');
     expect(locked).toBeTruthy();
-    expect(locked?.textContent).toContain("Login untuk melihat Rekomendasi Layanan by AI & Monitoring Layanan Live");
+    expect(locked?.textContent).toContain("Login untuk melihat Layanan Terbaik & Monitoring Live");
     const cta = screen.getByRole("link", { name: /Masuk \/ Daftar Member/i });
     expect(cta.getAttribute("href")).toContain("/masuk?redirect_url=");
     expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes("/api/account/pedia-monitor"))).toHaveLength(0);
   });
 
-  it("unlocks 4 member tabs on Pedia when signed in and fetches live service specs + orders", async () => {
+  it("unlocks 4 member tabs on Pedia when signed in, renders clean dropdowns & white-label live order monitor", async () => {
     document.cookie = "__session=jwt_dummy_token; path=/";
     vi.stubGlobal(
       "fetch",
@@ -91,25 +92,86 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
             ok: true,
             spec: {
               tierId: 10,
-              serviceName: "Followers IG Real",
+              serviceName: "Followers Indonesia Real",
               platformLabel: "Instagram",
               pricePer1k: 25000,
               quality: "High Quality",
               startTime: "0-1 Hours",
               speed: "20K/Day",
-              refillText: "Refill 30 Hari",
+              refillText: "Refill Lifetime",
               linkExample: "https://instagram.com/axvara",
               description: "Spesifikasi aman terverifikasi.",
               source: "bridge",
             },
           });
         }
+        if (url.startsWith("/api/account/pedia-monitor?liveTierId=10")) {
+          return Response.json({
+            ok: true,
+            live: {
+              tierId: 10,
+              productSlug: "followers-instagram",
+              serviceName: "Followers Indonesia Real",
+              platform: "instagram",
+              platformLabel: "Instagram",
+              pricePer1k: 25000,
+              refillDays: 3650,
+              orderUrl: "/pedia/o/followers-instagram",
+              available: true,
+              checkedAt: "2026-12-06T08:30:00Z",
+              sampleSize: 25,
+              totalRecentCount: 120,
+              counts: {
+                completed: 20,
+                inProgress: 3,
+                processing: 1,
+                partial: 1,
+                canceled: 0,
+              },
+              percentages: {
+                completed: 80,
+                inProgress: 12,
+                processing: 4,
+                partial: 4,
+                canceled: 0,
+                healthy: 92,
+              },
+              statusLabel: "lancar",
+              recentOrders: [
+                {
+                  quantity: 1000,
+                  remains: 0,
+                  progressPct: 100,
+                  status: "completed",
+                  createdAt: "2026-12-06 15:20:00",
+                },
+              ],
+              fallbackStats: {
+                orders7d: 45,
+                successRate: 99,
+                cancelRate: 1,
+                avgTime: "18 menit",
+              },
+            },
+          });
+        }
         if (url.startsWith("/api/account/pedia-monitor")) {
           return Response.json({
             ok: true,
-            summary: { activeServices: 120, healthyServices: 95, newServices30d: 8, autoProtectedPaused: 2 },
+            sort: "best",
+            summary: { activeServices: 495, healthyServices: 320, newServices30d: 8, autoProtectedPaused: 2 },
             liveTelemetry: { completed24h: 34, activeQueue: 5, avgCompletionMinutes7d: 18, successRate7d: 98.5 },
             platforms: [{ id: "instagram", label: "Instagram", count: 60 }],
+            serviceOptions: [
+              {
+                tierId: 10,
+                productSlug: "followers-instagram",
+                platform: "instagram",
+                platformLabel: "Instagram",
+                serviceName: "Followers Indonesia Real",
+                orders7d: 45,
+              },
+            ],
             recommended: [
               {
                 tierId: 10,
@@ -118,10 +180,10 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
                 platform: "instagram",
                 platformLabel: "Instagram",
                 metric: "followers",
-                serviceName: "Followers IG Real",
+                serviceName: "Followers Indonesia Real",
                 region: "indonesia",
-                refillDays: 30,
-                dropLabel: "low_drop",
+                refillDays: 3650,
+                dropLabel: "less_drop",
                 pricePer1k: 25000,
                 minQty: 100,
                 maxQty: 10000,
@@ -145,7 +207,7 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
                 productSlug: "followers-instagram",
                 platform: "instagram",
                 platformLabel: "Instagram",
-                serviceName: "Followers IG Real",
+                serviceName: "Followers Indonesia Real",
                 changeType: "price_down",
                 oldPricePer1k: 30000,
                 newPricePer1k: 25000,
@@ -163,7 +225,7 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
               {
                 code: "AXP-20261206-COMP0001",
                 orderKind: "pedia",
-                title: "Followers IG Real",
+                title: "Followers Indonesia Real",
                 itemCount: 1,
                 subtotal: 25000,
                 paymentMethod: "qris",
@@ -208,30 +270,52 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
     const unlocked = await waitFor(() => {
       const el = document.querySelector('[data-pedia-member-gate="unlocked"]');
       expect(el).toBeTruthy();
-      expect(el?.textContent).toContain("Followers IG Real");
+      expect(el?.textContent).toContain("Followers Indonesia Real");
       return el!;
     });
     expect(unlocked).toBeTruthy();
+    // Anti-AI-slop assertions
     expect(unlocked.textContent).not.toContain("Pusat Layanan Member AXVARA Pedia");
+    expect(unlocked.textContent).not.toContain("Pilihan AI");
+    expect(unlocked.textContent).not.toContain("AI 93/100");
+    expect(unlocked.textContent).not.toContain("Refill 3650d");
+    expect(unlocked.textContent).not.toContain("Proteksi auto-jeda");
+    expect(unlocked.textContent).toContain("Refill Lifetime");
 
-    fireEvent.click(screen.getByRole("button", { name: /Cek Spek Live/i }));
+    // Dropdown caret padding fix verified
+    const platformSelect = screen.getByLabelText(/Filter platform/i) as HTMLSelectElement;
+    expect(platformSelect.className).toContain("appearance-none");
+    expect(platformSelect.className).toContain("pr-9");
+
+    // Detail button (renamed from Cek Spek Live)
+    fireEvent.click(screen.getByRole("button", { name: /^Detail$/i }));
     await waitFor(() => expect(document.body.textContent).toContain("0-1 Hours"));
 
+    // Monitoring Live tab fetches real white-label live orders
+    fireEvent.click(screen.getByRole("tab", { name: /^Monitoring Live$/i }));
+    await waitFor(() => expect(document.body.textContent).toContain("92%"));
+    expect(document.body.textContent).toContain("Lancar");
+    expect(document.body.textContent).toContain("dari 25 transaksi terakhir");
+
+    // Update Layanan tab
     fireEvent.click(screen.getByRole("tab", { name: /Update Layanan/i }));
     expect(document.body.textContent).toContain("Tarif turun otomatis");
     expect(document.body.textContent).toContain("Harga turun");
 
+    // Refill & Tiket tab (dropdown fixed + no Cancel option)
     const ticketTab = screen.getByRole("tab", { name: /^Refill & Tiket$/i });
     fireEvent.click(ticketTab);
     await waitFor(() => expect(document.body.textContent).toContain("AXP-20261206-COMP0001"));
     expect(screen.getByRole("button", { name: /Refill Otomatis/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Cancel Otomatis/i })).toBeNull();
     const catSelect = screen.getByLabelText(/Kategori/i) as HTMLSelectElement;
+    expect(catSelect.className).toContain("appearance-none");
+    expect(catSelect.className).toContain("pr-9");
     const optionValues = Array.from(catSelect.options).map((o) => o.value);
     expect(optionValues).toEqual(["refill", "speed_up", "other"]);
   });
 
-  it("renders clean AI & Monitoring utility bar on /pedia homepage and points AccountNavMenu directly to /pedia/monitoring", async () => {
+  it("renders clean Layanan & Monitoring bar on /pedia homepage, AccountNavMenu link, and checkout ServiceInfoCard detail drawer", async () => {
     navState.pathname = "/";
     document.cookie = "__session=clerk_session_jwt; path=/";
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
@@ -255,6 +339,24 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
         if (u === "/api/account/wallet") {
           return Response.json({ shopping: 10_000, affiliate: 0 });
         }
+        if (u === "/api/pedia/catalog?describeTierId=77") {
+          return Response.json({
+            ok: true,
+            spec: {
+              tierId: 77,
+              serviceName: "Followers Indonesia Real",
+              platformLabel: "Instagram",
+              pricePer1k: 25000,
+              quality: "Real Active",
+              startTime: "0-30 Menit",
+              speed: "10K/Hari",
+              refillText: "Refill 30 Days",
+              linkExample: null,
+              description: "Akun publik wajib aktif selama proses pengiriman.",
+              source: "bridge",
+            },
+          });
+        }
         return Response.json({}, { status: 404 });
       }),
     );
@@ -264,20 +366,39 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
         <DisplayPreferencesProvider>
           <AccountNavMenu enabled />
           <PediaHomeClient products={[]} />
+          <ServiceInfoCard
+            t={{
+              id: 77,
+              tier: "standar",
+              label_note: null,
+              refill_days: 30,
+              eta_start: null,
+              eta_finish: null,
+              prices: { "100": 3500 },
+              min_qty: 100,
+              max_qty: 10000,
+              public_name: "Followers Indonesia Real",
+            }}
+            productName="Followers Instagram"
+          />
         </DisplayPreferencesProvider>
       </BuyerAccountProvider>,
     );
 
     const trigger = await screen.findByRole("button", { name: /Menu akun, saldo Rp10\.000/i });
     fireEvent.click(trigger);
-    const pediaLink = screen.getByRole("menuitem", { name: /Pedia AI & Monitoring/i });
+    const pediaLink = screen.getByRole("menuitem", { name: /Monitoring Pedia/i });
     expect(pediaLink.getAttribute("href")).toBe("/pedia/monitoring");
 
     const memberBar = document.querySelector("[data-pedia-member-bar]");
     expect(memberBar).toBeTruthy();
-    expect(memberBar?.textContent).toContain("AI & Monitoring");
+    expect(memberBar?.textContent).toContain("Layanan & Monitoring");
     expect(memberBar?.textContent).not.toContain("Fitur Member AXVARA Pedia Aktif");
     expect(memberBar?.textContent).not.toContain("Refill/Cancel");
+
+    // Checkout ServiceInfoCard on-demand detail disclosure
+    fireEvent.click(screen.getByRole("button", { name: /Lihat deskripsi & catatan lengkap/i }));
+    await waitFor(() => expect(document.body.textContent).toContain("Akun publik wajib aktif"));
   });
 
   it("detects __session hint, renders loading pill without 'Masuk' flash, and keeps member UI when /wallet fails transiently", async () => {

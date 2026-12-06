@@ -11,58 +11,86 @@ import { Field, Panel, Feedback, DataTable, Pagination, HealthLine, usePanel, ty
 export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { catalog: Catalog; compare: boolean; onCompare: (compare: boolean) => void; onAssigned: (id: number) => Promise<void> }) {
   const [q, setQ] = useState(""), [search, setSearch] = useState(""), [platform, setPlatform] = useState(""), [page, setPage] = useState(1), [mapping, setMapping] = useState(""), [indonesia, setIndonesia] = useState(false), [refill, setRefill] = useState(false);
   const [selected, setSelected] = useState<number | null>(null), [productId, setProductId] = useState("");
-  const [autoSync, setAutoSync] = useState<{ running: boolean; processed: number; total: number; updated: number; paused: number; note: string | null }>({ running: false, processed: 0, total: 0, updated: 0, paused: 0, note: null });
+  const [autoSync, setAutoSync] = useState<{
+    running: boolean;
+    targetPool: number;
+    upserted: number;
+    retired: number;
+    activeAfter: number;
+    note: string | null;
+  }>({ running: false, targetPool: 0, upserted: 0, retired: 0, activeAfter: 0, note: null });
 
-  async function runAutoCatalogSync() {
+  async function runCuratedPoolRebalance() {
     if (autoSync.running) return;
-    setAutoSync({ running: true, processed: 0, total: 0, updated: 0, paused: 0, note: "Memulai sinkronisasi katalog IndoSMM…" });
-    let cursor = 0;
-    let totalProcessed = 0;
-    let totalUpdated = 0;
-    let totalPaused = 0;
-    let totalServices = 0;
+    setAutoSync({
+      running: true,
+      targetPool: 0,
+      upserted: 0,
+      retired: 0,
+      activeAfter: 0,
+      note: "Memulai kurasi ulang pool layanan AXVARA (~500 layanan terbaik)…",
+    });
+    let totalUpserted = 0;
+    let totalRetired = 0;
+    let targetPool = 0;
+    let activeAfter = 0;
     try {
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 20; i++) {
         const res = await fetch("/api/admin/pedia/services", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "auto_sync", cursor, limit: 150 }),
+          body: JSON.stringify({
+            action: "rebalance_pool",
+            force: i === 0,
+            recureLegacy: true,
+            maxUpserts: 120,
+          }),
         });
         const data = (await res.json().catch(() => null)) as
-          | { ok?: boolean; processed?: number; createdOrUpdated?: number; pausedHealth?: number; nextCursor?: number; done?: boolean; totalServices?: number; error?: string }
+          | {
+              ok?: boolean;
+              targetPoolSize?: number;
+              retiredCount?: number;
+              upsertedCount?: number;
+              remainingToSync?: number;
+              activeAfter?: number;
+              done?: boolean;
+              error?: string;
+            }
           | null;
         if (!res.ok || !data?.ok) {
-          throw new Error(data?.error || "auto_sync_failed");
+          throw new Error(data?.error || "rebalance_pool_failed");
         }
-        totalProcessed += Number(data.processed ?? 0);
-        totalUpdated += Number(data.createdOrUpdated ?? 0);
-        totalPaused += Number(data.pausedHealth ?? 0);
-        totalServices = Number(data.totalServices ?? totalServices);
+        totalUpserted += Number(data.upsertedCount ?? 0);
+        totalRetired += Number(data.retiredCount ?? 0);
+        targetPool = Number(data.targetPoolSize ?? targetPool);
+        activeAfter = Number(data.activeAfter ?? activeAfter);
         setAutoSync({
           running: true,
-          processed: totalProcessed,
-          total: totalServices,
-          updated: totalUpdated,
-          paused: totalPaused,
-          note: `Memproses ${totalProcessed}${totalServices ? ` / ${totalServices}` : ""} layanan · ${totalUpdated} aktif/diperbarui…`,
+          targetPool,
+          upserted: totalUpserted,
+          retired: totalRetired,
+          activeAfter,
+          note: `Menyelaraskan pool kurasi (${totalUpserted} diperbarui, ${totalRetired} dinonaktifkan, sisa ${Number(data.remainingToSync ?? 0)})…`,
         });
-        if (data.done || !data.nextCursor || Number(data.processed ?? 0) === 0) break;
-        cursor = Number(data.nextCursor);
+        if (data.done || (Number(data.upsertedCount ?? 0) === 0 && Number(data.remainingToSync ?? 0) === 0)) {
+          break;
+        }
       }
       setAutoSync({
         running: false,
-        processed: totalProcessed,
-        total: totalServices,
-        updated: totalUpdated,
-        paused: totalPaused,
-        note: `Selesai: ${totalProcessed} layanan diperiksa, ${totalUpdated} layanan Pedia tersinkron, ${totalPaused} layanan dijeda karena metrik kesehatan 7 hari.`,
+        targetPool,
+        upserted: totalUpserted,
+        retired: totalRetired,
+        activeAfter,
+        note: `Kurasi selesai: ${activeAfter} layanan aktif (target ${targetPool}), ${totalUpserted} diselaraskan, ${totalRetired} layanan lama/berisiko dinonaktifkan.`,
       });
       await panel.load();
     } catch {
       setAutoSync((prev) => ({
         ...prev,
         running: false,
-        note: "Sinkronisasi berhenti sebelum selesai. Muat ulang dan coba lagi.",
+        note: "Kurasi ulang berhenti sebelum selesai. Muat ulang dan coba lagi.",
       }));
     }
   }
@@ -81,8 +109,8 @@ export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { cat
         <Button variant={!compare ? "secondary" : "outline"} size="sm" aria-pressed={!compare} onClick={() => onCompare(false)}>Semua layanan</Button>
         <Button variant={compare ? "secondary" : "outline"} size="sm" aria-pressed={compare} onClick={() => onCompare(true)}>Bandingkan per kebutuhan</Button>
       </div>
-      <Button variant="outline" size="sm" disabled={autoSync.running || panel.busy} onClick={() => void runAutoCatalogSync()}>
-        {autoSync.running ? `Menyinkronkan (${autoSync.processed})…` : "Sinkronkan Semua Layanan"}
+      <Button variant="outline" size="sm" disabled={autoSync.running || panel.busy} onClick={() => void runCuratedPoolRebalance()}>
+        {autoSync.running ? `Mengkurasi (${autoSync.upserted})…` : "Kurasi Ulang (~500)"}
       </Button>
     </div>
     {autoSync.note && <p role="status" className="mb-3 rounded-md border border-admin-border bg-admin-bg px-3 py-2 text-xs text-admin-muted">{autoSync.note}</p>}

@@ -16,11 +16,19 @@ import {
 import { computePediaPrice } from "@/lib/pedia/pricing";
 import { isPediaPremiumToolCandidate, PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { isDegradedPediaStat } from "@/lib/pedia/service-stats";
-import { recordPediaServiceUpdates, type PediaServiceUpdateInput } from "@/lib/pedia/service-updates";
+import {
+  decodeBasicHtmlEntities,
+  recordPediaServiceUpdates,
+  type PediaServiceUpdateInput,
+} from "@/lib/pedia/service-updates";
 import { whiteLabel } from "@/lib/pedia/terms";
 
 export const PEDIA_AUTO_MARKUP_PCT = 45;
 export const PEDIA_AUTO_MIN_PROFIT_RP = 1_500;
+export const PEDIA_POOL_TARGET_MAX = 520;
+export const PEDIA_POOL_REBALANCE_INTERVAL_HOURS = 6;
+export const PEDIA_POOL_REBALANCED_AT_KEY = "pedia_pool_v2_rebalanced_at";
+
 export const PEDIA_AUTO_DEFAULT_PACKAGES = [
   1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
   250000, 500000, 1000000,
@@ -28,6 +36,21 @@ export const PEDIA_AUTO_DEFAULT_PACKAGES = [
 export const PEDIA_AUTO_COMMENT_PACKAGES = [1, 5, 10, 20, 25, 50, 100, 150, 200];
 
 const CURSOR_KEY = "pedia_auto_catalog_cursor";
+
+const TOP4_PLATFORMS = new Set<PediaPlatform>(["instagram", "tiktok", "youtube", "facebook"]);
+const CORE_PLATFORMS = new Set<PediaPlatform>([
+  "instagram",
+  "tiktok",
+  "youtube",
+  "facebook",
+  "x",
+  "telegram",
+  "shopee",
+  "threads",
+  "whatsapp",
+  "spotify",
+]);
+const CORE_METRICS = new Set(["followers", "likes", "views", "subscribers", "members", "comments"]);
 
 const EXTRA_NON_SMM_RE =
   /\b(chatgpt|openai|youtube\s*premium|spotify\s*premium|netflix|disney\+?|vidio|viu|icloud|google\s*one|microsoft\s*365|office\s*365|adobe|nordvpn|expressvpn|zoom\s*pro|duolingo|grammarly|quillbot|perplexity|claude|midjourney|akun\s*premium)\b/i;
@@ -52,6 +75,13 @@ export type SupplierServiceMirrorRow = {
   api_refill: number;
   api_cancel?: number;
   present: number;
+};
+
+export type PoolCandidateRow = SupplierServiceMirrorRow & {
+  orders_7d?: number | null;
+  success_rate?: number | null;
+  cancel_rate?: number | null;
+  ai_score?: number | null;
 };
 
 export type ClassifiedIndoSmmService = {
@@ -112,6 +142,12 @@ const PLATFORM_DETECTORS: Array<{ id: PediaPlatform; re: RegExp }> = [
   { id: "website", re: /\bwebsite\s*traffic\b|\bweb\s*traffic\b|\btraffic\b/i },
 ];
 
+function normalizeSourceText(raw: string): string {
+  return decodeBasicHtmlEntities(whiteLabel(String(raw ?? "").normalize("NFKC")))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function detectPlatform(text: string): PediaPlatform | null {
   for (const d of PLATFORM_DETECTORS) {
     if (d.re.test(text)) return d.id;
@@ -145,7 +181,6 @@ function detectMetricAndTarget(
     }
   }
 
-  // Metric keyword extraction
   const hasComment = /\bcomments?\b|\bkomentar\b/i.test(text);
   const hasSubscriber = /\bsubscrib\w*\b/i.test(text);
   const hasMember = /\bmembers?\b/i.test(text);
@@ -165,7 +200,7 @@ function detectMetricAndTarget(
   const hasLike = /\blikes?\b|\bupvotes?\b|\bfavorit/i.test(text);
   const hasTraffic = /\btraffic\b|\bvisits?\b|\bvisitors?\b/i.test(text);
 
-  if (hasComment) return null; // Default service claiming "comment" without Custom Comments type -> skip random-comment mismatches
+  if (hasComment) return null;
 
   switch (platform) {
     case "instagram": {
@@ -348,35 +383,142 @@ function detectMetricAndTarget(
   }
 }
 
-function cleanPublicServiceName(rawName: string): string {
-  const cleaned = whiteLabel(rawName)
-    .replace(/^\[\s*#?\d+\s*\]\s*/g, "")
-    .replace(/^#?\d+\s*[-:|]\s*/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return (cleaned || "Layanan Sosial Media").slice(0, 180);
-}
-
-function extractRefillDays(name: string): number {
-  if (/\bno[\s-]*refill\b|\bnon[\s-]*refill\b|\btanpa[\s-]*(?:refill|garansi)\b|\bno[\s-]*guarantee\b/i.test(name)) {
+export function extractRefillDays(rawName: string, apiRefill: number): number {
+  const name = normalizeSourceText(rawName);
+  if (
+    /\bno[\s-]*refill\b|\bnon[\s-]*refill\b|\btanpa[\s-]*(?:refill|garansi)\b|\bno[\s-]*guarantee\b|\[\s*nr\s*\]|\|\s*nr\b|\bnr\s*⚠/i.test(
+      name,
+    )
+  ) {
     return 0;
   }
-  if (/\b(?:refill\s*lifetime|lifetime\s*refill)\b/i.test(name)) {
-    return 365;
+  // Auto-curated tiers only promise Refill when IndoSMM supports API refill (zero manual refill burden).
+  if (Number(apiRefill) !== 1) {
+    return 0;
+  }
+  if (
+    /\b(?:refill\s*lifetime|lifetime\s*refill)\b|\blifetime\s*♻|♻\s*lifetime\b|\|\s*lifetime\b|\[\s*lifetime\s*\]/i.test(
+      name,
+    )
+  ) {
+    return 3650;
   }
   const match =
     name.match(/\bR(\d{1,3})\b/i) ??
     name.match(/\b(?:refill|garansi|guarantee)\s*(?::|-|\s)*(\d{1,3})\s*(?:d|day|days|hari)\b/i) ??
-    name.match(/\b(\d{1,3})\s*(?:d|day|days|hari)\s*(?:refill|garansi|guarantee)\b/i);
+    name.match(/\b(\d{1,3})\s*(?:d|day|days|hari)\s*(?:refill|garansi|guarantee)\b/i) ??
+    name.match(/(?:\||\[)\s*(\d{1,3})\s*(?:d|day|days|hari)\s*(?:♻|\||\])/i);
   if (!match?.[1]) return 0;
   const days = Number.parseInt(match[1], 10);
   if (!Number.isSafeInteger(days) || days < 1) return 0;
-  return Math.min(days, 365);
+  return Math.min(days, 3650);
 }
 
-function extractSpeed(name: string): string | null {
+function extractSpeed(rawName: string): string | null {
+  const name = normalizeSourceText(rawName);
   const match = name.match(/\b(\d+[kKmM]?(?:\s*[-–]\s*\d+[kKmM]?)?\s*\/\s*(?:hari|day|d|jam|hour|h))\b/i);
   return match?.[1] ? match[1].replace(/\s+/g, "").slice(0, 40) : null;
+}
+
+const AXVARA_METRIC_HEAD: Record<string, string> = {
+  followers: "Followers",
+  likes: "Likes",
+  views: "Views",
+  subscribers: "Subscribers",
+  members: "Members",
+  comments: "Komentar",
+  shares: "Shares",
+  saves: "Saves",
+  reposts: "Reposts",
+  quotes: "Quotes",
+  reactions: "Reactions",
+  plays: "Plays",
+  downloads: "Downloads",
+  connections: "Connections",
+  forks: "Forks",
+  claps: "Claps",
+  traffic: "Traffic Website",
+};
+
+/**
+ * Clean, deterministic AXVARA service display name (`[Metrik] [Sub?] [Wilayah] [Kualitas] · [Info]`).
+ * Strips supplier brackets (`[Max 3M]`), emojis, `Cancel Enable`, `~`, and Unicode math fonts via NFKC
+ * without inventing unsupported claims.
+ */
+export function formatAxvaraServiceName(opts: {
+  rawName: string;
+  platform: PediaPlatform;
+  metric: string;
+  targetKind: PediaTargetKind;
+  inputKind: "comments" | null;
+  region: "indonesia" | "global" | "mixed";
+}): string {
+  const norm = normalizeSourceText(opts.rawName);
+  const metricHead =
+    opts.inputKind === "comments"
+      ? "Komentar Custom"
+      : AXVARA_METRIC_HEAD[opts.metric] ?? PEDIA_METRIC_LABEL[opts.metric] ?? opts.metric;
+
+  let subTarget = "";
+  if (opts.inputKind !== "comments") {
+    if (opts.targetKind === "reel" || (opts.platform === "instagram" && /\breels?\b/i.test(norm) && opts.metric === "views")) {
+      subTarget = "Reels";
+    } else if (opts.targetKind === "story") {
+      subTarget = "Story";
+    } else if (opts.targetKind === "short") {
+      subTarget = "Shorts";
+    } else if (opts.targetKind === "live") {
+      subTarget = "Live";
+    } else if (opts.targetKind === "group") {
+      subTarget = "Grup";
+    } else if (opts.targetKind === "playlist") {
+      subTarget = "Playlist";
+    } else if (opts.targetKind === "album") {
+      subTarget = "Album";
+    } else if (opts.targetKind === "shop" && opts.metric === "followers") {
+      subTarget = "Toko";
+    } else if (opts.platform === "shopee" && opts.metric === "views" && /\bvideo\b/i.test(norm)) {
+      subTarget = "Video";
+    }
+  }
+
+  const regionWord =
+    opts.region === "indonesia" ? "Indonesia" : opts.region === "mixed" ? "Campuran" : "Global";
+
+  const hasMixedBot = /\b(?:bot|mix|campuran)\b/i.test(norm);
+  let qualityWord = "";
+  if (/\breal\s+people\b/i.test(norm) && !hasMixedBot) qualityWord = "Real People";
+  else if (/\breal\s+human\b/i.test(norm) && !hasMixedBot) qualityWord = "Real Human";
+  else if (/\breal\s+look\b/i.test(norm)) qualityWord = "Real Look";
+  else if (/\breal\b/i.test(norm) && !hasMixedBot) qualityWord = "Real";
+  else if (/\b(?:hq|high\s*quality)\b/i.test(norm)) qualityWord = "HQ";
+
+  const notes: string[] = [];
+  if (opts.metric === "reactions") {
+    if (/\bpositive|positif\b/i.test(norm)) notes.push("Positif");
+    else if (/\bnegative|negatif\b/i.test(norm)) notes.push("Negatif");
+    else if (/\bheart|love\b|❤/i.test(opts.rawName)) notes.push("Love");
+    else if (/\blike\b|👍/i.test(opts.rawName)) notes.push("Like");
+    else if (/\bfire\b|🔥/i.test(opts.rawName)) notes.push("Fire");
+  }
+  if (/\b(?:female|women|wanita)\b/i.test(norm)) notes.push("Wanita");
+  else if (/\b(?:male|men|pria)\b/i.test(norm)) notes.push("Pria");
+
+  if (/\bold\s*accounts?|\bakun\s*lama\b/i.test(norm)) notes.push("Akun Lama");
+  if (/\bwith\s*posts?|\bberpostingan\b/i.test(norm)) notes.push("Akun Berpostingan");
+  else if (/\bwith\s*(?:profile\s*)?photo\b/i.test(norm)) notes.push("Akun Berfoto");
+
+  if (opts.platform === "website") {
+    const refMatch = norm.match(/\bfrom\s+([a-z0-9.-]{3,32})\b/i);
+    if (refMatch?.[1]) notes.push(`Via ${refMatch[1]}`);
+  }
+
+  if (/\binstant\b/i.test(norm)) notes.push("Instant Start");
+
+  const uniqueNotes = [...new Set(notes)].slice(0, 2);
+  const head = [metricHead, subTarget, regionWord, qualityWord].filter(Boolean).join(" ");
+  const full = uniqueNotes.length ? `${head} · ${uniqueNotes.join(" · ")}` : head;
+  return full.slice(0, 120);
 }
 
 function productDisplayName(
@@ -413,10 +555,13 @@ export function classifyIndoSmmService(
   if (!Number.isSafeInteger(Number(svc.max_qty)) || Number(svc.max_qty) < Number(svc.min_qty)) return null;
   if (svc.type !== "Default" && svc.type !== "Custom Comments") return null;
   if (isNonSmmSupplierService(svc.name, svc.category)) return null;
-  if (UNSUPPORTED_MECHANIC_RE.test(String(svc.name ?? ""))) return null;
+
+  const normName = normalizeSourceText(svc.name);
+  const normCat = normalizeSourceText(svc.category);
+  if (UNSUPPORTED_MECHANIC_RE.test(normName)) return null;
 
   const inputKind: "comments" | null = svc.type === "Custom Comments" ? "comments" : null;
-  const combined = `${svc.category} ${svc.name}`;
+  const combined = `${normCat} ${normName}`;
   const platform = detectPlatform(combined);
   if (!platform) return null;
 
@@ -434,19 +579,21 @@ export function classifyIndoSmmService(
   }
 
   const lower = combined.toLowerCase();
-  const region: ClassifiedIndoSmmService["region"] = /\b(?:indonesia|indo|lokal|\bid\b)\b/i.test(lower)
-    ? "indonesia"
-    : /\bmix|campuran\b/i.test(lower)
-      ? "mixed"
-      : "global";
-  const quality: ClassifiedIndoSmmService["quality"] = /\breal\b/i.test(lower)
-    ? "real"
-    : /\b(?:hq|high\s*quality|premium|vip|super)\b/i.test(lower)
-      ? "hq"
-      : /\b(?:murah|hemat|cheap|low|ekonomis|budget)\b/i.test(lower)
-        ? "ekonomis"
-        : "standar";
-  const refillDays = extractRefillDays(svc.name);
+  const region: ClassifiedIndoSmmService["region"] =
+    /\b(?:indonesia|indonesian|indo|lokal)\b|🇮🇩|\[\s*id\s*\]|\(\s*id\s*\)/i.test(combined)
+      ? "indonesia"
+      : /\bmix(?:ed)?\b|\bcampuran\b/i.test(lower)
+        ? "mixed"
+        : "global";
+  const quality: ClassifiedIndoSmmService["quality"] =
+    /\breal\b/i.test(lower) && !/\b(?:bot|mix|campuran)\b/i.test(lower)
+      ? "real"
+      : /\b(?:hq|high\s*quality|premium|vip|super)\b/i.test(lower)
+        ? "hq"
+        : /\b(?:murah|hemat|cheap|low|ekonomis|budget)\b/i.test(lower)
+          ? "ekonomis"
+          : "standar";
+  const refillDays = extractRefillDays(svc.name, svc.api_refill);
   const tier: ClassifiedIndoSmmService["tier"] =
     quality === "ekonomis" || Number(svc.rate_idr_per_1k) <= 15_000
       ? "hemat"
@@ -454,11 +601,11 @@ export function classifyIndoSmmService(
         ? "premium"
         : "standar";
   const dropLabel: ClassifiedIndoSmmService["dropLabel"] =
-    /\bno[\s-]*drop\b|\b0%?\s*drop\b|\banti[\s-]*drop\b|\bpermanen\b/i.test(svc.name)
+    /\bno[\s-]*drop\b|\b0%?\s*drop\b|\bdrop\s*0%\b|\banti[\s-]*drop\b|\bpermanen\b/i.test(normName)
       ? "no_drop"
-      : /\bless[\s-]*drop\b|\blow[\s-]*drop\b|\bslow[\s-]*drop\b|\bmin(?:imal)?\s*drop\b/i.test(svc.name)
+      : /\bless[\s-]*drop\b|\blow[\s-]*drop\b|\bslow[\s-]*drop\b|\bmin(?:imal)?\s*drop\b/i.test(normName)
         ? "less_drop"
-        : /\bhigh[\s-]*drop\b|\bdrop\s*tinggi\b|\b100%\s*drop\b/i.test(svc.name)
+        : /\bhigh[\s-]*drop\b|\bdrop\s*tinggi\b|\b100%\s*drop\b/i.test(normName)
           ? "high_drop"
           : "unknown";
   const dropRisk: ClassifiedIndoSmmService["dropRisk"] =
@@ -468,7 +615,14 @@ export function classifyIndoSmmService(
     .toLowerCase()
     .slice(0, 80);
   const productName = productDisplayName(platform, mt.metric, mt.targetKind, inputKind);
-  const publicName = cleanPublicServiceName(svc.name);
+  const publicName = formatAxvaraServiceName({
+    rawName: svc.name,
+    platform,
+    metric: mt.metric,
+    targetKind: mt.targetKind,
+    inputKind,
+    region,
+  });
 
   return {
     serviceId: Number(svc.service_id),
@@ -486,12 +640,759 @@ export function classifyIndoSmmService(
     dropRisk,
     refillDays,
     speedPerDay: extractSpeed(svc.name),
-    descriptionMd: `${productName} diproses otomatis untuk target ${mt.targetKind} publik.`,
+    descriptionMd: `${productName} (${publicName}) diproses otomatis untuk target ${mt.targetKind} publik.`,
     termsMd:
-      refillDays > 0
-        ? `Garansi refill ${refillDays} hari sejak pesanan dibuat, selama layanan masih tersedia. Jangan ubah username/tautan atau mengunci akun menjadi privat selama proses berlangsung.`
-        : "Tanpa refill setelah pesanan selesai. Pastikan target bersifat publik dan tidak ada pesanan aktif pada tautan yang sama.",
+      refillDays >= 3650
+        ? "Refill selama layanan masih tersedia, diproses otomatis 1× per 24 jam. Jangan ubah username/tautan atau mengunci akun menjadi privat."
+        : refillDays > 0
+          ? `Refill ${refillDays} hari sejak pesanan dibuat, diproses otomatis 1× per 24 jam selama layanan masih tersedia. Jangan ubah username/tautan atau mengunci akun menjadi privat.`
+          : "No Refill: jumlah yang drop tidak diisi ulang. Pastikan target bersifat publik dan tidak ada pesanan aktif pada tautan yang sama.",
     instructionsMd: `Masukkan tautan ${mt.targetKind} ${PEDIA_PLATFORM_LABEL[platform] ?? platform} yang masih publik${inputKind === "comments" ? ", lalu tulis komentar satu per baris sesuai jumlah" : ""}.`,
+  };
+}
+
+export type PoolWinner = {
+  row: PoolCandidateRow;
+  cls: ClassifiedIndoSmmService;
+  bucketKey: string;
+  productKey: string;
+  score: number;
+  slotRank: number;
+};
+
+function bucketQuotaFor(platform: PediaPlatform, metric: string): number {
+  if (TOP4_PLATFORMS.has(platform) && (metric === "followers" || metric === "likes" || metric === "views")) {
+    return 4;
+  }
+  if (CORE_PLATFORMS.has(platform) && CORE_METRICS.has(metric)) {
+    return 3;
+  }
+  return 2;
+}
+
+function scorePoolCandidate(row: PoolCandidateRow, cls: ClassifiedIndoSmmService): number {
+  const orders = Math.max(0, Number(row.orders_7d ?? 0) || 0);
+  const success = row.success_rate != null && Number.isFinite(Number(row.success_rate)) ? Number(row.success_rate) : null;
+  const cancel = row.cancel_rate != null && Number.isFinite(Number(row.cancel_rate)) ? Number(row.cancel_rate) : null;
+  const ai = row.ai_score != null && Number.isFinite(Number(row.ai_score)) ? Number(row.ai_score) : null;
+
+  let healthTier = 200; // unmeasured clean service
+  if (orders >= 10 && (success ?? 0) >= 95 && (cancel ?? 100) <= 5 && (ai ?? 0) >= 80) {
+    healthTier = 1000;
+  } else if (orders >= 3 && (success ?? 0) >= 85 && (cancel ?? 100) < 25 && (ai ?? 0) >= 65) {
+    healthTier = 650;
+  } else if (orders >= 3) {
+    healthTier = 100;
+  }
+
+  const aiBonus = ai != null ? ai : 60;
+  const demandBonus = Math.min(orders, 600) * 0.25;
+  const refillBonus = cls.refillDays > 0 && Number(row.api_refill) === 1 ? 35 : 0;
+  const cancelApiBonus = Number(row.api_cancel ?? 0) === 1 ? 10 : 0;
+  const qualityBonus = cls.quality === "real" ? 18 : cls.quality === "hq" ? 10 : 0;
+
+  return Math.round((healthTier + aiBonus + demandBonus + refillBonus + cancelApiBonus + qualityBonus) * 10) / 10;
+}
+
+/**
+ * Pure deterministic selector for the self-healing AXVARA Pedia catalog pool (~450–520 active services).
+ * Groups eligible non-degraded services into (platform, metric, targetKind, inputKind, region, refillBucket),
+ * picks top reliability + best value + distinct options per bucket, guarantees coverage across every active
+ * product, and enforces `maxTotal` cleanly.
+ */
+export function selectPediaPoolWinners(
+  candidates: PoolCandidateRow[],
+  options?: { maxTotal?: number; excludedServiceIds?: ReadonlySet<number> },
+): PoolWinner[] {
+  const maxTotal = Math.max(1, options?.maxTotal ?? PEDIA_POOL_TARGET_MAX);
+  const excluded = options?.excludedServiceIds;
+
+  const byBucket = new Map<string, Array<{ row: PoolCandidateRow; cls: ClassifiedIndoSmmService; score: number }>>();
+
+  for (const row of candidates) {
+    const sid = Number(row.service_id);
+    if (!Number.isSafeInteger(sid) || sid <= 0) continue;
+    if (excluded?.has(sid)) continue;
+    if (Number(row.present) !== 1) continue;
+    if (
+      isDegradedPediaStat({
+        orders_7d: row.orders_7d,
+        cancel_rate: row.cancel_rate,
+        ai_score: row.ai_score,
+      })
+    ) {
+      continue;
+    }
+
+    const cls = classifyIndoSmmService(row);
+    if (!cls) continue;
+
+    const cappedMax =
+      cls.inputKind === "comments" ? Math.min(Number(row.max_qty), CUSTOM_COMMENT_MAX_LINES) : Number(row.max_qty);
+    const limits = pediaBounds({ min_qty: row.min_qty, max_qty: cappedMax }, { quantity_step: 1 }, 1);
+    if (!limits || limits.min > limits.max) continue;
+
+    const refillBucket =
+      cls.refillDays >= 90 ? "refill_long" : cls.refillDays > 0 ? "refill_short" : "no_refill";
+    const bucketKey = `${cls.platform}|${cls.metric}|${cls.targetKind}|${cls.inputKind ?? "default"}|${cls.region}|${refillBucket}`;
+    const score = scorePoolCandidate(row, cls);
+    const list = byBucket.get(bucketKey) ?? [];
+    list.push({ row, cls, score });
+    byBucket.set(bucketKey, list);
+  }
+
+  const rawWinners: PoolWinner[] = [];
+  for (const [bucketKey, entries] of byBucket.entries()) {
+    const sample = entries[0];
+    const quota = bucketQuotaFor(sample.cls.platform, sample.cls.metric);
+    const byReliability = [...entries].sort(
+      (a, b) =>
+        b.score - a.score ||
+        Number(a.row.rate_idr_per_1k) - Number(b.row.rate_idr_per_1k) ||
+        Number(a.row.service_id) - Number(b.row.service_id),
+    );
+
+    const picked: typeof entries = [];
+    const pickedIds = new Set<number>();
+
+    // Slot 1: highest reliability / verified health flagship
+    const flagship = byReliability[0];
+    picked.push(flagship);
+    pickedIds.add(Number(flagship.row.service_id));
+
+    // Slot 2: best competitive value (cheapest healthy/clean candidate)
+    if (quota >= 2 && byReliability.length > 1) {
+      const healthyPool = byReliability.filter(
+        (e) => !pickedIds.has(Number(e.row.service_id)) && e.score >= 200,
+      );
+      const valuePool = healthyPool.length ? healthyPool : byReliability.filter((e) => !pickedIds.has(Number(e.row.service_id)));
+      const cheapest = [...valuePool].sort(
+        (a, b) =>
+          Number(a.row.rate_idr_per_1k) - Number(b.row.rate_idr_per_1k) ||
+          b.score - a.score ||
+          Number(a.row.service_id) - Number(b.row.service_id),
+      )[0];
+      if (cheapest) {
+        picked.push(cheapest);
+        pickedIds.add(Number(cheapest.row.service_id));
+      }
+    }
+
+    // Slot 3+: next distinct reliable options (prefer distinct display name/quality)
+    if (quota >= 3 && picked.length < quota) {
+      const usedNames = new Set(picked.map((p) => p.cls.publicName.toLowerCase()));
+      for (const candidate of byReliability) {
+        if (picked.length >= quota) break;
+        const sid = Number(candidate.row.service_id);
+        if (pickedIds.has(sid)) continue;
+        if (!usedNames.has(candidate.cls.publicName.toLowerCase())) {
+          picked.push(candidate);
+          pickedIds.add(sid);
+          usedNames.add(candidate.cls.publicName.toLowerCase());
+        }
+      }
+      for (const candidate of byReliability) {
+        if (picked.length >= quota) break;
+        const sid = Number(candidate.row.service_id);
+        if (pickedIds.has(sid)) continue;
+        picked.push(candidate);
+        pickedIds.add(sid);
+      }
+    }
+
+    picked.forEach((p, idx) => {
+      rawWinners.push({
+        row: p.row,
+        cls: p.cls,
+        bucketKey,
+        productKey: `${p.cls.platform}|${p.cls.metric}|${p.cls.targetKind}|${p.cls.inputKind ?? "default"}`,
+        score: p.score,
+        slotRank: idx + 1,
+      });
+    });
+  }
+
+  if (rawWinners.length <= maxTotal) {
+    return rawWinners.sort((a, b) => b.score - a.score || Number(a.row.service_id) - Number(b.row.service_id));
+  }
+
+  // Guarantee at least 1 active winner per unique product so zero platforms/metrics disappear.
+  const selected: PoolWinner[] = [];
+  const selectedIds = new Set<number>();
+  const byProduct = new Map<string, PoolWinner[]>();
+  for (const w of rawWinners) {
+    const arr = byProduct.get(w.productKey) ?? [];
+    arr.push(w);
+    byProduct.set(w.productKey, arr);
+  }
+  for (const list of byProduct.values()) {
+    list.sort((a, b) => b.score - a.score || Number(a.row.service_id) - Number(b.row.service_id));
+    const best = list[0];
+    if (best && selected.length < maxTotal) {
+      selected.push(best);
+      selectedIds.add(Number(best.row.service_id));
+    }
+  }
+
+  const remaining = rawWinners
+    .filter((w) => !selectedIds.has(Number(w.row.service_id)))
+    .sort((a, b) => {
+      const coreDiff = Number(CORE_PLATFORMS.has(b.cls.platform)) - Number(CORE_PLATFORMS.has(a.cls.platform));
+      if (coreDiff !== 0) return coreDiff;
+      if (a.slotRank !== b.slotRank) return a.slotRank - b.slotRank;
+      if (b.score !== a.score) return b.score - a.score;
+      return Number(a.row.service_id) - Number(b.row.service_id);
+    });
+
+  for (const w of remaining) {
+    if (selected.length >= maxTotal) break;
+    selected.push(w);
+    selectedIds.add(Number(w.row.service_id));
+  }
+
+  return selected;
+}
+
+type CanonicalProductEntry = {
+  id: number;
+  slug: string;
+  packages: number[];
+  step: number;
+  managed: string;
+};
+
+async function loadCanonicalProductIndex(db: DatabaseAccess) {
+  const rows = await db.queryAll(
+    `SELECT id, slug, platform, metric, target_kind, packages_json, step, managed
+       FROM pedia_products
+      ORDER BY CASE WHEN managed='curated' AND slug NOT LIKE 'auto-%' THEN 0 ELSE 1 END, id ASC`,
+  );
+  const byKey = new Map<string, CanonicalProductEntry>();
+  const bySlug = new Map<string, CanonicalProductEntry>();
+  for (const row of rows) {
+    let pkgs: number[] = [];
+    try {
+      const parsed = JSON.parse(String(row.packages_json ?? "[]"));
+      if (Array.isArray(parsed)) pkgs = parsed.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+    } catch {
+      pkgs = [];
+    }
+    const entry: CanonicalProductEntry = {
+      id: Number(row.id),
+      slug: String(row.slug),
+      packages: pkgs,
+      step: Math.max(1, Number(row.step ?? 1)),
+      managed: String(row.managed ?? "curated"),
+    };
+    bySlug.set(entry.slug, entry);
+    const key = `${String(row.platform)}|${String(row.metric)}|${String(row.target_kind)}`;
+    if (!byKey.has(key)) byKey.set(key, entry);
+  }
+  return { byKey, bySlug };
+}
+
+async function resolveOrCreateProductForService(
+  db: DatabaseAccess,
+  cls: ClassifiedIndoSmmService,
+  index: { byKey: Map<string, CanonicalProductEntry>; bySlug: Map<string, CanonicalProductEntry> },
+  preferCanonical = true,
+): Promise<CanonicalProductEntry | null> {
+  // Prefer existing canonical product on matching (platform, metric, target_kind) unless comments need separate slug
+  const key = `${cls.platform}|${cls.metric}|${cls.targetKind}`;
+  const existing = !preferCanonical
+    ? index.bySlug.get(cls.productSlug)
+    : cls.inputKind === "comments"
+      ? index.bySlug.get(cls.productSlug) ??
+        [...index.bySlug.values()].find((p) => p.slug.includes("komentar") && p.slug.includes(cls.platform))
+      : index.byKey.get(key) ?? index.bySlug.get(cls.productSlug);
+  if (existing) return existing;
+
+  const defaultPkgs =
+    cls.inputKind === "comments" ? PEDIA_AUTO_COMMENT_PACKAGES : PEDIA_AUTO_DEFAULT_PACKAGES;
+  const checklistJson = JSON.stringify([
+    { id: "public", label: "Pastikan akun/target bersifat publik (tidak dikunci)" },
+    { id: "link", label: cls.instructionsMd },
+  ]);
+  await db.execRun(
+    `INSERT INTO pedia_products
+       (slug, platform, metric, target_kind, name, tagline, description_md, checklist_json, packages_json, step, sort_order, is_active, is_featured, managed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 500, 1, 0, 'auto')
+     ON CONFLICT(slug) DO UPDATE SET
+       platform=excluded.platform, metric=excluded.metric, target_kind=excluded.target_kind,
+       name=excluded.name, updated_at=datetime('now')`,
+    cls.productSlug,
+    cls.platform,
+    cls.metric,
+    cls.targetKind,
+    cls.productName,
+    `${PEDIA_PLATFORM_LABEL[cls.platform] ?? cls.platform} · Proses Otomatis`,
+    cls.descriptionMd,
+    checklistJson,
+    JSON.stringify(defaultPkgs),
+  );
+  const inserted = await db.queryFirst(
+    "SELECT id, slug, packages_json, step, managed FROM pedia_products WHERE slug=?",
+    cls.productSlug,
+  );
+  if (!inserted?.id) return null;
+  let loadedPkgs = defaultPkgs;
+  try {
+    const p = JSON.parse(String(inserted.packages_json ?? "[]"));
+    if (Array.isArray(p) && p.length > 0) loadedPkgs = p.map(Number).filter((n) => n > 0);
+  } catch {
+    loadedPkgs = defaultPkgs;
+  }
+  const entry: CanonicalProductEntry = {
+    id: Number(inserted.id),
+    slug: String(inserted.slug),
+    packages: loadedPkgs,
+    step: Math.max(1, Number(inserted.step ?? 1)),
+    managed: String(inserted.managed ?? "auto"),
+  };
+  index.bySlug.set(entry.slug, entry);
+  if (cls.inputKind !== "comments" && !index.byKey.has(key)) index.byKey.set(key, entry);
+  return entry;
+}
+
+export type RebalancePoolResult = {
+  ok: true;
+  skippedThrottle?: boolean;
+  totalMirrorServices: number;
+  targetPoolSize: number;
+  retiredCount: number;
+  upsertedCount: number;
+  remainingToSync: number;
+  activeAfter: number;
+  done: boolean;
+};
+
+/** Clear the 6h rebalance cooldown so the next cron tick promotes replacement services immediately. */
+export async function invalidatePediaPoolRebalanceCheckpoint(db: DatabaseAccess): Promise<void> {
+  if (!db.d1 || !db.canSpend(1)) return;
+  await db
+    .execRun(`DELETE FROM store_settings WHERE key=?`, PEDIA_POOL_REBALANCED_AT_KEY)
+    .catch(() => null);
+}
+
+/**
+ * Self-healing catalog pool rebalancer (~450–520 active services across 33 platforms):
+ * - Re-evaluates ALL present IndoSMM services + 7d health metrics in memory.
+ * - Retires bloated/stale/degraded tiers in 1 SQL statement (never deleting rows so order FKs stay intact).
+ * - Promotes top healthy candidates & replacements into canonical products with clean AXVARA names and G2 dynamic pricing.
+ * - Respects `auto_disabled_reason='manual'` so admin manual pauses are never re-enabled.
+ */
+export async function rebalancePediaCuratedPool(
+  db: DatabaseAccess,
+  opts?: {
+    recureLegacy?: boolean;
+    maxUpserts?: number;
+    maxTotal?: number;
+    force?: boolean;
+  },
+): Promise<RebalancePoolResult> {
+  const recureLegacy = opts?.recureLegacy !== false;
+  const maxUpserts = Math.min(Math.max(1, opts?.maxUpserts ?? 20), 250);
+  const maxTotal = Math.max(1, opts?.maxTotal ?? PEDIA_POOL_TARGET_MAX);
+
+  if (!opts?.force && db.canSpend(1)) {
+    const fresh = await db
+      .queryFirst(
+        `SELECT 1 AS fresh FROM store_settings
+          WHERE key=? AND datetime(value) > datetime('now', '-${PEDIA_POOL_REBALANCE_INTERVAL_HOURS} hours')`,
+        PEDIA_POOL_REBALANCED_AT_KEY,
+      )
+      .catch(() => null);
+    if (fresh) {
+      return {
+        ok: true,
+        skippedThrottle: true,
+        totalMirrorServices: 0,
+        targetPoolSize: 0,
+        retiredCount: 0,
+        upsertedCount: 0,
+        remainingToSync: 0,
+        activeAfter: 0,
+        done: true,
+      };
+    }
+  }
+
+  const mirrorRows = (await db
+    .queryAll(
+      `SELECT s.service_id, s.name, s.category, s.type, s.rate_idr_per_1k,
+              s.min_qty, s.max_qty, s.api_refill, s.api_cancel, s.present,
+              st.orders_7d, st.success_rate, st.cancel_rate, st.ai_score
+         FROM pedia_supplier_services s
+         LEFT JOIN pedia_service_stats st ON st.supplier=s.supplier AND st.service_id=s.service_id
+        WHERE s.supplier=? AND s.present=1 AND s.rate_idr_per_1k>0
+          AND s.type IN ('Default','Custom Comments')`,
+      PEDIA_SALE_PROVIDER,
+    )
+    .catch(() => [])) as unknown as PoolCandidateRow[];
+
+  const existingTierRows = await db
+    .queryAll(
+      `SELECT t.id, t.product_id, t.supplier_service_id, t.is_active, t.managed,
+              t.auto_disabled_reason, t.public_name, t.rate_snapshot, t.refill_days,
+              p.slug AS product_slug, p.platform
+         FROM pedia_tiers t
+         JOIN pedia_products p ON p.id=t.product_id
+        WHERE t.supplier=?`,
+      PEDIA_SALE_PROVIDER,
+    )
+    .catch(() => []);
+
+  const manuallyPausedIds = new Set<number>();
+  const existingByServiceId = new Map<
+    number,
+    {
+      id: number;
+      productId: number;
+      isActive: number;
+      managed: string;
+      autoDisabledReason: string | null;
+      publicName: string;
+      rateSnapshot: number;
+      refillDays: number;
+      productSlug: string;
+      platform: string;
+    }
+  >();
+
+  for (const r of existingTierRows) {
+    const sid = Number(r.supplier_service_id ?? 0);
+    if (!Number.isSafeInteger(sid) || sid <= 0) continue;
+    const reason = r.auto_disabled_reason ? String(r.auto_disabled_reason) : null;
+    if (reason === "manual") manuallyPausedIds.add(sid);
+    const prev = existingByServiceId.get(sid);
+    if (!prev || Number(r.is_active ?? 0) > prev.isActive) {
+      existingByServiceId.set(sid, {
+        id: Number(r.id),
+        productId: Number(r.product_id),
+        isActive: Number(r.is_active ?? 0),
+        managed: String(r.managed ?? "curated"),
+        autoDisabledReason: reason,
+        publicName: String(r.public_name ?? ""),
+        rateSnapshot: Number(r.rate_snapshot ?? 0),
+        refillDays: Number(r.refill_days ?? 0),
+        productSlug: String(r.product_slug ?? ""),
+        platform: String(r.platform ?? ""),
+      });
+    }
+  }
+
+  const winners = selectPediaPoolWinners(mirrorRows, {
+    maxTotal,
+    excludedServiceIds: manuallyPausedIds,
+  });
+  const winnerIds = winners.map((w) => Number(w.row.service_id));
+
+  // 1. Retire bloated / stale / degraded active tiers not in the winning pool (single statement!)
+  let retiredCount = 0;
+  if (db.canSpend(2)) {
+    const retireSql = winnerIds.length
+      ? `UPDATE pedia_tiers
+            SET is_active=0,
+                auto_disabled_reason=CASE
+                  WHEN EXISTS(SELECT 1 FROM pedia_supplier_services s WHERE s.supplier=pedia_tiers.supplier AND s.service_id=pedia_tiers.supplier_service_id AND s.present=0) THEN 'service_missing'
+                  WHEN EXISTS(SELECT 1 FROM pedia_service_stats st WHERE st.supplier=pedia_tiers.supplier AND st.service_id=pedia_tiers.supplier_service_id AND st.orders_7d>=3 AND (COALESCE(st.cancel_rate,0)>=40 OR (st.ai_score IS NOT NULL AND st.ai_score<55))) THEN 'health_degraded'
+                  ELSE 'pool_replaced'
+                END,
+                updated_at=datetime('now')
+          WHERE supplier=? AND is_active=1
+            ${recureLegacy ? "" : "AND managed='auto'"}
+            AND supplier_service_id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`
+      : `UPDATE pedia_tiers
+            SET is_active=0, auto_disabled_reason='pool_replaced', updated_at=datetime('now')
+          WHERE supplier=? AND is_active=1 ${recureLegacy ? "" : "AND managed='auto'"}`;
+
+    const retiredRes = winnerIds.length
+      ? await db.execRun(retireSql, PEDIA_SALE_PROVIDER, JSON.stringify(winnerIds)).catch(() => ({ changes: 0 }))
+      : await db.execRun(retireSql, PEDIA_SALE_PROVIDER).catch(() => ({ changes: 0 }));
+    retiredCount = Number((retiredRes as { changes?: number })?.changes ?? 0);
+  }
+
+  // 2. Determine which winners need materialization or refresh (inactive, stale curated, name/price/refill drift)
+  const needsSync = winners.filter((w) => {
+    const sid = Number(w.row.service_id);
+    const prev = existingByServiceId.get(sid);
+    if (!prev) return true;
+    if (prev.autoDisabledReason === "manual") return false;
+    if (prev.isActive !== 1) return true;
+    if (recureLegacy && prev.managed !== "auto") return true;
+    if (prev.publicName !== w.cls.publicName) return true;
+    if (prev.refillDays !== w.cls.refillDays) return true;
+    if (Math.abs(prev.rateSnapshot - Number(w.row.rate_idr_per_1k)) >= 1) return true;
+    return false;
+  });
+
+  const productIndex = needsSync.length > 0 && db.canSpend(3) ? await loadCanonicalProductIndex(db) : null;
+  const minOrderRp = pediaEffectiveMinOrderRp({ managed: "auto" });
+  const serviceUpdatesBatch: PediaServiceUpdateInput[] = [];
+  let upsertedCount = 0;
+  let attemptedCount = 0;
+
+  if (productIndex) {
+    for (const w of needsSync) {
+      if (upsertedCount >= maxUpserts || !db.canSpend(5)) break;
+      attemptedCount++;
+      const sid = Number(w.row.service_id);
+      const prev = existingByServiceId.get(sid);
+      const cls = w.cls;
+
+      let prod: CanonicalProductEntry | null = null;
+      if (prev) {
+        prod = [...productIndex.bySlug.values()].find((p) => p.id === prev.productId) ?? null;
+      }
+      if (!prod) {
+        prod = await resolveOrCreateProductForService(db, cls, productIndex);
+      }
+      if (!prod) continue;
+
+      const cappedMax =
+        cls.inputKind === "comments"
+          ? Math.min(Number(w.row.max_qty), CUSTOM_COMMENT_MAX_LINES)
+          : Number(w.row.max_qty);
+      const limits = pediaBounds({ min_qty: w.row.min_qty, max_qty: cappedMax }, { quantity_step: 1 }, prod.step);
+      if (!limits || limits.min > limits.max) continue;
+
+      let candidatePkgs = prod.packages.filter(
+        (q) => q >= limits.min && q <= limits.max && q % limits.step === 0,
+      );
+      if (candidatePkgs.length === 0) {
+        candidatePkgs = [limits.min];
+        if (!prod.packages.includes(limits.min)) {
+          const merged = [...new Set([...prod.packages, limits.min])].sort((a, b) => a - b).slice(0, 28);
+          prod.packages = merged;
+          await db.execRun(
+            `UPDATE pedia_products SET packages_json=?, updated_at=datetime('now') WHERE id=?`,
+            JSON.stringify(merged),
+            prod.id,
+          );
+        }
+      }
+
+      const prices: Record<string, number> = {};
+      for (const qty of candidatePkgs) {
+        prices[String(qty)] = computePediaPrice({
+          supplierRatePer1k: Number(w.row.rate_idr_per_1k),
+          quantity: qty,
+          markupPct: PEDIA_AUTO_MARKUP_PCT,
+          minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
+          minOrderRp,
+        });
+      }
+
+      const isRecommended =
+        Number(w.row.orders_7d ?? 0) >= 10 &&
+        Number(w.row.success_rate ?? 0) >= 95 &&
+        Number(w.row.ai_score ?? 0) >= 85
+          ? 1
+          : 0;
+
+      if (prev) {
+        await db.execRun(
+          `UPDATE pedia_tiers
+              SET tier=?, label_note=?, price_group='G2', markup_pct=?, min_profit_rp=?,
+                  refill_days=?, package_prices_json=?, rate_snapshot=?,
+                  is_active=CASE WHEN auto_disabled_reason='manual' THEN 0 ELSE 1 END,
+                  auto_disabled_reason=CASE WHEN auto_disabled_reason='manual' THEN 'manual' ELSE NULL END,
+                  public_name=?, description_md=?, terms_md=?, instructions_md=?,
+                  region=?, quality=?, drop_risk=?, is_recommended=?, drop_label=?,
+                  speed_per_day=?, input_kind=?, managed='auto', updated_at=datetime('now')
+            WHERE id=?`,
+          cls.tier,
+          cls.publicName.slice(0, 120),
+          PEDIA_AUTO_MARKUP_PCT,
+          PEDIA_AUTO_MIN_PROFIT_RP,
+          cls.refillDays,
+          JSON.stringify(prices),
+          Number(w.row.rate_idr_per_1k),
+          cls.publicName,
+          cls.descriptionMd,
+          cls.termsMd,
+          cls.instructionsMd,
+          cls.region,
+          cls.quality,
+          cls.dropRisk,
+          isRecommended,
+          cls.dropLabel,
+          cls.speedPerDay,
+          cls.inputKind,
+          prev.id,
+        );
+      } else {
+        await db.execRun(
+          `INSERT INTO pedia_tiers (
+             product_id, tier, label_note, supplier, supplier_service_id,
+             price_group, markup_pct, min_profit_rp, refill_days,
+             package_prices_json, rate_snapshot, is_active, auto_disabled_reason,
+             public_name, description_md, terms_md, instructions_md,
+             quantity_step, target_format, refill_anchor, region, quality,
+             drop_risk, is_recommended, sort_order, drop_label, speed_per_day,
+             input_kind, managed, updated_at
+           ) VALUES (?, ?, ?, ?, ?, 'G2', ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, 1, 'url', 'created', ?, ?, ?, ?, 100, ?, ?, ?, 'auto', datetime('now'))
+           ON CONFLICT(product_id, supplier, supplier_service_id) DO UPDATE SET
+             tier=excluded.tier,
+             label_note=excluded.label_note,
+             price_group='G2',
+             markup_pct=excluded.markup_pct,
+             min_profit_rp=excluded.min_profit_rp,
+             refill_days=excluded.refill_days,
+             package_prices_json=excluded.package_prices_json,
+             rate_snapshot=excluded.rate_snapshot,
+             is_active=CASE WHEN pedia_tiers.auto_disabled_reason='manual' THEN 0 ELSE 1 END,
+             auto_disabled_reason=CASE WHEN pedia_tiers.auto_disabled_reason='manual' THEN 'manual' ELSE NULL END,
+             public_name=excluded.public_name,
+             description_md=excluded.description_md,
+             terms_md=excluded.terms_md,
+             instructions_md=excluded.instructions_md,
+             region=excluded.region,
+             quality=excluded.quality,
+             drop_risk=excluded.drop_risk,
+             is_recommended=excluded.is_recommended,
+             drop_label=excluded.drop_label,
+             speed_per_day=excluded.speed_per_day,
+             input_kind=excluded.input_kind,
+             managed='auto',
+             updated_at=datetime('now')`,
+          prod.id,
+          cls.tier,
+          cls.publicName.slice(0, 120),
+          PEDIA_SALE_PROVIDER,
+          sid,
+          PEDIA_AUTO_MARKUP_PCT,
+          PEDIA_AUTO_MIN_PROFIT_RP,
+          cls.refillDays,
+          JSON.stringify(prices),
+          Number(w.row.rate_idr_per_1k),
+          cls.publicName,
+          cls.descriptionMd,
+          cls.termsMd,
+          cls.instructionsMd,
+          cls.region,
+          cls.quality,
+          cls.dropRisk,
+          isRecommended,
+          cls.dropLabel,
+          cls.speedPerDay,
+          cls.inputKind,
+        );
+      }
+
+      upsertedCount++;
+
+      if (serviceUpdatesBatch.length < 20) {
+        const newPricePer1k = computePediaPrice({
+          supplierRatePer1k: Number(w.row.rate_idr_per_1k),
+          quantity: 1000,
+          markupPct: PEDIA_AUTO_MARKUP_PCT,
+          minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
+          minOrderRp,
+        });
+        if (!prev) {
+          serviceUpdatesBatch.push({
+            productSlug: prod.slug,
+            platform: cls.platform,
+            serviceName: cls.publicName,
+            changeType: "service_added",
+            newPricePer1k,
+            detailNote: "Layanan terpilih masuk katalog aktif",
+          });
+        } else if (prev.isActive === 0) {
+          serviceUpdatesBatch.push({
+            tierId: prev.id,
+            productSlug: prod.slug,
+            platform: cls.platform,
+            serviceName: cls.publicName,
+            changeType: "service_reenabled",
+            newPricePer1k,
+            detailNote: "Diaktifkan kembali oleh kurasi otomatis",
+          });
+        } else if (prev.rateSnapshot > 0) {
+          const oldPricePer1k = computePediaPrice({
+            supplierRatePer1k: prev.rateSnapshot,
+            quantity: 1000,
+            markupPct: PEDIA_AUTO_MARKUP_PCT,
+            minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
+            minOrderRp,
+          });
+          if (Math.abs(newPricePer1k - oldPricePer1k) >= 100) {
+            serviceUpdatesBatch.push({
+              tierId: prev.id,
+              productSlug: prod.slug,
+              platform: cls.platform,
+              serviceName: cls.publicName,
+              changeType: newPricePer1k < oldPricePer1k ? "price_down" : "price_up",
+              oldPricePer1k,
+              newPricePer1k,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (serviceUpdatesBatch.length > 0 && db.canSpend(2)) {
+    await recordPediaServiceUpdates(db, serviceUpdatesBatch);
+  }
+
+  // 3. Keep product activation strictly aligned with active tiers
+  if (db.canSpend(2)) {
+    await db
+      .execRun(
+        `UPDATE pedia_products
+            SET is_active=1, updated_at=datetime('now')
+          WHERE is_active=0
+            AND EXISTS (SELECT 1 FROM pedia_tiers t WHERE t.product_id=pedia_products.id AND t.is_active=1)`,
+      )
+      .catch(() => null);
+    await db
+      .execRun(
+        `UPDATE pedia_products
+            SET is_active=0, updated_at=datetime('now')
+          WHERE is_active=1
+            AND NOT EXISTS (SELECT 1 FROM pedia_tiers t WHERE t.product_id=pedia_products.id AND t.is_active=1)`,
+      )
+      .catch(() => null);
+  }
+
+  const remainingToSync = Math.max(0, needsSync.length - attemptedCount);
+  const done = remainingToSync === 0;
+
+  if (done && db.canSpend(1)) {
+    await db
+      .execRun(
+        `INSERT INTO store_settings(key,value,updated_at) VALUES(?,datetime('now'),datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+        PEDIA_POOL_REBALANCED_AT_KEY,
+      )
+      .catch(() => null);
+  }
+
+  if ((retiredCount > 0 || upsertedCount > 0) && db.canSpend(1)) {
+    const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
+    await bumpCatalogRevision("pedia", db);
+  }
+
+  const activeCountRow = db.canSpend(1)
+    ? await db
+        .queryFirst(
+          `SELECT COUNT(*) AS n FROM pedia_tiers WHERE supplier=? AND is_active=1`,
+          PEDIA_SALE_PROVIDER,
+        )
+        .catch(() => null)
+    : null;
+
+  return {
+    ok: true,
+    totalMirrorServices: mirrorRows.length,
+    targetPoolSize: winners.length,
+    retiredCount,
+    upsertedCount,
+    remainingToSync,
+    activeAfter: Number(activeCountRow?.n ?? winners.length),
+    done,
   };
 }
 
@@ -508,6 +1409,10 @@ export type MaterializeAutoCatalogResult = {
   totalServices: number;
 };
 
+/**
+ * Single-batch / targeted materializer used by `/api/supplier-sync` diff hooks and targeted unit tests.
+ * Uses the same clean AXVARA display name formatter, `api_refill=1` enforcement, and canonical product resolution.
+ */
 export async function materializeIndoSmmAutoCatalog(
   db: DatabaseAccess,
   opts?: { cursor?: number; limit?: number; serviceIds?: number[] },
@@ -534,7 +1439,9 @@ export async function materializeIndoSmmAutoCatalog(
 
   const serviceRows = hasExplicitIds
     ? await (() => {
-        const cleanIds = [...new Set(opts!.serviceIds!.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 100);
+        const cleanIds = [
+          ...new Set(opts!.serviceIds!.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)),
+        ].slice(0, 100);
         if (!cleanIds.length) return Promise.resolve([]);
         const placeholders = cleanIds.map(() => "?").join(",");
         return db.queryAll(
@@ -567,25 +1474,7 @@ export async function materializeIndoSmmAutoCatalog(
         limit,
       );
 
-  const existingAutoProducts = await db.queryAll(
-    `SELECT id, slug, packages_json, step FROM pedia_products WHERE managed='auto'`,
-  );
-  const prodMap = new Map<string, { id: number; packages: number[]; step: number }>();
-  for (const row of existingAutoProducts) {
-    let pkgs: number[] = [];
-    try {
-      const parsed = JSON.parse(String(row.packages_json ?? "[]"));
-      if (Array.isArray(parsed)) pkgs = parsed.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
-    } catch {
-      pkgs = [];
-    }
-    prodMap.set(String(row.slug), {
-      id: Number(row.id),
-      packages: pkgs,
-      step: Math.max(1, Number(row.step ?? 1)),
-    });
-  }
-
+  const productIndex = await loadCanonicalProductIndex(db);
   const minOrderRp = pediaEffectiveMinOrderRp({ managed: "auto" });
   const batchSvcIds = serviceRows
     .map((r) => Number(r.service_id))
@@ -594,6 +1483,7 @@ export async function materializeIndoSmmAutoCatalog(
     number,
     {
       id: number;
+      productId: number;
       rateSnapshot: number;
       isActive: number;
       autoDisabledReason: string | null;
@@ -606,7 +1496,7 @@ export async function materializeIndoSmmAutoCatalog(
     const placeholders = batchSvcIds.map(() => "?").join(",");
     const prevRows = await db
       .queryAll(
-        `SELECT t.id, t.supplier_service_id, t.rate_snapshot, t.is_active, t.auto_disabled_reason,
+        `SELECT t.id, t.product_id, t.supplier_service_id, t.rate_snapshot, t.is_active, t.auto_disabled_reason,
                 t.public_name, p.slug AS product_slug, p.platform
            FROM pedia_tiers t
            JOIN pedia_products p ON p.id=t.product_id
@@ -620,6 +1510,7 @@ export async function materializeIndoSmmAutoCatalog(
       if (sid > 0 && !prevTierBySvc.has(sid)) {
         prevTierBySvc.set(sid, {
           id: Number(pr.id ?? 0),
+          productId: Number(pr.product_id ?? 0),
           rateSnapshot: Number(pr.rate_snapshot ?? 0),
           isActive: Number(pr.is_active ?? 0),
           autoDisabledReason: pr.auto_disabled_reason ? String(pr.auto_disabled_reason) : null,
@@ -690,46 +1581,11 @@ export async function materializeIndoSmmAutoCatalog(
     }
 
     eligible++;
-    let prod = prodMap.get(cls.productSlug);
-    const defaultPkgs =
-      cls.inputKind === "comments" ? PEDIA_AUTO_COMMENT_PACKAGES : PEDIA_AUTO_DEFAULT_PACKAGES;
-    if (!prod) {
-      const checklistJson = JSON.stringify([
-        { id: "public", label: "Pastikan akun/target bersifat publik (tidak dikunci)" },
-        { id: "link", label: cls.instructionsMd },
-      ]);
-      await db.execRun(
-        `INSERT INTO pedia_products
-           (slug, platform, metric, target_kind, name, tagline, description_md, checklist_json, packages_json, step, sort_order, is_active, is_featured, managed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 500, 1, 0, 'auto')
-         ON CONFLICT(slug) DO UPDATE SET
-           platform=excluded.platform, metric=excluded.metric, target_kind=excluded.target_kind,
-           name=excluded.name, updated_at=datetime('now')`,
-        cls.productSlug,
-        cls.platform,
-        cls.metric,
-        cls.targetKind,
-        cls.productName,
-        `${PEDIA_PLATFORM_LABEL[cls.platform] ?? cls.platform} · Proses Otomatis`,
-        cls.descriptionMd,
-        checklistJson,
-        JSON.stringify(defaultPkgs),
-      );
-      const inserted = await db.queryFirst(
-        "SELECT id, packages_json, step FROM pedia_products WHERE slug=?",
-        cls.productSlug,
-      );
-      if (!inserted?.id) continue;
-      let loadedPkgs = defaultPkgs;
-      try {
-        const p = JSON.parse(String(inserted.packages_json ?? "[]"));
-        if (Array.isArray(p) && p.length > 0) loadedPkgs = p.map(Number).filter((n) => n > 0);
-      } catch {
-        loadedPkgs = defaultPkgs;
-      }
-      prod = { id: Number(inserted.id), packages: loadedPkgs, step: Math.max(1, Number(inserted.step ?? 1)) };
-      prodMap.set(cls.productSlug, prod);
-    }
+    const prev = prevTierBySvc.get(svcId);
+    const prod =
+      (prev ? [...productIndex.bySlug.values()].find((p) => p.id === prev.productId) : null) ??
+      (await resolveOrCreateProductForService(db, cls, productIndex, false));
+    if (!prod) continue;
 
     const cappedMax =
       cls.inputKind === "comments" ? Math.min(mirror.max_qty, CUSTOM_COMMENT_MAX_LINES) : mirror.max_qty;
@@ -848,12 +1704,11 @@ export async function materializeIndoSmmAutoCatalog(
         minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
         minOrderRp,
       });
-      const prev = prevTierBySvc.get(svcId);
       const nextActive = prev?.autoDisabledReason === "manual" ? 0 : degraded ? 0 : 1;
       if (!prev) {
         if (!degraded) {
           serviceUpdatesBatch.push({
-            productSlug: cls.productSlug,
+            productSlug: prod.slug,
             platform: cls.platform,
             serviceName: cls.publicName,
             changeType: "service_added",
@@ -864,17 +1719,16 @@ export async function materializeIndoSmmAutoCatalog(
       } else if (prev.isActive === 1 && nextActive === 0) {
         serviceUpdatesBatch.push({
           tierId: prev.id,
-          productSlug: cls.productSlug,
+          productSlug: prod.slug,
           platform: cls.platform,
           serviceName: cls.publicName,
           changeType: "service_disabled",
-          newPricePer1k,
           detailNote: "Dijeda sementara oleh proteksi kualitas",
         });
       } else if (prev.isActive === 0 && nextActive === 1) {
         serviceUpdatesBatch.push({
           tierId: prev.id,
-          productSlug: cls.productSlug,
+          productSlug: prod.slug,
           platform: cls.platform,
           serviceName: cls.publicName,
           changeType: "service_reenabled",
@@ -892,7 +1746,7 @@ export async function materializeIndoSmmAutoCatalog(
         if (Math.abs(newPricePer1k - oldPricePer1k) >= 100) {
           serviceUpdatesBatch.push({
             tierId: prev.id,
-            productSlug: cls.productSlug,
+            productSlug: prod.slug,
             platform: cls.platform,
             serviceName: cls.publicName,
             changeType: newPricePer1k < oldPricePer1k ? "price_down" : "price_up",

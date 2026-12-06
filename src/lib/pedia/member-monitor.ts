@@ -1,4 +1,5 @@
 import type { DatabaseAccess } from "@/lib/db-access";
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { CUSTOM_COMMENT_MAX_LINES } from "@/lib/pedia/custom-comments";
 import { PEDIA_PLATFORM_LABEL } from "@/lib/pedia/link";
@@ -13,7 +14,77 @@ import {
   mapServiceUpdateRow,
   type MemberPediaServiceUpdateItem,
 } from "@/lib/pedia/service-updates";
-import { whiteLabel } from "@/lib/pedia/terms";
+import { refillLabel, whiteLabel } from "@/lib/pedia/terms";
+
+export const PEDIA_LIVE_ORDERS_BASE_URL = "https://indosmm.web.id/adminapi/v2/orders";
+
+export type MemberPediaMonitorSort = "best" | "popular" | "cheap";
+
+export type MemberPediaServiceOption = {
+  tierId: number;
+  productSlug: string;
+  platform: string;
+  platformLabel: string;
+  serviceName: string;
+  orders7d: number;
+};
+
+export type MemberPediaLiveOrderStatus =
+  | "completed"
+  | "in_progress"
+  | "processing"
+  | "partial"
+  | "canceled"
+  | "pending"
+  | "other";
+
+export type MemberPediaLiveOrderRow = {
+  quantity: number;
+  remains: number;
+  progressPct: number;
+  status: MemberPediaLiveOrderStatus;
+  createdAt: string;
+};
+
+export type MemberPediaLiveStatusSummary = "lancar" | "padat" | "melambat" | "belum_ada_data";
+
+export type MemberPediaLiveMonitorResult = {
+  tierId: number;
+  productSlug: string;
+  serviceName: string;
+  platform: string;
+  platformLabel: string;
+  pricePer1k: number | null;
+  refillDays: number;
+  orderUrl: string;
+  available: boolean;
+  checkedAt: string;
+  sampleSize: number;
+  totalRecentCount: number;
+  counts: {
+    completed: number;
+    inProgress: number;
+    processing: number;
+    partial: number;
+    canceled: number;
+  };
+  percentages: {
+    completed: number;
+    inProgress: number;
+    processing: number;
+    partial: number;
+    canceled: number;
+    healthy: number;
+  };
+  statusLabel: MemberPediaLiveStatusSummary;
+  recentOrders: MemberPediaLiveOrderRow[];
+  fallbackStats: {
+    orders7d: number;
+    successRate: number | null;
+    cancelRate: number | null;
+    avgTime: string | null;
+  };
+};
 
 export type MemberPediaMonitorItem = {
   tierId: number;
@@ -73,6 +144,7 @@ export type MemberPediaServiceSpec = {
 
 export type MemberPediaMonitorResponse = {
   ok: true;
+  sort: MemberPediaMonitorSort;
   summary: {
     activeServices: number;
     healthyServices: number;
@@ -81,6 +153,7 @@ export type MemberPediaMonitorResponse = {
   };
   liveTelemetry: MemberPediaLiveTelemetry;
   platforms: Array<{ id: string; label: string; count: number }>;
+  serviceOptions: MemberPediaServiceOption[];
   recommended: MemberPediaMonitorItem[];
   recentServices: MemberPediaMonitorItem[];
   pausedServices: MemberPediaPausedServiceItem[];
@@ -171,6 +244,7 @@ function mapMonitorRow(row: Record<string, unknown>, minOrderRp: number): Member
 
 function pauseReasonLabel(reason: unknown): string {
   const s = String(reason ?? "");
+  if (s === "pool_replaced") return "Digantikan oleh layanan yang lebih stabil";
   if (s === "health_degraded") return "Dijeda sementara: stabilitas menurun";
   if (s === "service_missing") return "Layanan dihentikan dari katalog aktif";
   if (s === "margin") return "Penyesuaian tarif layanan";
@@ -183,6 +257,276 @@ function sanitizeSpecText(raw: string | null | undefined): string | null {
     .replace(/https?:\/\/(?:www\.|ai\.)?indosmm\.(?:id|web\.id)[^\s)\]]*/gi, "https://pedia.axvara.tech")
     .trim();
   return cleaned || null;
+}
+
+type ParsedLiveFeed = {
+  totalRecentCount: number;
+  sampleSize: number;
+  counts: MemberPediaLiveMonitorResult["counts"];
+  percentages: MemberPediaLiveMonitorResult["percentages"];
+  statusLabel: MemberPediaLiveStatusSummary;
+  recentOrders: MemberPediaLiveOrderRow[];
+  checkedAt: string;
+};
+
+const LIVE_ORDERS_CACHE_TTL_MS = 60_000;
+const LIVE_ORDERS_CACHE_MAX = 64;
+const liveOrdersCache = new Map<number, { at: number; feed: ParsedLiveFeed }>();
+
+export function clearPediaLiveOrdersCache(): void {
+  liveOrdersCache.clear();
+}
+
+function normalizeLiveOrderStatus(raw: unknown): MemberPediaLiveOrderStatus {
+  const s = String(raw ?? "").trim().toLowerCase().replace(/\s+/g, "_");
+  if (s === "completed" || s === "complete") return "completed";
+  if (s === "in_progress" || s === "inprogress") return "in_progress";
+  if (s === "processing") return "processing";
+  if (s === "partial") return "partial";
+  if (s === "canceled" || s === "cancelled" || s === "refunded" || s === "fail" || s === "failed") return "canceled";
+  if (s === "pending") return "pending";
+  return "other";
+}
+
+function sanitizeLiveTimestamp(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  // Accept standard ISO or "YYYY-MM-DD HH:MM:SS" timestamps only (never echo arbitrary text).
+  const match = s.match(/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/);
+  return match ? match[1] : "";
+}
+
+/** Parse and strictly anonymize IndoSMM public live orders feed (strips all PII & supplier IDs). */
+export function parsePediaLiveOrdersPayload(payload: unknown): ParsedLiveFeed | null {
+  const root = payload as { data?: { count?: unknown; list?: unknown } } | null;
+  if (!root || typeof root !== "object" || !root.data || !Array.isArray(root.data.list)) {
+    return null;
+  }
+
+  const rawList = root.data.list.slice(0, 100);
+  const counts = {
+    completed: 0,
+    inProgress: 0,
+    processing: 0,
+    partial: 0,
+    canceled: 0,
+  };
+  const recentOrders: MemberPediaLiveOrderRow[] = [];
+
+  let validCount = 0;
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const quantity = Math.max(0, Math.floor(Number(obj.quantity ?? 0) || 0));
+    const rawRemains = Math.max(0, Math.floor(Number(obj.remains ?? 0) || 0));
+    const remains = quantity > 0 ? Math.min(quantity, rawRemains) : rawRemains;
+    const status = normalizeLiveOrderStatus(obj.status);
+    const createdAt = sanitizeLiveTimestamp(obj.created ?? obj.created_at);
+
+    validCount++;
+    if (status === "completed") counts.completed++;
+    else if (status === "in_progress") counts.inProgress++;
+    else if (status === "processing" || status === "pending") counts.processing++;
+    else if (status === "partial") counts.partial++;
+    else if (status === "canceled") counts.canceled++;
+
+    if (recentOrders.length < 15) {
+      let progressPct = 0;
+      if (status === "completed") progressPct = 100;
+      else if (status === "canceled") progressPct = 0;
+      else if (quantity > 0) {
+        progressPct = Math.max(0, Math.min(100, Math.round(((quantity - remains) / quantity) * 100)));
+      }
+      recentOrders.push({
+        quantity,
+        remains: status === "completed" ? 0 : remains,
+        progressPct,
+        status,
+        createdAt,
+      });
+    }
+  }
+
+  const pct = (n: number) => (validCount > 0 ? Math.round((n / validCount) * 1000) / 10 : 0);
+  const completedPct = pct(counts.completed);
+  const inProgressPct = pct(counts.inProgress);
+  const processingPct = pct(counts.processing);
+  const partialPct = pct(counts.partial);
+  const canceledPct = pct(counts.canceled);
+  const healthyPct = pct(counts.completed + counts.inProgress);
+
+  let statusLabel: MemberPediaLiveStatusSummary = "belum_ada_data";
+  if (validCount > 0) {
+    if (canceledPct >= 20 || healthyPct < 55) statusLabel = "melambat";
+    else if (healthyPct >= 80 && canceledPct < 10) statusLabel = "lancar";
+    else statusLabel = "padat";
+  }
+
+  const rawTotal = Number(root.data.count ?? validCount);
+  const totalRecentCount =
+    Number.isFinite(rawTotal) && rawTotal >= validCount ? Math.floor(rawTotal) : validCount;
+
+  return {
+    totalRecentCount,
+    sampleSize: validCount,
+    counts,
+    percentages: {
+      completed: completedPct,
+      inProgress: inProgressPct,
+      processing: processingPct,
+      partial: partialPct,
+      canceled: canceledPct,
+      healthy: healthyPct,
+    },
+    statusLabel,
+    recentOrders,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/** Fetch anonymized white-label live order progress for a single active Pedia tier (60s memory cache). */
+export async function queryPediaServiceLiveOrders(
+  db: DatabaseAccess,
+  tierId: number,
+  fetcher: typeof fetchWithTimeout = fetchWithTimeout,
+): Promise<MemberPediaLiveMonitorResult | null> {
+  if (!db.d1 || !Number.isSafeInteger(tierId) || tierId <= 0) return null;
+
+  const row = await db
+    .queryFirst(
+      `SELECT t.id AS tier_id, t.supplier, t.supplier_service_id, t.public_name, t.label_note,
+              t.refill_days, t.managed, t.markup_pct, t.min_profit_rp,
+              p.slug AS product_slug, p.name AS product_name, p.platform,
+              s.rate_idr_per_1k,
+              st.orders_7d, st.success_rate, st.cancel_rate, st.avg_time
+         FROM pedia_tiers t
+         JOIN pedia_products p ON p.id=t.product_id AND p.is_active=1
+         LEFT JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
+         LEFT JOIN pedia_service_stats st ON st.supplier=t.supplier AND st.service_id=t.supplier_service_id
+        WHERE t.id=? AND t.supplier=? AND t.is_active=1
+        LIMIT 1`,
+      tierId,
+      PEDIA_SALE_PROVIDER,
+    )
+    .catch(() => null);
+  if (!row) return null;
+
+  const platform = String(row.platform ?? "").toLowerCase();
+  const productSlug = String(row.product_slug ?? "");
+  const platformLabel =
+    pediaPlatform(platform)?.label ??
+    (PEDIA_PLATFORM_LABEL as Record<string, string>)[platform] ??
+    platform;
+  const serviceName =
+    decodeBasicHtmlEntities(whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? ""))).slice(
+      0,
+      180,
+    ) || "Layanan Pedia";
+  const rate = Number(row.rate_idr_per_1k ?? 0);
+  const pricePer1k =
+    Number.isFinite(rate) && rate > 0
+      ? computePediaPrice({
+          supplierRatePer1k: rate,
+          quantity: 1000,
+          markupPct: Number(row.markup_pct ?? 0) || 0,
+          minProfitRp: Number(row.min_profit_rp ?? 0) || 0,
+          minOrderRp: pediaEffectiveMinOrderRp(row),
+        })
+      : null;
+
+  const fallbackStats = {
+    orders7d: Number(row.orders_7d ?? 0) || 0,
+    successRate:
+      row.success_rate != null && Number.isFinite(Number(row.success_rate))
+        ? Number(row.success_rate)
+        : null,
+    cancelRate:
+      row.cancel_rate != null && Number.isFinite(Number(row.cancel_rate))
+        ? Number(row.cancel_rate)
+        : null,
+    avgTime:
+      row.avg_time != null && /\d/.test(String(row.avg_time))
+        ? whiteLabel(String(row.avg_time)).slice(0, 40)
+        : null,
+  };
+
+  const baseResult = {
+    tierId: Number(row.tier_id),
+    productSlug,
+    serviceName,
+    platform,
+    platformLabel,
+    pricePer1k,
+    refillDays: Number(row.refill_days ?? 0) || 0,
+    orderUrl: `/pedia/o/${encodeURIComponent(productSlug)}`,
+    fallbackStats,
+  };
+
+  const supplierServiceId = Number(row.supplier_service_id ?? 0);
+  if (!Number.isSafeInteger(supplierServiceId) || supplierServiceId <= 0) {
+    return {
+      ...baseResult,
+      available: false,
+      checkedAt: new Date().toISOString(),
+      sampleSize: 0,
+      totalRecentCount: 0,
+      counts: { completed: 0, inProgress: 0, processing: 0, partial: 0, canceled: 0 },
+      percentages: { completed: 0, inProgress: 0, processing: 0, partial: 0, canceled: 0, healthy: 0 },
+      statusLabel: "belum_ada_data",
+      recentOrders: [],
+    };
+  }
+
+  const useCache = fetcher === fetchWithTimeout;
+  if (useCache) {
+    const cached = liveOrdersCache.get(supplierServiceId);
+    if (cached && Date.now() - cached.at < LIVE_ORDERS_CACHE_TTL_MS) {
+      return {
+        ...baseResult,
+        available: true,
+        ...cached.feed,
+      };
+    }
+  }
+
+  let parsed: ParsedLiveFeed | null = null;
+  try {
+    const url = `${PEDIA_LIVE_ORDERS_BASE_URL}?service_ids=${supplierServiceId}&limit=100&sort=date-desc`;
+    const res = await fetcher(url, { headers: { accept: "application/json" }, redirect: "manual" }, 10_000);
+    if (res.ok) {
+      parsed = parsePediaLiveOrdersPayload(await res.json());
+    }
+  } catch {
+    parsed = null;
+  }
+
+  if (!parsed) {
+    return {
+      ...baseResult,
+      available: false,
+      checkedAt: new Date().toISOString(),
+      sampleSize: 0,
+      totalRecentCount: 0,
+      counts: { completed: 0, inProgress: 0, processing: 0, partial: 0, canceled: 0 },
+      percentages: { completed: 0, inProgress: 0, processing: 0, partial: 0, canceled: 0, healthy: 0 },
+      statusLabel: "belum_ada_data",
+      recentOrders: [],
+    };
+  }
+
+  if (useCache) {
+    if (liveOrdersCache.size >= LIVE_ORDERS_CACHE_MAX) {
+      const oldestKey = liveOrdersCache.keys().next().value;
+      if (oldestKey !== undefined) liveOrdersCache.delete(oldestKey);
+    }
+    liveOrdersCache.set(supplierServiceId, { at: Date.now(), feed: parsed });
+  }
+
+  return {
+    ...baseResult,
+    available: true,
+    ...parsed,
+  };
 }
 
 /** Describe a single active tier via the VPS IndoSMM bridge with safe local fallback, strictly white-labeled. */
@@ -230,7 +574,12 @@ export async function describePediaServiceForMember(
       : null;
 
   const refillDays = Number(row.refill_days ?? 0) || 0;
-  const fallbackRefill = refillDays > 0 ? `Garansi refill ${refillDays} hari` : "Non-refill";
+  const fallbackRefill =
+    refillDays >= 3650
+      ? "Garansi Refill Lifetime (selama layanan tersedia)"
+      : refillDays > 0
+        ? `Garansi ${refillLabel(refillDays)}`
+        : "No Refill";
   const fallbackDesc =
     sanitizeSpecText(
       [row.description_md, row.instructions_md]
@@ -291,16 +640,23 @@ export async function queryMemberPediaMonitor(
     platform?: string;
     metric?: string;
     q?: string;
+    sort?: MemberPediaMonitorSort | string;
     recLimit?: number;
     recentLimit?: number;
   },
 ): Promise<MemberPediaMonitorResponse> {
+  const rawSort = String(options?.sort ?? "").trim().toLowerCase();
+  const sort: MemberPediaMonitorSort =
+    rawSort === "popular" || rawSort === "cheap" ? rawSort : "best";
+
   if (!db.d1) {
     return {
       ok: true,
+      sort,
       summary: { activeServices: 0, healthyServices: 0, newServices30d: 0, autoProtectedPaused: 0 },
       liveTelemetry: { completed24h: 0, activeQueue: 0, avgCompletionMinutes7d: null, successRate7d: null },
       platforms: [],
+      serviceOptions: [],
       recommended: [],
       recentServices: [],
       pausedServices: [],
@@ -311,7 +667,7 @@ export async function queryMemberPediaMonitor(
   const platformFilter = String(options?.platform ?? "").trim().toLowerCase();
   const metricFilter = String(options?.metric ?? "").trim().toLowerCase();
   const q = String(options?.q ?? "").trim().toLowerCase().slice(0, 80);
-  const recLimit = Math.min(Math.max(1, Math.floor(Number(options?.recLimit ?? 40) || 40)), 60);
+  const recLimit = Math.min(Math.max(1, Math.floor(Number(options?.recLimit ?? 50) || 50)), 80);
   const recentLimit = Math.min(Math.max(1, Math.floor(Number(options?.recentLimit ?? 20) || 20)), 60);
 
   const where: string[] = [
@@ -355,10 +711,18 @@ export async function queryMemberPediaMonitor(
       JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
       LEFT JOIN pedia_service_stats st ON st.supplier=s.supplier AND st.service_id=s.service_id`;
 
+  const recommendedOrderBy =
+    sort === "popular"
+      ? "COALESCE(st.orders_7d, 0) DESC, COALESCE(st.success_rate, 0) DESC, COALESCE(st.ai_score, 0) DESC, t.is_recommended DESC, t.id ASC"
+      : sort === "cheap"
+        ? "s.rate_idr_per_1k ASC, COALESCE(st.success_rate, 0) DESC, COALESCE(st.orders_7d, 0) DESC, t.id ASC"
+        : "CASE WHEN COALESCE(st.orders_7d, 0) >= 5 AND COALESCE(st.cancel_rate, 0) <= 15 THEN 1 ELSE 0 END DESC, COALESCE(st.success_rate, 0) DESC, COALESCE(st.ai_score, 0) DESC, COALESCE(st.orders_7d, 0) DESC, t.is_recommended DESC, t.id ASC";
+
   const [
     summaryRow,
     telemetryRow,
     platformRows,
+    serviceOptionRows,
     recommendedRows,
     recentRows,
     pausedRows,
@@ -415,9 +779,23 @@ export async function queryMemberPediaMonitor(
       PEDIA_SALE_PROVIDER,
     ),
     db.queryAll(
+      `SELECT t.id AS tier_id, t.public_name, t.label_note,
+              p.slug AS product_slug, p.name AS product_name, p.platform,
+              COALESCE(st.orders_7d, 0) AS orders_7d
+         FROM pedia_tiers t
+         JOIN pedia_products p ON p.id=t.product_id AND p.is_active=1
+         JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
+         LEFT JOIN pedia_service_stats st ON st.supplier=s.supplier AND st.service_id=s.service_id
+        WHERE t.is_active=1 AND t.supplier=? AND s.present=1 AND s.rate_idr_per_1k>0
+          AND s.type=(CASE WHEN t.input_kind='comments' THEN 'Custom Comments' ELSE 'Default' END)
+        ORDER BY COALESCE(st.orders_7d, 0) DESC, COALESCE(st.success_rate, 0) DESC, t.is_recommended DESC, t.id ASC
+        LIMIT 600`,
+      PEDIA_SALE_PROVIDER,
+    ),
+    db.queryAll(
       `${baseSelect}
         WHERE ${where.join(" AND ")}
-        ORDER BY COALESCE(st.ai_score, 0) DESC, COALESCE(st.success_rate, 0) DESC, COALESCE(st.orders_7d, 0) DESC, t.is_recommended DESC, t.id ASC
+        ORDER BY ${recommendedOrderBy}
         LIMIT ?`,
       ...params,
       recLimit,
@@ -454,6 +832,26 @@ export async function queryMemberPediaMonitor(
       )
       .catch(() => []),
   ]);
+
+  const serviceOptions: MemberPediaServiceOption[] = serviceOptionRows.map((row) => {
+    const plat = String(row.platform ?? "").toLowerCase();
+    const productName = decodeBasicHtmlEntities(whiteLabel(String(row.product_name ?? ""))).slice(0, 120);
+    const serviceName =
+      decodeBasicHtmlEntities(
+        whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")),
+      ).slice(0, 180) || productName;
+    return {
+      tierId: Number(row.tier_id ?? 0),
+      productSlug: String(row.product_slug ?? ""),
+      platform: plat,
+      platformLabel:
+        pediaPlatform(plat)?.label ??
+        (PEDIA_PLATFORM_LABEL as Record<string, string>)[plat] ??
+        plat,
+      serviceName,
+      orders7d: Number(row.orders_7d ?? 0) || 0,
+    };
+  });
 
   const recommended = recommendedRows
     .map((r) => mapMonitorRow(r, pediaEffectiveMinOrderRp(r)))
@@ -525,6 +923,7 @@ export async function queryMemberPediaMonitor(
 
   return {
     ok: true,
+    sort,
     summary: {
       activeServices: Number(summaryRow?.active_services ?? 0),
       healthyServices: Number(summaryRow?.healthy_services ?? 0),
@@ -551,6 +950,7 @@ export async function queryMemberPediaMonitor(
         count: Number(row.count ?? 0),
       };
     }),
+    serviceOptions,
     recommended,
     recentServices,
     pausedServices,

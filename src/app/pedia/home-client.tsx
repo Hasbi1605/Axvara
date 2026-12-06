@@ -40,7 +40,7 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
       {buyerAccountEnabled && (
         <div
           data-pedia-member-bar=""
-          aria-label={en ? "AI & Monitoring access" : "Akses AI & Monitoring"}
+          aria-label={en ? "Services & Monitoring access" : "Akses Layanan & Monitoring"}
           className="mt-2 flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 sm:mt-3 sm:flex-row sm:items-center sm:justify-between sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-3">
@@ -53,16 +53,12 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-semibold leading-5 text-white sm:text-sm">
-                  AI &amp; Monitoring
+                  {en ? "Services & Monitoring" : "Layanan & Monitoring"}
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/50">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${isMember ? "bg-emerald-400" : "bg-white/35"}`}
-                    aria-hidden="true"
-                  />
+                <span className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-white/60">
                   {isMember
                     ? en
-                      ? "Active"
+                      ? "Member"
                       : "Member aktif"
                     : en
                       ? "Members only"
@@ -72,11 +68,11 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
               <p className="text-[11px] leading-[1.4] text-white/55 sm:text-xs sm:leading-5">
                 {isMember
                   ? en
-                    ? "AI service picks, live status, price updates, and refill tickets."
-                    : "Rekomendasi layanan, status katalog live, update harga, serta refill dan tiket."
+                    ? "Top services, live order progress, catalog updates, and refill tickets."
+                    : "Layanan terbaik, pantauan order live, update harga, serta refill dan tiket."
                   : en
-                    ? "Sign in for AI service picks, live monitoring, price updates, and support tickets."
-                    : "Masuk untuk rekomendasi layanan, monitoring live, update harga, dan tiket bantuan."}
+                    ? "Sign in for top services, live order monitoring, catalog updates, and support tickets."
+                    : "Masuk untuk layanan terbaik, monitoring order live, update harga, dan tiket bantuan."}
               </p>
             </div>
           </div>
@@ -84,11 +80,11 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
           <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
             {isMember && (
               <nav
-                aria-label={en ? "Monitoring shortcuts" : "Pintasan AI & Monitoring"}
+                aria-label={en ? "Monitoring shortcuts" : "Pintasan Layanan & Monitoring"}
                 className="hidden items-center gap-0.5 xl:flex"
               >
                 {[
-                  { tab: "recommended", label: en ? "AI Picks" : "Rekomendasi" },
+                  { tab: "recommended", label: en ? "Top Services" : "Terbaik" },
                   { tab: "live", label: "Live" },
                   { tab: "updates", label: en ? "Updates" : "Update" },
                   { tab: "tickets", label: en ? "Refill & Tickets" : "Refill & Tiket" },

@@ -229,6 +229,10 @@ export async function reconcilePediaAutoTierHealth(
     await recordPediaServiceUpdates(db, updates);
   }
   if (paused > 0 || reactivated > 0 || productsSynced > 0) {
+    if (paused > 0 && db.canSpend(1)) {
+      const { invalidatePediaPoolRebalanceCheckpoint } = await import("@/lib/pedia/indosmm-auto-catalog");
+      await invalidatePediaPoolRebalanceCheckpoint(db);
+    }
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("pedia", db);
   }

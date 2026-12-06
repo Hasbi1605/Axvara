@@ -91,14 +91,12 @@ export async function POST(request: NextRequest) {
           `${prefix}_last_change_at`,
         );
       }
-      if (process.env.PEDIA_AUTO_CATALOG_ENABLED !== "false" && services.length > 0) {
-        const { materializeIndoSmmAutoCatalog } = await import("@/lib/pedia/indosmm-auto-catalog");
-        await materializeIndoSmmAutoCatalog(db, {
-          serviceIds: (services as Array<{ service_id?: unknown }>)
-            .map((s) => Number(s?.service_id))
-            .filter((n) => Number.isSafeInteger(n) && n > 0),
-          limit: 50,
-        }).catch(() => null);
+      if (
+        process.env.PEDIA_AUTO_CATALOG_ENABLED !== "false" &&
+        (result.upserted > 0 || result.markedMissing > 0 || result.tiersAutoDisabled.length > 0)
+      ) {
+        const { invalidatePediaPoolRebalanceCheckpoint } = await import("@/lib/pedia/indosmm-auto-catalog");
+        await invalidatePediaPoolRebalanceCheckpoint(db).catch(() => null);
       }
     } catch { /* penanda best-effort */ }
     return NextResponse.json({

@@ -159,7 +159,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   const pediaHubCrossHost = onPediaSubdomain || onPediaPath ? false : crossHost;
   const menuItems = [
     { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard, cross: crossHost },
-    { href: pediaHubHref, label: en ? "Pedia AI & Monitoring" : "Pedia AI & Monitoring", icon: Activity, cross: pediaHubCrossHost },
+    { href: pediaHubHref, label: en ? "Pedia Monitoring" : "Monitoring Pedia", icon: Activity, cross: pediaHubCrossHost },
     { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package, cross: crossHost },
     { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet, cross: crossHost },
     { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck, cross: crossHost },
