@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
-import { Badge, FieldError, Panel, PanelHeader, Sheet, cx } from "@/components/console/ui";
+import { Badge, FieldError, Panel, PanelHeader, Sheet, Skeleton, cx } from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { cacheConsoleSessionUser, useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { accountAdapter, type AccountSession, type AuthAdapter } from "@/lib/console/auth-adapter";
@@ -629,9 +629,20 @@ export default function ConsoleSecurityView({
             }
           />
           {sessionsState === "loading" ? (
-            <p className="text-xs text-stone-500" role="status">
-              {t("Memuat daftar perangkat aktif…", "Loading active device sessions…")}
-            </p>
+            <div role="status" aria-live="polite" className="divide-y divide-stone-200">
+              <span className="sr-only">
+                {t("Memuat daftar perangkat aktif…", "Loading active device sessions…")}
+              </span>
+              {[0, 1].map((i) => (
+                <div key={i} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0" aria-hidden="true">
+                  <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-3.5 w-36 max-w-[65%] rounded-md" />
+                    <Skeleton className="h-3 w-28 max-w-[50%] rounded-md" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : sessionsState === "error" ? (
             <div className="space-y-2 text-xs text-stone-600">
               <p>{t("Daftar perangkat belum dapat dimuat.", "Could not load active device sessions.")}</p>
@@ -640,11 +651,11 @@ export default function ConsoleSecurityView({
               </button>
             </div>
           ) : sessions.length === 0 ? (
-            <p className="text-xs text-stone-500">
+            <p className="cx-fade-in text-xs text-stone-500">
               {t("Tidak ada daftar sesi aktif lain yang tercatat.", "No active device sessions reported.")}
             </p>
           ) : (
-            <ul className="divide-y divide-stone-200">
+            <ul className="cx-fade-in divide-y divide-stone-200">
               {sessions.map((session) => (
                 <li key={session.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                   <div className="flex items-center gap-3 min-w-0">

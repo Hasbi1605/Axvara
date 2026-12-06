@@ -13,7 +13,7 @@ import {
   type AccountOrdersResponse,
   type DailySpendPoint,
 } from "@/lib/console/orders";
-import { Segmented, StatusBadge, cx } from "@/components/console/ui";
+import { Segmented, Skeleton, SkeletonRows, StatusBadge, cx } from "@/components/console/ui";
 import { CxIcon } from "@/components/console/CxIcon";
 import styles from "@/components/console/ConsoleHero.module.css";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
@@ -123,17 +123,44 @@ function DailyBars({ days }: { days: Array<{ day: string; amount: number; count:
   );
 }
 
+const CHART_SKELETON_HEIGHTS = [38, 62, 46, 84, 52, 28, 70, 92, 48, 64, 34, 76, 58, 42];
+
+function DailyBarsSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-live="polite">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="mb-4 h-9 w-full rounded-lg" />
+      <div className="flex h-[190px] items-end gap-1.5 sm:gap-2" aria-hidden="true">
+        {CHART_SKELETON_HEIGHTS.map((pct, i) => (
+          <div key={i} className="flex h-full min-w-0 flex-1 items-end justify-center">
+            <span
+              className="cx-skeleton block w-full max-w-[34px] rounded-t-[5px] rounded-b-none"
+              style={{ height: `${pct}%` }}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t border-stone-200 pt-3">
+        <Skeleton className="h-3 w-14 rounded-md" />
+        <Skeleton className="h-3 w-14 rounded-md" />
+      </div>
+    </div>
+  );
+}
+
 function Metric({
   label,
   value,
   note,
   href,
+  loading = false,
   children,
 }: {
   label: string;
   value: string;
   note: string;
   href: string;
+  loading?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -145,10 +172,19 @@ function Metric({
         <span>{label}</span>
         <CxIcon icon={ArrowUpRight} size={14} className="shrink-0 text-stone-500" />
       </span>
-      <strong className="cx-num mt-2 font-display text-[21px] font-semibold tracking-tight text-stone-900 sm:text-[30px]">
-        {value}
-      </strong>
-      <span className="mt-2 text-xs leading-relaxed text-stone-600">{note}</span>
+      {loading ? (
+        <div className="mt-2 space-y-2.5" aria-hidden="true">
+          <Skeleton className="h-7 w-28 rounded-md sm:h-9 sm:w-32" />
+          <Skeleton className="h-3.5 w-36 max-w-full rounded-md" />
+        </div>
+      ) : (
+        <>
+          <strong className="cx-num cx-fade-in mt-2 font-display text-[21px] font-semibold tracking-tight text-stone-900 sm:text-[30px]">
+            {value}
+          </strong>
+          <span className="cx-fade-in mt-2 text-xs leading-relaxed text-stone-600">{note}</span>
+        </>
+      )}
       {children}
     </Link>
   );
@@ -231,9 +267,15 @@ export default function ConsoleOverviewPage() {
             {firstName ? `${t("Halo", "Hello")}, ${firstName}.` : t("Selamat datang di AXVARA.", "Welcome to AXVARA.")}
           </h1>
           <p className="mt-4 text-[13px] text-stone-300">{t("Saldo Belanja", "Shopping Balance")}</p>
-          <p className="cx-num mt-1 font-display text-[36px] font-semibold leading-none tracking-tight sm:text-[48px]">
-            {wallet ? walletAmount(wallet.shopping, locale) : "—"}
-          </p>
+          {wallet ? (
+            <p className="cx-num cx-fade-in mt-1 font-display text-[36px] font-semibold leading-none tracking-tight sm:text-[48px]">
+              {walletAmount(wallet.shopping, locale)}
+            </p>
+          ) : (
+            <div className="mt-2" role="status" aria-label={t("Memuat saldo…", "Loading balance…")}>
+              <Skeleton hero className="h-9 w-44 rounded-lg sm:h-12 sm:w-56" />
+            </div>
+          )}
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <Link href="/akun/topup" className={styles.heroPrimary}>
               Top up <CxIcon icon={ArrowRight} size={14} />
@@ -260,29 +302,24 @@ export default function ConsoleOverviewPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Metric
             label={t(`Belanja ${range} hari`, `${range}-day spending`)}
-            value={ordersLoading ? "—" : formatRp(rangeTotal, locale)}
-            note={
-              ordersLoading
-                ? t("Memuat data belanja…", "Loading spending…")
-                : `${t("Total sepanjang waktu:", "All-time:")} ${formatRp(summary.totalSpend, locale)}`
-            }
+            value={formatRp(rangeTotal, locale)}
+            note={`${t("Total sepanjang waktu:", "All-time:")} ${formatRp(summary.totalSpend, locale)}`}
             href="#daily-title"
+            loading={ordersLoading}
           />
           <Metric
             label={t("Pesanan saya", "My orders")}
-            value={ordersLoading ? "—" : String(summary.totalOrders)}
-            note={
-              ordersLoading
-                ? t("Memuat pesanan…", "Loading orders…")
-                : `${summary.activeOrders} ${t("menunggu", "pending")} · ${summary.paidOrders} ${t("lunas", "paid")}`
-            }
+            value={String(summary.totalOrders)}
+            note={`${summary.activeOrders} ${t("menunggu", "pending")} · ${summary.paidOrders} ${t("lunas", "paid")}`}
             href="/akun/pesanan"
+            loading={ordersLoading}
           />
           <Metric
             label={t("Saldo Affiliate", "Affiliate Balance")}
             value={wallet ? walletAmount(wallet.affiliate, locale) : "—"}
             note={t("Bisa dipindah ke Saldo Belanja", "Transferable to Shopping Balance")}
             href="/akun/affiliate"
+            loading={!wallet}
           />
         </div>
       </section>
@@ -303,11 +340,13 @@ export default function ConsoleOverviewPage() {
             </div>
 
             {ordersLoading ? (
-              <div className="border-t border-stone-200 px-6 py-8 text-sm text-stone-500">
-                {t("Memuat pesanan…", "Loading orders…")}
-              </div>
+              <SkeletonRows
+                rows={4}
+                label={t("Memuat pesanan…", "Loading orders…")}
+                className="border-t border-stone-200"
+              />
             ) : recentOrders.length === 0 ? (
-              <div className="border-t border-stone-200 px-6 py-10 text-center">
+              <div className="cx-fade-in border-t border-stone-200 px-6 py-10 text-center">
                 <p className="text-sm font-medium text-stone-900">
                   {t("Belum ada pesanan tertaut ke akun ini.", "No orders linked to this account yet.")}
                 </p>
@@ -330,7 +369,7 @@ export default function ConsoleOverviewPage() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto border-t border-stone-200">
+              <div className="cx-fade-in overflow-x-auto border-t border-stone-200">
                 <table className="w-full min-w-[500px] text-left text-[13px]">
                   <thead>
                     <tr className="border-b border-stone-200 text-[11px] uppercase tracking-[0.08em] text-stone-500">
@@ -380,7 +419,13 @@ export default function ConsoleOverviewPage() {
             <h2 id="daily-title" className="mb-4 text-base font-semibold tracking-tight text-stone-900">
               {t(`Belanja harian (${range} hari terakhir)`, `Daily spending (last ${range} days)`)}
             </h2>
-            <DailyBars days={days} />
+            {ordersLoading ? (
+              <DailyBarsSkeleton label={t("Memuat grafik belanja…", "Loading spending chart…")} />
+            ) : (
+              <div className="cx-fade-in">
+                <DailyBars days={days} />
+              </div>
+            )}
           </section>
         </div>
 

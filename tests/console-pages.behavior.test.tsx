@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import ConsoleAccountLoading from "@/app/(console)/akun/loading";
 import ConsoleOverviewPage from "@/components/console/views/ConsoleOverviewView";
 import ConsoleOrdersPage from "@/components/console/views/ConsoleOrdersView";
 import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
@@ -534,7 +535,9 @@ describe("console pages live API flows (zero dummy data)", () => {
           <ConsoleSectionSwitch initialSection="overview" botUrl={null} />
         </ConsolePreferences>,
       );
-      expect(ui.container.querySelector(`[data-console-section="${key}"]`)).not.toBeNull();
+      const sectionEl = ui.container.querySelector(`[data-console-section="${key}"]`);
+      expect(sectionEl).not.toBeNull();
+      expect(sectionEl?.className).toContain("cx-section-enter");
       expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
     }
   });
@@ -583,6 +586,21 @@ describe("console pages live API flows (zero dummy data)", () => {
     fireEvent.error(avatarImg);
     expect(profileTrigger.querySelector("img")).toBeNull();
     expect(profileTrigger.textContent).toContain("TP");
+
+    // Clicking a sidebar route immediately activates top progress bar & optimistic nav state until pathname updates
+    const progressEl = document.querySelector("[data-console-route-progress]");
+    expect(progressEl?.getAttribute("data-active")).toBe("false");
+    const ordersSidebarLink = screen.getByRole("link", { name: "Pesanan Saya" });
+    fireEvent.click(ordersSidebarLink);
+    expect(progressEl?.getAttribute("data-active")).toBe("true");
+    expect(ordersSidebarLink.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector('main[data-navigating="true"]')).not.toBeNull();
+
+    // Streaming route loading.tsx renders accessible shimmer skeleton
+    cleanup();
+    const loadView = render(<ConsoleAccountLoading />);
+    expect(loadView.getByRole("status")).toBeDefined();
+    expect(loadView.container.querySelectorAll(".cx-skeleton").length).toBeGreaterThan(4);
   });
 
   it("blocks all dashboard features behind WhatsAppOnboardingGate until Google member submits a valid WhatsApp number", async () => {

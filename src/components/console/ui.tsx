@@ -119,6 +119,51 @@ export function FieldError({ id, children }: { id: string; children: ReactNode }
   );
 }
 
+export function Skeleton({ className, hero = false }: { className?: string; hero?: boolean }) {
+  return <span aria-hidden="true" className={cx("block", hero ? "cx-skeleton-hero" : "cx-skeleton", className)} />;
+}
+
+export function SkeletonRows({
+  rows = 4,
+  label,
+  className,
+}: {
+  rows?: number;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role={label ? "status" : undefined}
+      aria-live={label ? "polite" : undefined}
+      aria-hidden={label ? undefined : true}
+      className={cx("divide-y divide-stone-200", className)}
+    >
+      {label ? <span className="sr-only">{label}</span> : null}
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center justify-between gap-4 px-5 py-3.5 sm:px-6">
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className={cx("h-3.5 rounded-md", i % 2 === 0 ? "w-44 max-w-[65%]" : "w-36 max-w-[55%]")} />
+            <Skeleton className={cx("h-3 rounded-md", i % 2 === 0 ? "w-28 max-w-[45%]" : "w-32 max-w-[50%]")} />
+          </div>
+          <div className="shrink-0 space-y-2 text-right">
+            <Skeleton className="ml-auto h-3.5 w-20 rounded-md" />
+            <Skeleton className="ml-auto h-3 w-14 rounded-md" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SectionLoadingBar({ active }: { active: boolean }) {
+  return (
+    <div aria-hidden={!active} data-active={active ? "true" : "false"} className="cx-route-progress">
+      <div className="cx-route-progress-bar" />
+    </div>
+  );
+}
+
 export function Segmented<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }> }) {
   return (
     <div role="group" aria-label={label} className="cx-scroll-thin inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-[10px] border border-stone-200 bg-stone-50 p-1">

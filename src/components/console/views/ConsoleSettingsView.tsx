@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Check, ChevronDown, CircleAlert, Landmark, Lock, Trash2 } from "lucide-react";
 import { Collapse } from "@/components/ui/Collapse";
 import { CxIcon } from "@/components/console/CxIcon";
-import { Badge, FieldError, Panel, PanelHeader, Sheet } from "@/components/console/ui";
+import { Badge, FieldError, Panel, PanelHeader, Sheet, Skeleton } from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { clearConsoleCachedProfile, useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { useConsoleWallet } from "@/components/console/useConsoleWallet";
@@ -22,7 +22,7 @@ export default function ConsoleSettingsPage() {
   const router = useRouter();
   const buyerAuth = useBuyerAuth();
   const toast = useOptionalToast();
-  const { profile, saveProfile: persistProfile, savePayoutBank } = useConsoleProfile();
+  const { profile, loading: profileLoading, saveProfile: persistProfile, savePayoutBank } = useConsoleProfile();
   const { wallet } = useConsoleWallet();
   const { locale, setLocale, t } = useConsolePreferences();
 
@@ -284,14 +284,21 @@ export default function ConsoleSettingsPage() {
                   initials
                 )}
               </span>
-              <div>
-                <p className="text-[13px] font-medium text-stone-900">{name || t("Memuat profil…", "Loading profile…")}</p>
-                {joinedLabel ? (
-                  <p className="mt-0.5 text-sm text-stone-600">
-                    {t(`Member sejak ${joinedLabel}`, `Member since ${joinedLabel}`)}
-                  </p>
-                ) : null}
-              </div>
+              {profileLoading && !profile ? (
+                <div className="space-y-2" role="status" aria-label={t("Memuat profil…", "Loading profile…")}>
+                  <Skeleton className="h-4 w-36 rounded-md" />
+                  <Skeleton className="h-3.5 w-28 rounded-md" />
+                </div>
+              ) : (
+                <div className="cx-fade-in">
+                  <p className="text-[13px] font-medium text-stone-900">{name || t("Akun AXVARA", "AXVARA Account")}</p>
+                  {joinedLabel ? (
+                    <p className="mt-0.5 text-sm text-stone-600">
+                      {t(`Member sejak ${joinedLabel}`, `Member since ${joinedLabel}`)}
+                    </p>
+                  ) : null}
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="pf-name" className="mb-1.5 block text-[13px] font-medium text-stone-900">

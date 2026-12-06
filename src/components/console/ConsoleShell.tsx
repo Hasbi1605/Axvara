@@ -123,7 +123,17 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavGroupBlock({ group, pathname, onNavigate }: { group: NavGroup; pathname: string; onNavigate?: () => void }) {
+function NavGroupBlock({
+  group,
+  pathname,
+  onNavigate,
+  onStartNavigate,
+}: {
+  group: NavGroup;
+  pathname: string;
+  onNavigate?: () => void;
+  onStartNavigate?: (href: string) => void;
+}) {
   const { t } = useConsolePreferences();
   return (
     <div className="mb-6 last:mb-0">
@@ -136,7 +146,7 @@ function NavGroupBlock({ group, pathname, onNavigate }: { group: NavGroup; pathn
           const Icon = item.icon;
           const label = t(item.label, EN_NAV[item.label] ?? item.label);
           const itemClass = cx(
-            "flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[13.5px] transition",
+            "flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.985]",
             active ? "cx-nav-active font-medium" : "font-normal text-stone-700 hover:bg-stone-200 hover:text-stone-900",
           );
           const leading = item.logoSrc ? (
@@ -170,7 +180,12 @@ function NavGroupBlock({ group, pathname, onNavigate }: { group: NavGroup; pathn
               ) : (
                 <Link
                   href={item.href}
-                  onClick={onNavigate}
+                  onClick={(e) => {
+                    onNavigate?.();
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      onStartNavigate?.(item.href);
+                    }
+                  }}
                   aria-current={active ? "page" : undefined}
                   className={itemClass}
                 >
@@ -186,8 +201,17 @@ function NavGroupBlock({ group, pathname, onNavigate }: { group: NavGroup; pathn
   );
 }
 
-function SidebarContent({ onNavigate, onSignOut }: { onNavigate?: () => void; onSignOut?: () => void }) {
-  const pathname = usePathname();
+function SidebarContent({
+  activePathname,
+  onNavigate,
+  onStartNavigate,
+  onSignOut,
+}: {
+  activePathname: string;
+  onNavigate?: () => void;
+  onStartNavigate?: (href: string) => void;
+  onSignOut?: () => void;
+}) {
   const { t } = useConsolePreferences();
   return (
     <div className="cx-sidebar flex h-full flex-col">
@@ -197,12 +221,23 @@ function SidebarContent({ onNavigate, onSignOut }: { onNavigate?: () => void; on
 
       <nav aria-label={t("Navigasi akun", "Account navigation")} className="cx-scroll-thin flex-1 overflow-y-auto px-3 py-4">
         {NAV.map((group) => (
-          <NavGroupBlock key={group.label} group={group} pathname={pathname} onNavigate={onNavigate} />
+          <NavGroupBlock
+            key={group.label}
+            group={group}
+            pathname={activePathname}
+            onNavigate={onNavigate}
+            onStartNavigate={onStartNavigate}
+          />
         ))}
       </nav>
 
       <div className="border-t border-stone-200 px-3 pb-4 pt-4">
-        <NavGroupBlock group={SHOP_NAV} pathname={pathname} onNavigate={onNavigate} />
+        <NavGroupBlock
+          group={SHOP_NAV}
+          pathname={activePathname}
+          onNavigate={onNavigate}
+          onStartNavigate={onStartNavigate}
+        />
       </div>
 
       <div className="flex items-center justify-between border-t border-stone-200 p-3">
@@ -221,11 +256,20 @@ function SidebarContent({ onNavigate, onSignOut }: { onNavigate?: () => void; on
   );
 }
 
-function Topbar({ onOpenMenu, onSignOut }: { onOpenMenu: () => void; onSignOut: () => void }) {
-  const pathname = usePathname();
+function Topbar({
+  activePathname,
+  onOpenMenu,
+  onStartNavigate,
+  onSignOut,
+}: {
+  activePathname: string;
+  onOpenMenu: () => void;
+  onStartNavigate?: (href: string) => void;
+  onSignOut: () => void;
+}) {
   const { profile } = useConsoleProfile();
   const { t } = useConsolePreferences();
-  const title = TITLES[pathname] ?? "Overview";
+  const title = TITLES[activePathname] ?? "Overview";
 
   const displayName = profile?.name?.trim() || "";
   const avatarUrl = profile?.imageUrl?.trim() || null;
@@ -303,13 +347,13 @@ function Topbar({ onOpenMenu, onSignOut }: { onOpenMenu: () => void; onSignOut: 
               </Dropdown.Label>
               <Dropdown.Separator className="my-1 border-t border-stone-200" />
               <Dropdown.Item asChild>
-                <Link href="/akun/pengaturan">
+                <Link href="/akun/pengaturan" onClick={() => onStartNavigate?.("/akun/pengaturan")}>
                   <CxIcon icon={Settings} />
                   {t("Pengaturan profil", "Profile settings")}
                 </Link>
               </Dropdown.Item>
               <Dropdown.Item asChild>
-                <Link href="/akun/keamanan">
+                <Link href="/akun/keamanan" onClick={() => onStartNavigate?.("/akun/keamanan")}>
                   <CxIcon icon={ShieldCheck} />
                   {t("Keamanan & PIN", "Security & PIN")}
                 </Link>
@@ -329,22 +373,32 @@ function Topbar({ onOpenMenu, onSignOut }: { onOpenMenu: () => void; onSignOut: 
   );
 }
 
-function MobileNav() {
+function MobileNav({
+  activePathname,
+  onStartNavigate,
+}: {
+  activePathname: string;
+  onStartNavigate?: (href: string) => void;
+}) {
   const { t } = useConsolePreferences();
-  const pathname = usePathname();
   return (
     <nav aria-label={t("Navigasi akun mobile", "Mobile account navigation")} className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
       <ul className="mx-auto grid max-w-[560px] grid-cols-4">
         {MOBILE_NAV.map((item) => {
-          const active = isActive(pathname, item.href);
+          const active = isActive(activePathname, item.href);
           const Icon = item.icon;
           return (
             <li key={item.href}>
               <Link
                 href={item.href}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    onStartNavigate?.(item.href);
+                  }
+                }}
                 aria-current={active ? "page" : undefined}
                 className={cx(
-                  "relative flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] transition",
+                  "relative flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] transition-[color,transform] duration-150 ease-out active:scale-[0.96]",
                   active ? "font-semibold text-teal-800" : "font-normal text-stone-500",
                 )}
               >
@@ -700,8 +754,46 @@ function ShellFrame({
 }) {
   const { t } = useConsolePreferences();
   const { profile, loading } = useConsoleProfile();
+  const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const drawerRef = useConsoleDialog(menuOpen);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!pendingHref) return;
+    const safetyTimer = window.setTimeout(() => setPendingHref(null), 5_000);
+    return () => window.clearTimeout(safetyTimer);
+  }, [pendingHref]);
+
+  const startNavigate = useCallback(
+    (href: string) => {
+      const targetPath = href.split("?")[0].split("#")[0];
+      if (!targetPath || targetPath === pathname) return;
+      setPendingHref(targetPath);
+    },
+    [pathname],
+  );
+
+  const handleMainClickCapture = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a[href]");
+      if (!anchor) return;
+      const hrefAttr = anchor.getAttribute("href");
+      const targetAttr = anchor.getAttribute("target");
+      if (!hrefAttr || targetAttr === "_blank" || !hrefAttr.startsWith("/akun")) return;
+      startNavigate(hrefAttr);
+    },
+    [startNavigate],
+  );
+
+  const activePathname = pendingHref && pendingHref.startsWith("/akun") ? pendingHref : pathname;
 
   const needsWhatsApp =
     !loading &&
@@ -722,7 +814,11 @@ function ShellFrame({
     <ConsoleWalletProvider>
       <ConsoleArrivalCurtain />
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[226px] lg:block" aria-label={t("Sidebar akun", "Account sidebar")}>
-        <SidebarContent onSignOut={onSignOut} />
+        <SidebarContent
+          activePathname={activePathname}
+          onStartNavigate={startNavigate}
+          onSignOut={onSignOut}
+        />
       </aside>
       {menuOpen ? (
         <dialog
@@ -744,20 +840,42 @@ function ShellFrame({
             >
               <CxIcon icon={X} />
             </button>
-            <SidebarContent onNavigate={() => setMenuOpen(false)} onSignOut={() => { setMenuOpen(false); onSignOut(); }} />
+            <SidebarContent
+              activePathname={activePathname}
+              onNavigate={() => setMenuOpen(false)}
+              onStartNavigate={startNavigate}
+              onSignOut={() => { setMenuOpen(false); onSignOut(); }}
+            />
           </div>
         </dialog>
       ) : null}
       <div className="sm:p-4 lg:pl-[226px]">
-        <div className="cx-workspace">
-          <Topbar onOpenMenu={() => setMenuOpen(true)} onSignOut={onSignOut} />
-          <main className="w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
+        <div className="cx-workspace overflow-x-clip">
+          <div
+            aria-hidden={!pendingHref}
+            data-console-route-progress
+            data-active={pendingHref ? "true" : "false"}
+            className="cx-route-progress sm:rounded-t-2xl"
+          >
+            <div className="cx-route-progress-bar" />
+          </div>
+          <Topbar
+            activePathname={activePathname}
+            onOpenMenu={() => setMenuOpen(true)}
+            onStartNavigate={startNavigate}
+            onSignOut={onSignOut}
+          />
+          <main
+            onClickCapture={handleMainClickCapture}
+            data-navigating={pendingHref ? "true" : undefined}
+            className="cx-workspace-body w-full p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-8"
+          >
             <SuspendedAccountBanner />
             {children}
           </main>
         </div>
       </div>
-      <MobileNav />
+      <MobileNav activePathname={activePathname} onStartNavigate={startNavigate} />
     </ConsoleWalletProvider>
   );
 }

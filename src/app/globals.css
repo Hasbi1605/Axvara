@@ -433,6 +433,88 @@ details.ax-soldout-disclosure:not([open])::details-content {
 }
 @keyframes cxSheetIn { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
 @keyframes cxMenuIn { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes cxSectionIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes cxFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cxShimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes cxProgressSweep {
+  0% { transform: translateX(-110%); }
+  55% { transform: translateX(65%); }
+  100% { transform: translateX(260%); }
+}
+
+.cx-section-enter {
+  animation: cxSectionIn 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.cx-fade-in {
+  animation: cxFadeIn 190ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.cx-route-progress {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  height: 2px;
+  margin-bottom: -2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+.cx-route-progress[data-active="true"] {
+  opacity: 1;
+}
+.cx-route-progress-bar {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #147269 45%, #226e80 65%, transparent);
+  animation: cxProgressSweep 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.console-root[data-theme="dark"] .cx-route-progress-bar {
+  background: linear-gradient(90deg, transparent, #e6c08e 45%, #f2d4aa 65%, transparent);
+}
+
+.cx-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #eae7e0;
+}
+.cx-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 62%) 50%, transparent 100%);
+  animation: cxShimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.console-root[data-theme="dark"] .cx-skeleton {
+  background: #2b2c30;
+}
+.console-root[data-theme="dark"] .cx-skeleton::after {
+  background: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 7%) 50%, transparent 100%);
+}
+.cx-skeleton-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 12%);
+}
+.cx-skeleton-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 18%) 50%, transparent 100%);
+  animation: cxShimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.cx-workspace-body {
+  transition: opacity 150ms ease-out;
+}
+.cx-workspace-body[data-navigating="true"] {
+  opacity: 0.68;
+}
 .cx-dialog {
   position: fixed;
   inset: 0;

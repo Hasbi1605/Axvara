@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Collapse } from "@/components/ui/Collapse";
 import { useOptionalToast } from "@/components/ui/Toast";
-import { Badge, FieldError, GhostLink, Panel, Sheet, type BadgeTone } from "./ui";
+import { Badge, FieldError, GhostLink, Panel, Sheet, Skeleton, type BadgeTone } from "./ui";
 import { useConsoleWallet } from "./useConsoleWallet";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { walletAmount } from "@/lib/i18n/wallet";
@@ -1105,9 +1105,15 @@ export function BuyerTopupPanel() {
               </div>
 
               {initialLoading ? (
-                <p role="status" className="mt-4 text-sm text-stone-600">
-                  {t("Memuat metode pembayaran…", "Loading payment methods…")}
-                </p>
+                <div role="status" aria-live="polite" className="mt-4 space-y-2.5">
+                  <span className="sr-only">
+                    {t("Memuat metode pembayaran…", "Loading payment methods…")}
+                  </span>
+                  <Skeleton className="h-[68px] w-full rounded-xl" />
+                  <Skeleton className="h-[58px] w-full rounded-xl" />
+                  <Skeleton className="h-[58px] w-full rounded-xl" />
+                  <Skeleton className="h-[58px] w-full rounded-xl" />
+                </div>
               ) : !hasAnyMethod ? (
                 <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
                   {t(
@@ -1116,7 +1122,7 @@ export function BuyerTopupPanel() {
                   )}
                 </p>
               ) : (
-                <fieldset className={styles.methods} disabled={isLocked}>
+                <fieldset className={`${styles.methods} cx-fade-in`} disabled={isLocked}>
                   <legend className={styles.srOnly}>{t("Pilih metode pembayaran", "Choose payment method")}</legend>
 
                   {/* 1. QRIS directly selectable at top */}

@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { Collapse } from "@/components/ui/Collapse";
 import { CxIcon } from "./CxIcon";
-import { Badge, StatusBadge, cx, useConsoleDialog } from "./ui";
+import { Badge, Skeleton, StatusBadge, cx, useConsoleDialog } from "./ui";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { parseExpiry } from "@/lib/expiry";
@@ -1146,13 +1146,19 @@ export default function OrderDetail({
           <div className={cx("cx-scroll-thin space-y-5 text-sm", styles.body)}>
             {/* Loading / Error strip for detail fetch */}
             {loadingDetail && !detail && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs text-stone-600"
-              >
-                <RefreshCw size={14} className="shrink-0 animate-spin text-stone-500" aria-hidden />
-                <span>{t("Memuat detail & status pengiriman terbaru…", "Loading latest order & delivery details…")}</span>
+              <div role="status" aria-live="polite" className="space-y-3">
+                <div className="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs text-stone-600">
+                  <RefreshCw size={14} className="shrink-0 animate-spin text-stone-500" aria-hidden />
+                  <span>{t("Memuat detail & status pengiriman terbaru…", "Loading latest order & delivery details…")}</span>
+                </div>
+                <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-hidden="true">
+                  <Skeleton className="h-4 w-44 rounded-md" />
+                  <Skeleton className="h-16 w-full rounded-lg" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                  </div>
+                </div>
               </div>
             )}
 

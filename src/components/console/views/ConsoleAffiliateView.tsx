@@ -6,7 +6,7 @@ import { CxIcon } from "@/components/console/CxIcon";
 import styles from "@/components/console/AffiliateHero.module.css";
 import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
 import { formatWibDateTime } from "@/lib/console/orders";
-import { Badge, FieldError, Panel, Sheet } from "@/components/console/ui";
+import { Badge, FieldError, Panel, Sheet, Skeleton, SkeletonRows } from "@/components/console/ui";
 import { AffiliateWithdrawSheet, withdrawalStatusMeta } from "@/components/console/AffiliateWithdrawSheet";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { useConsoleWallet } from "@/components/console/useConsoleWallet";
@@ -309,9 +309,13 @@ export default function ConsoleAffiliatePage() {
             <span>{t("Saldo Affiliate tersedia", "Available Affiliate Balance")}</span>
             <CxIcon icon={ArrowUpRight} size={14} className="shrink-0 text-stone-500" />
           </span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
-            {affiliateBalance != null ? amount(affiliateBalance) : "—"}
-          </strong>
+          {affiliateBalance != null ? (
+            <strong className="cx-num cx-fade-in mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+              {amount(affiliateBalance)}
+            </strong>
+          ) : (
+            <Skeleton className="mt-2.5 h-7 w-28 rounded-md sm:h-8" />
+          )}
           <span className="mt-1.5 text-xs text-stone-600">
             {affiliateBalance != null && affiliateBalance >= 50_000
               ? t("Siap dipindah atau ditarik ke rekening", "Ready to transfer or withdraw to bank")
@@ -323,9 +327,13 @@ export default function ConsoleAffiliatePage() {
 
         <div className="cx-panel flex min-w-0 flex-col p-4 sm:p-5">
           <span className="text-[13px] font-medium text-stone-700">{t("Teman bergabung", "Friends joined")}</span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
-            {loading ? "—" : `${data?.referredCount ?? 0} ${t("orang", "people")}`}
-          </strong>
+          {loading ? (
+            <Skeleton className="mt-2.5 h-7 w-24 rounded-md sm:h-8" />
+          ) : (
+            <strong className="cx-num cx-fade-in mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+              {`${data?.referredCount ?? 0} ${t("orang", "people")}`}
+            </strong>
+          )}
           <span className="mt-1.5 text-xs text-stone-600">
             {t("Terdaftar lewat kode referral Anda", "Registered with your referral code")}
           </span>
@@ -333,9 +341,13 @@ export default function ConsoleAffiliatePage() {
 
         <div className="cx-panel flex min-w-0 flex-col p-4 sm:p-5">
           <span className="text-[13px] font-medium text-stone-700">{t("Total komisi masuk", "Total commission credited")}</span>
-          <strong className="cx-num mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
-            {loading ? "—" : amount(totalEarned)}
-          </strong>
+          {loading ? (
+            <Skeleton className="mt-2.5 h-7 w-28 rounded-md sm:h-8" />
+          ) : (
+            <strong className="cx-num cx-fade-in mt-2 font-display text-[22px] font-semibold tracking-tight text-stone-900 sm:text-[26px]">
+              {amount(totalEarned)}
+            </strong>
+          )}
           <span className="mt-1.5 text-xs text-stone-600">
             {t("Akumulasi seluruh komisi terverifikasi", "Total verified commissions credited")}
           </span>
@@ -395,8 +407,10 @@ export default function ConsoleAffiliatePage() {
               </div>
             </div>
 
-            {withdrawals.length === 0 ? (
-              <div className="px-6 py-7 text-center">
+            {loading ? (
+              <SkeletonRows rows={2} label={t("Memuat riwayat penarikan…", "Loading withdrawal history…")} />
+            ) : withdrawals.length === 0 ? (
+              <div className="cx-fade-in px-6 py-7 text-center">
                 <p className="text-sm font-medium text-stone-900">
                   {t("Belum ada pengajuan penarikan komisi.", "No withdrawal requests yet.")}
                 </p>
@@ -408,7 +422,7 @@ export default function ConsoleAffiliatePage() {
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-stone-200">
+              <ul className="cx-fade-in divide-y divide-stone-200">
                 {withdrawals.map((w) => {
                   const st = withdrawalStatusMeta(w.status, locale === "en");
                   return (
@@ -448,16 +462,16 @@ export default function ConsoleAffiliatePage() {
             </div>
 
             {loading ? (
-              <div className="px-6 py-10 text-center text-sm text-stone-500">{t("Memuat daftar referral…", "Loading referrals…")}</div>
+              <SkeletonRows rows={3} label={t("Memuat daftar referral…", "Loading referrals…")} />
             ) : !data || data.referrals.length === 0 ? (
-              <div className="px-6 py-10 text-center">
+              <div className="cx-fade-in px-6 py-10 text-center">
                 <p className="text-sm font-medium text-stone-900">{t("Belum ada teman yang mendaftar.", "No referred sign-ups yet.")}</p>
                 <p className="mt-1 text-xs text-stone-600">
                   {t("Salin dan bagikan link referral Anda di atas untuk mulai mengundang.", "Copy and share your referral link above to invite friends.")}
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-stone-200">
+              <ul className="cx-fade-in divide-y divide-stone-200">
                 {data.referrals.map((row) => (
                   <li key={row.id} className="flex items-center justify-between gap-3 px-5 py-3.5 sm:px-6">
                     <div className="flex min-w-0 items-center gap-3">
@@ -490,16 +504,16 @@ export default function ConsoleAffiliatePage() {
             </div>
 
             {loading ? (
-              <div className="px-6 py-10 text-center text-sm text-stone-500">{t("Memuat mutasi…", "Loading activity…")}</div>
+              <SkeletonRows rows={3} label={t("Memuat mutasi…", "Loading activity…")} />
             ) : !data || data.history.length === 0 ? (
-              <div className="px-6 py-10 text-center">
+              <div className="cx-fade-in px-6 py-10 text-center">
                 <p className="text-sm font-medium text-stone-900">{t("Belum ada mutasi Affiliate.", "No Affiliate activity yet.")}</p>
                 <p className="mt-1 text-xs text-stone-600">
                   {t("Komisi yang masuk maupun pemindahan ke Saldo Belanja akan tercatat di sini.", "Credited commissions and transfers to Shopping Balance appear here.")}
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-stone-200">
+              <ul className="cx-fade-in divide-y divide-stone-200">
                 {data.history.map((entry) => (
                   <li key={entry.id} className="flex items-baseline justify-between gap-3 px-5 py-3.5 text-sm sm:px-6">
                     <div className="min-w-0">

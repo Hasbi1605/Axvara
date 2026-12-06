@@ -7,7 +7,7 @@ import { useConsoleProfile } from "./useConsoleProfile";
 import { useConsolePreferences } from "./ConsolePreferences";
 import { WalletCard } from "./WalletCard";
 import { AffiliateWithdrawSheet } from "./AffiliateWithdrawSheet";
-import { FieldError, Panel, Segmented, Sheet } from "./ui";
+import { FieldError, Panel, SectionLoadingBar, Segmented, Sheet, Skeleton, SkeletonRows } from "./ui";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { walletActivityLabel, walletAmount } from "@/lib/i18n/wallet";
 import { formatWibDateTime } from "@/lib/console/orders";
@@ -172,18 +172,48 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
       </h1>
 
       {!wallet ? (
-        <Panel>
-          <p role="status">
-            {failed ? t("Saldo belum bisa dimuat.", "Could not load your balance.") : t("Memuat saldo…", "Loading balance…")}
-          </p>
-          {failed && (
-            <button type="button" className="min-h-11 underline" onClick={refresh}>
+        failed ? (
+          <Panel>
+            <p role="status">{t("Saldo belum bisa dimuat.", "Could not load your balance.")}</p>
+            <button type="button" className="min-h-11 cursor-pointer underline" onClick={refresh}>
               {t("Coba lagi", "Try again")}
             </button>
-          )}
-        </Panel>
+          </Panel>
+        ) : (
+          <div role="status" aria-live="polite" className="space-y-5">
+            <span className="sr-only">{t("Memuat saldo…", "Loading balance…")}</span>
+            <div className="grid min-w-0 gap-5 md:grid-cols-2" aria-hidden="true">
+              <div className="cx-panel flex h-[236px] flex-col justify-between p-6">
+                <div className="space-y-2.5">
+                  <Skeleton className="h-3.5 w-24 rounded-md" />
+                  <Skeleton className="h-8 w-44 rounded-lg" />
+                  <Skeleton className="h-3.5 w-60 max-w-full rounded-md" />
+                </div>
+                <Skeleton className="h-10 w-32 rounded-[10px]" />
+              </div>
+              <div className="cx-panel flex h-[236px] flex-col justify-between p-6">
+                <div className="space-y-2.5">
+                  <Skeleton className="h-3.5 w-28 rounded-md" />
+                  <Skeleton className="h-8 w-40 rounded-lg" />
+                  <Skeleton className="h-3.5 w-64 max-w-full rounded-md" />
+                </div>
+                <div className="flex gap-2">
+                  <Skeleton className="h-10 w-36 rounded-[10px]" />
+                  <Skeleton className="h-10 w-32 rounded-[10px]" />
+                </div>
+              </div>
+            </div>
+            <div className="cx-panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4 sm:px-6">
+                <Skeleton className="h-4 w-32 rounded-md" />
+                <Skeleton className="h-8 w-44 rounded-lg" />
+              </div>
+              <SkeletonRows rows={4} />
+            </div>
+          </div>
+        )
       ) : (
-        <>
+        <div className="cx-fade-in space-y-5">
           {failed && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
               <span>{t("Saldo belum bisa diperbarui saat ini. Menampilkan data terakhir.", "Could not refresh balance right now. Showing last loaded data.")}</span>
@@ -266,10 +296,14 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
               />
             </div>
 
+            <div className="mt-3">
+              <SectionLoadingBar active={loadingMore} />
+            </div>
+
             {visibleEntries.length === 0 ? (
               <p className="mt-4 text-sm text-stone-600">{t("Belum ada transaksi.", "No transactions yet.")}</p>
             ) : (
-              <ul className="mt-3 divide-y divide-stone-200">
+              <ul className={`mt-3 divide-y divide-stone-200 transition-opacity duration-150 ${loadingMore ? "opacity-60" : "opacity-100"}`}>
                 {visibleEntries.map((entry) => (
                   <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3 text-sm">
                     <div className="min-w-0">
@@ -313,7 +347,7 @@ export function BuyerWalletPanel({ botUrl: _botUrl }: { botUrl?: string | null }
               </button>
             </div>
           </Panel>
-        </>
+        </div>
       )}
 
       <Sheet

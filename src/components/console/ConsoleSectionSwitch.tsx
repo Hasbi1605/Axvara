@@ -11,6 +11,7 @@ import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
 import { BuyerTopupPanel } from "@/components/console/BuyerTopupPanel";
 import { TelegramLinkPanel } from "@/components/console/TelegramLinkPanel";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
+import { SkeletonRows } from "@/components/console/ui";
 import {
   parseAccountPathname,
   resolveServerAccountSection,
@@ -81,8 +82,8 @@ export default function ConsoleSectionSwitch({
       view = (
         <Suspense
           fallback={
-            <div className="p-6 text-sm text-stone-500">
-              {t("Memuat tautan Telegram…", "Loading Telegram link…")}
+            <div className="cx-panel overflow-hidden">
+              <SkeletonRows rows={3} label={t("Memuat tautan Telegram…", "Loading Telegram link…")} />
             </div>
           }
         >
@@ -97,7 +98,7 @@ export default function ConsoleSectionSwitch({
   }
 
   return (
-    <div key={activeSection} data-console-section={activeSection}>
+    <div key={activeSection} data-console-section={activeSection} className="cx-section-enter">
       {view}
     </div>
   );

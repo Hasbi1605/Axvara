@@ -4,7 +4,16 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Check, Copy, Link2 } from "lucide-react";
 import OrderDetail from "@/components/console/OrderDetail";
-import { Badge, FieldError, Segmented, Sheet, StatusBadge } from "@/components/console/ui";
+import {
+  Badge,
+  FieldError,
+  SectionLoadingBar,
+  Segmented,
+  Sheet,
+  Skeleton,
+  SkeletonRows,
+  StatusBadge,
+} from "@/components/console/ui";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { useOptionalToast } from "@/components/ui/Toast";
 import { accountAdapter } from "@/lib/console/auth-adapter";
@@ -237,10 +246,10 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
           </span>
         </div>
 
+        <SectionLoadingBar active={loading && orders.length > 0} />
+
         {loading && orders.length === 0 ? (
-          <div className="px-5 py-12 text-center text-sm text-stone-500" role="status">
-            {t("Memuat daftar pesanan…", "Loading your orders…")}
-          </div>
+          <SkeletonRows rows={5} label={t("Memuat daftar pesanan…", "Loading your orders…")} />
         ) : failed ? (
           <div className="px-5 py-12 text-center">
             <p className="text-sm font-medium text-stone-900">{t("Gagal memuat pesanan.", "Could not load orders.")}</p>
@@ -278,7 +287,7 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
             )}
           </div>
         ) : (
-          <>
+          <div className={`cx-fade-in transition-opacity duration-150 ${loading ? "opacity-60" : "opacity-100"}`}>
             <ul className="divide-y divide-stone-200 md:hidden">
               {orders.map((order) => (
                 <li key={order.code} className="grid gap-1.5 px-5 py-3.5 text-[13px]">
@@ -492,7 +501,7 @@ function OrderList({ initialQuery }: { initialQuery: string }) {
                 </button>
               </div>
             )}
-          </>
+          </div>
         )}
       </section>
 
@@ -568,7 +577,17 @@ function OrdersWithParams() {
 
 export default function ConsoleOrdersPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-stone-500">Memuat pesanan…</div>}>
+    <Suspense
+      fallback={
+        <div className="space-y-5" role="status">
+          <span className="sr-only">Memuat pesanan…</span>
+          <Skeleton className="h-9 w-44 rounded-lg" />
+          <div className="cx-panel overflow-hidden">
+            <SkeletonRows rows={5} />
+          </div>
+        </div>
+      }
+    >
       <OrdersWithParams />
     </Suspense>
   );
