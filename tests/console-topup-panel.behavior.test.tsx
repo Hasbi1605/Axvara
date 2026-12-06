@@ -322,6 +322,12 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
     expect(screen.queryByText(/Telegram terhubung|Buka Wallet di Telegram/)).toBeNull();
     expect(screen.getByText("Ringkasan top up")).toBeDefined();
 
+    // QRIS method card keeps clean copy without Instan badge or "Tanpa biaya admin" suffix
+    const qrisLabel = screen.getByRole("radio", { name: /QRIS/ }).closest("label");
+    expect(qrisLabel?.textContent).toContain("Semua e-wallet & m-banking");
+    expect(qrisLabel?.textContent).not.toContain("Instan");
+    expect(qrisLabel?.textContent).not.toContain("Tanpa biaya admin");
+
     // History table shows Completed, Cancelled, and Expired statuses
     expect(screen.getAllByText("Berhasil").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Dibatalkan").length).toBeGreaterThan(0);

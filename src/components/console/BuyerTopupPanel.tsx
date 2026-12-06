@@ -1158,12 +1158,9 @@ export function BuyerTopupPanel() {
                         <img src="/brand/qris.svg" alt="" style={{ filter: "brightness(0)" }} draggable={false} />
                       </span>
                       <span className="min-w-0">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14px] font-semibold text-stone-900">QRIS</span>
-                          <Badge tone="success">{t("Instan", "Instant")}</Badge>
-                        </span>
+                        <span className="block text-[14px] font-semibold text-stone-900">QRIS</span>
                         <span className="mt-0.5 block text-xs text-stone-600">
-                          {t("Semua e-wallet & m-banking · Tanpa biaya admin", "All e-wallets & mobile banking · Zero fee")}
+                          {t("Semua e-wallet & m-banking", "All e-wallets & mobile banking")}
                         </span>
                       </span>
                       <span className={styles.radioDot} data-checked={selectedId === "qris"} aria-hidden />
