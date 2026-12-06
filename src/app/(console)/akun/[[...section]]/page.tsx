@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import ConsoleSectionSwitch, {
+import ConsoleSectionSwitch from "@/components/console/ConsoleSectionSwitch";
+import {
   resolveServerAccountSection,
   type ConsoleSectionKey,
-} from "@/components/console/ConsoleSectionSwitch";
+} from "@/lib/console/sections";
 import { requestLocale } from "@/lib/i18n/server-locale";
 import { walletBotUrl } from "@/lib/wallet/bot-url";
 

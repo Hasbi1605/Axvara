@@ -4,9 +4,11 @@ import { createD1Fixture } from "./helpers/d1-fixture";
 import { clearRateLimitBucketsForTest } from "@/lib/rateLimit";
 import { createDatabaseAccess } from "@/lib/db-access";
 import { getBuyerProfileStore } from "@/lib/buyer-account/store";
+import { materializeIndoSmmAutoCatalog } from "@/lib/pedia/indosmm-auto-catalog";
+import { reconcilePediaAutoTierHealth } from "@/lib/pedia/service-stats";
+import { createPediaQuoteToken } from "@/lib/pedia/quote";
 import { makeAgentToken } from "@/lib/agent-auth";
 import { readBuyerWallet } from "@/lib/wallet/link";
-import worker from "../mcp-worker/src/index";
 
 const clerkMock = vi.hoisted(() => ({
   userId: "user_mcp_1" as string | null,
@@ -59,13 +61,6 @@ vi.mock("@clerk/nextjs/server", () => ({
 
 const ORIG_ENV = { ...process.env };
 const openFixtures: Array<{ close: () => void }> = [];
-
-async function sha256Hex(value: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 function setupDb() {
   process.env.BUYER_ACCOUNT_ENABLED = "true";
@@ -190,7 +185,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Pedia hybrid automated tickets & member-only Custom MCP", () => {
+describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monitor", () => {
   it("handles hybrid ticket forwarding (proxy success + fallback_admin), strict ownership/status guards, and white-labeled admin reply", async () => {
     const { db } = setupDb();
     await seedBuyerAndCatalog(db);
@@ -200,6 +195,10 @@ describe("Pedia hybrid automated tickets & member-only Custom MCP", () => {
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === "https://proxy.axvara.test/indosmm/refill") {
+          // Force fallback to ticket_create in this test case so admin queue & retry are exercised
+          return Response.json({ error: "refill_api_cooldown" });
+        }
         if (url === "https://proxy.axvara.test/indosmm/ticket_create") {
           const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
           expect(payload.order_id).toBe("77001");
@@ -395,257 +394,210 @@ describe("Pedia hybrid automated tickets & member-only Custom MCP", () => {
     expect((await dispatchAccount("GET", ["pedia-tickets"])).status).toBe(401);
   });
 
-  it("enforces member-only Custom MCP auth, executes all 8 member tools, isolates from admin tools, and proxies via mcp-worker", async () => {
+  it("gates /api/account/pedia-monitor to members, logs service updates white-label, bridges live specs, auto-executes refill/cancel tickets, retires axv_mcp_, and enforces Rp2.000 auto floor in wallet checkout", async () => {
     const { db } = setupDb();
     await seedBuyerAndCatalog(db);
+    await db.execRun("UPDATE pedia_supplier_services SET present=1");
 
-    const { GET: accountGet, POST: accountPost, DELETE: accountDelete } = await import(
+    const { GET: accountGet, POST: accountPost } = await import(
       "@/app/api/account/[...slug]/route"
     );
     const { POST: mcpPost } = await import("@/app/(shop)/mcp/route");
-    const { POST: agentArticlesPost } = await import("@/app/api/agent/articles/route");
-
-    const callTokens = (method: "GET" | "POST" | "DELETE", body?: unknown, query = "") => {
-      const req = new NextRequest(`https://axvara.tech/api/account/mcp-tokens${query}`, {
-        method,
-        ...(body !== undefined
-          ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-          : {}),
-      });
-      if (method === "GET") return accountGet(req, { params: Promise.resolve({ slug: ["mcp-tokens"] }) });
-      if (method === "POST") return accountPost(req, { params: Promise.resolve({ slug: ["mcp-tokens"] }) });
-      return accountDelete(req, { params: Promise.resolve({ slug: ["mcp-tokens"] }) });
-    };
-
-    const callMcp = (rpcBody: unknown, authHeader?: string) =>
-      mcpPost(
-        new NextRequest("https://axvara.tech/mcp", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(authHeader ? { authorization: authHeader } : {}),
-          },
-          body: JSON.stringify(rpcBody),
+    const callAccount = (method: "GET" | "POST", slug: string[], body?: unknown, query = "") =>
+      (method === "GET" ? accountGet : accountPost)(
+        new NextRequest(`https://axvara.tech/api/account/${slug.join("/")}${query}`, {
+          method,
+          ...(body !== undefined
+            ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+            : {}),
         }),
+        { params: Promise.resolve({ slug }) },
       );
 
-    // 1. Mint member MCP token via authenticated Console API
-    const createTokRes = await callTokens("POST", { action: "create", name: "Claude Desktop" });
-    expect(createTokRes.status).toBe(201);
-    const createdTokJson = await createTokRes.json();
-    const rawMemberToken = String(createdTokJson.rawToken);
-    expect(rawMemberToken.startsWith("axv_mcp_")).toBe(true);
-
-    // 1b. Enforce max 5 active MCP tokens per account
-    const extraTokenIds: number[] = [];
-    for (let i = 2; i <= 5; i += 1) {
-      const extra = await callTokens("POST", { action: "create", name: `Client ${i}` });
-      expect(extra.status).toBe(201);
-      extraTokenIds.push(Number((await extra.json()).token.id));
-    }
-    const sixthToken = await callTokens("POST", { action: "create", name: "Client 6" });
-    expect(sixthToken.status).toBe(409);
-    for (const id of extraTokenIds) {
-      expect((await callTokens("DELETE", undefined, `?id=${id}`)).status).toBe(200);
-    }
-
-    // Raw token is NEVER stored; SHA-256 hash is stored
-    const storedHashRow = await db.queryFirst(
-      "SELECT token_hash, token_prefix FROM buyer_mcp_tokens WHERE id=?",
-      createdTokJson.token.id,
-    );
-    expect(storedHashRow?.token_hash).toBe(await sha256Hex(rawMemberToken));
-    expect(storedHashRow?.token_hash).not.toContain(rawMemberToken);
-
-    // Non-login cannot access /mcp or /api/account/mcp-tokens
-    expect((await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
+    // 1. Old axv_mcp_ endpoints & member MCP bearer tokens are completely retired (404 / 401)
+    expect((await callAccount("GET", ["mcp-tokens"])).status).toBe(404);
     expect(
-      (await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "Bearer axv_mcp_invalid000000000000000000000000"))
-        .status,
+      (
+        await mcpPost(
+          new NextRequest("https://axvara.tech/mcp", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: "Bearer axv_mcp_000000000000000000000000000000000000",
+            },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+          }),
+        )
+      ).status,
     ).toBe(401);
-    clerkMock.userId = null;
-    expect((await callTokens("GET")).status).toBe(401);
-    clerkMock.userId = "user_mcp_1";
 
-    // 2. Active member initializes and lists ONLY 8 member tools (no editorial/admin tools)
-    const initRes = await callMcp(
-      { jsonrpc: "2.0", id: "init", method: "initialize", params: { protocolVersion: "2025-06-18" } },
-      `Bearer ${rawMemberToken}`,
-    );
-    expect(initRes.status).toBe(200);
-    expect(await initRes.json()).toMatchObject({
-      result: { serverInfo: { name: "axvara-member-pedia" } },
-    });
-
-    const listRes = await callMcp(
-      { jsonrpc: "2.0", id: "lst", method: "tools/list" },
-      `Bearer ${rawMemberToken}`,
-    );
-    const listJson = await listRes.json();
-    const toolNames = (listJson.result.tools as Array<{ name: string }>).map((t) => t.name);
-    expect(toolNames).toEqual([
-      "pedia_service_monitor",
-      "pedia_ai_recommendations",
-      "pedia_list_my_orders",
-      "pedia_refill_order",
-      "pedia_cancel_order",
-      "pedia_create_ticket",
-      "pedia_list_tickets",
-      "member_wallet_summary",
-    ]);
-
-    // 3. Isolation check: member token cannot call editorial tool or /api/agent/*,
-    // and editorial agent token cannot see or call member Pedia tools!
-    const callEditorialAsMember = await callMcp(
-      { jsonrpc: "2.0", id: "ed", method: "tools/call", params: { name: "create_article_draft", arguments: {} } },
-      `Bearer ${rawMemberToken}`,
-    );
-    expect((await callEditorialAsMember.json()).result.isError).toBe(true);
-
-    const directAgentAttempt = await agentArticlesPost(
-      new NextRequest("https://axvara.tech/api/agent/articles", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${rawMemberToken}` },
-        body: JSON.stringify({}),
-      }),
-    );
-    expect(directAgentAttempt.status).toBe(401);
-
-    const editorialToken = await makeAgentToken();
+    const edTok = await makeAgentToken();
     await db.execRun(
       `INSERT INTO agent_tokens (name, token_prefix, token_hash, scopes, is_active, created_at)
-       VALUES ('Bot Konten', ?, ?, '["context:read"]', 1, datetime('now'))`,
-      editorialToken.prefix,
-      editorialToken.hash,
+       VALUES ('EditorialBot', ?, ?, '["context:read"]', 1, datetime('now'))`,
+      edTok.prefix,
+      edTok.hash,
     );
-    const edToolsJson = await (
-      await callMcp({ jsonrpc: "2.0", id: "edlist", method: "tools/list" }, `Bearer ${editorialToken.raw}`)
-    ).json();
-    expect((edToolsJson.result.tools as Array<{ name: string }>).map((t) => t.name)).not.toContain(
-      "pedia_list_my_orders",
+    const edInit = await mcpPost(
+      new NextRequest("https://axvara.tech/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${edTok.raw}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      }),
     );
+    expect(edInit.status).toBe(200);
+    const edTools = ((await edInit.json()).result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(edTools).toContain("get_store_context");
+    expect(edTools).not.toContain("pedia_list_my_orders");
 
-    // 4. Execute all 8 Member MCP Tools end-to-end
+    // 2. Non-login guests receive 401 on member-only monitor & tickets endpoints
+    clerkMock.userId = null;
+    expect((await callAccount("GET", ["pedia-monitor"])).status).toBe(401);
+    expect((await callAccount("GET", ["pedia-monitor"], undefined, "?describeTierId=1")).status).toBe(401);
+    expect((await callAccount("GET", ["pedia-tickets"])).status).toBe(401);
+    clerkMock.userId = "user_mcp_1";
+
+    // 3. Auto-catalog sync + health reconciliation populate white-label pedia_service_updates
+    await db.execRun(
+      `INSERT INTO pedia_supplier_services
+         (supplier, service_id, name, category, type, rate_idr_per_1k, min_qty, max_qty, api_refill, api_cancel, present, first_seen_at)
+       VALUES
+         ('indosmm', 202, 'TikTok Views Indonesia Fast [IndoSMM]', 'TikTok Views', 'Default', 3000, 100, 50000, 0, 1, 1, datetime('now'))`,
+    );
+    await materializeIndoSmmAutoCatalog(db, { serviceIds: [202] });
+    await db.execRun(
+      `UPDATE pedia_supplier_services SET rate_idr_per_1k = 2000 WHERE supplier='indosmm' AND service_id=202`,
+    );
+    await materializeIndoSmmAutoCatalog(db, { serviceIds: [202] });
+    await db.execRun(
+      `INSERT INTO pedia_service_stats (supplier, service_id, orders_7d, success_rate, cancel_rate, refill_rate, ai_score, updated_at)
+       VALUES ('indosmm', 202, 20, 45, 55, 0, 30, datetime('now'))`,
+    );
+    await reconcilePediaAutoTierHealth(db);
+
+    const updateRows = await db.queryAll("SELECT change_type, service_name FROM pedia_service_updates ORDER BY id ASC");
+    const changeTypes = updateRows.map((r) => String(r.change_type));
+    expect(changeTypes).toContain("service_added");
+    expect(changeTypes).toContain("price_down");
+    expect(changeTypes).toContain("service_disabled");
+    expect(JSON.stringify(updateRows).toLowerCase()).not.toContain("indosmm");
+
+    // 4. Member monitor returns liveTelemetry + serviceUpdates + pausedServices + bridged white-label specs
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      vi.fn(async (input: string | URL | Request) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (url === "https://axvara.test/mcp") {
-          return mcpPost(
-            new NextRequest(url, {
-              method: init?.method ?? "POST",
-              headers: init?.headers,
-              body: init?.body,
-            }),
-          );
+        if (url === "https://proxy.axvara.test/indosmm/service_description") {
+          return Response.json({
+            ok: true,
+            service: 101,
+            quality: "High Quality",
+            startTime: "0-15 Minutes",
+            speed: "50K/Day",
+            refillText: "Refill 30 Hari via IndoSMM",
+            linkExample: "https://www.instagram.com/axvara/",
+            description: "Format link: https://www.instagram.com/axvara/ · Diproses oleh indosmm.id",
+          });
         }
         if (url === "https://proxy.axvara.test/indosmm/refill") {
-          return Response.json({ refill: "rf_888" });
-        }
-        if (url === "https://proxy.axvara.test/indosmm/ticket_create") {
-          return Response.json({ ok: true, accepted: true, ticket_id: "902" });
+          return Response.json({ refill: "rf_auto_1" });
         }
         throw new Error(`Unexpected fetch: ${url}`);
       }),
     );
 
-    const callTool = async (name: string, args: Record<string, unknown>) => {
-      const res = await callMcp(
-        { jsonrpc: "2.0", id: name, method: "tools/call", params: { name, arguments: args } },
-        `Bearer ${rawMemberToken}`,
-      );
-      const body = await res.json();
-      return {
-        isError: Boolean(body.result?.isError),
-        payload: JSON.parse(String(body.result?.content?.[0]?.text ?? "{}")) as Record<string, unknown>,
-      };
-    };
+    const monRes = await callAccount("GET", ["pedia-monitor"]);
+    expect(monRes.status).toBe(200);
+    const monJson = await monRes.json();
+    expect(monJson.ok).toBe(true);
+    expect(monJson.liveTelemetry).toMatchObject({ completed24h: 1, activeQueue: 2 });
+    expect(monJson.serviceUpdates.length).toBeGreaterThanOrEqual(3);
+    expect(monJson.pausedServices.length).toBeGreaterThanOrEqual(1);
+    const rawMonitorText = JSON.stringify(monJson).toLowerCase();
+    expect(rawMonitorText).not.toContain("indosmm");
+    expect(rawMonitorText).not.toContain("77001");
 
-    const monitorRes = await callTool("pedia_service_monitor", { platform: "instagram", only_healthy: true });
-    expect(monitorRes.isError).toBe(false);
-    expect((monitorRes.payload.services as Array<Record<string, unknown>>)).toHaveLength(1);
-    expect(JSON.stringify(monitorRes.payload).toLowerCase()).not.toContain("indosmm");
-
-    const aiRes = await callTool("pedia_ai_recommendations", { tab: "recent" });
-    expect(aiRes.isError).toBe(false);
-    expect((aiRes.payload.items as Array<Record<string, unknown>>)).toHaveLength(1);
-
-    const myOrdersRes = await callTool("pedia_list_my_orders", {});
-    expect(myOrdersRes.isError).toBe(false);
-    const orderCodes = (myOrdersRes.payload.orders as Array<{ code: string }>).map((o) => o.code);
-    expect(orderCodes).toEqual(["AXP-20261206-QUEU0002", "AXP-20261206-COMP0001"]);
-    expect(orderCodes).not.toContain("AXP-20261206-OTHR0003");
-    expect(JSON.stringify(myOrdersRes.payload)).not.toContain("77001");
-
-    const refillRes = await callTool("pedia_refill_order", { order_code: "AXP-20261206-COMP0001" });
-    expect(refillRes.isError).toBe(false);
-    expect(refillRes.payload).toMatchObject({ ok: true, mode: "api" });
-
-    // Cancel queued pre-submit order -> auto-refunds Rp29.000 to Shopping Balance!
-    const cancelRes = await callTool("pedia_cancel_order", { order_code: "AXP-20261206-QUEU0002" });
-    expect(cancelRes.isError).toBe(false);
-    expect(cancelRes.payload).toMatchObject({
-      ok: true,
-      mode: "queued_refunded",
-      status: "canceled",
-      refundedAmount: 29000,
-    });
-
-    const createTicketRes = await callTool("pedia_create_ticket", {
-      category: "speed_up",
-      order_code: "AXP-20261206-COMP0001",
-      message: "Dicek via MCP mohon bantu percepat.",
-    });
-    expect(createTicketRes.isError).toBe(false);
-    expect(createTicketRes.payload.ok).toBe(true);
-
-    const listTicketsRes = await callTool("pedia_list_tickets", {});
-    expect(listTicketsRes.isError).toBe(false);
-    expect((listTicketsRes.payload.tickets as Array<Record<string, unknown>>)).toHaveLength(1);
-
-    const walletRes = await callTool("member_wallet_summary", {});
-    expect(walletRes.isError).toBe(false);
-    expect(walletRes.payload).toMatchObject({ shopping: 29000, affiliate: 0 });
-    const walletSnapshot = await readBuyerWallet(db, "user_mcp_1");
-    expect(walletSnapshot.shopping).toBe(29000);
-
-    // 5. Verify mcp-worker forwards Bearer axv_mcp_... cleanly
-    const workerRes = await worker.fetch(
-      new Request("https://mcp.axvara.test/mcp", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${rawMemberToken}`,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: "wrk",
-          method: "tools/call",
-          params: { name: "member_wallet_summary", arguments: {} },
-        }),
-      }),
-      { AXVARA_API_ORIGIN: "https://axvara.test" },
+    const tierId101Row = await db.queryFirst(
+      "SELECT id FROM pedia_tiers WHERE supplier='indosmm' AND supplier_service_id=101",
     );
-    expect(workerRes.status).toBe(200);
-    const workerBody = await workerRes.json();
-    expect(JSON.parse(workerBody.result.content[0].text)).toMatchObject({ shopping: 29000 });
+    const specRes = await callAccount(
+      "GET",
+      ["pedia-monitor"],
+      undefined,
+      `?describeTierId=${Number(tierId101Row?.id)}`,
+    );
+    expect(specRes.status).toBe(200);
+    const specJson = await specRes.json();
+    expect(specJson.spec).toMatchObject({
+      tierId: Number(tierId101Row?.id),
+      source: "bridge",
+      startTime: "0-15 Minutes",
+      speed: "50K/Day",
+    });
+    expect(JSON.stringify(specJson).toLowerCase()).not.toContain("indosmm");
 
-    // 6. Suspended/banned member immediately loses MCP access even with valid token
-    await db.execRun("UPDATE buyer_users SET account_status='suspended' WHERE id='user_mcp_1'");
-    expect(
-      (await callMcp({ jsonrpc: "2.0", id: "susp", method: "tools/list" }, `Bearer ${rawMemberToken}`)).status,
-    ).toBe(403);
-    await db.execRun("UPDATE buyer_users SET account_status='banned' WHERE id='user_mcp_1'");
-    expect(
-      (await callMcp({ jsonrpc: "2.0", id: "ban", method: "tools/list" }, `Bearer ${rawMemberToken}`)).status,
-    ).toBe(403);
-    await db.execRun("UPDATE buyer_users SET account_status='active' WHERE id='user_mcp_1'");
+    // 5. Creating a refill or cancel ticket automatically invokes API refill / cancel & credits refund
+    const autoRefillTicket = await callAccount("POST", ["pedia-tickets"], {
+      category: "refill",
+      orderCode: "AXP-20261206-COMP0001",
+      message: "Tolong proses refill otomatis untuk order selesai ini.",
+    });
+    expect(autoRefillTicket.status).toBe(201);
+    const refillTicketJson = await autoRefillTicket.json();
+    expect(refillTicketJson.ticket.status).toBe("dijawab");
+    expect(refillTicketJson.ticket.adminReply).toBeTruthy();
 
-    // 7. Revoking token permanently blocks further MCP calls
-    const revokeRes = await callTokens("DELETE", undefined, `?id=${createdTokJson.token.id}`);
-    expect(revokeRes.status).toBe(200);
+    const autoCancelTicket = await callAccount("POST", ["pedia-tickets"], {
+      category: "cancel",
+      orderCode: "AXP-20261206-QUEU0002",
+      message: "Salah link target, mohon batalkan pesanan yang masih antri.",
+    });
+    expect(autoCancelTicket.status).toBe(201);
+    const cancelTicketJson = await autoCancelTicket.json();
+    expect(cancelTicketJson.ticket.status).toBe("dijawab");
+    const walletAfter = await readBuyerWallet(db, "user_mcp_1");
+    expect(walletAfter.shopping).toBe(29000);
+
+    // 6. Recover service 202 (logs service_reenabled) and verify wallet checkout uses pediaEffectiveMinOrderRp(tier) = Rp2.000!
+    await db.execRun(
+      `UPDATE pedia_service_stats SET success_rate=98, cancel_rate=2, ai_score=90 WHERE supplier='indosmm' AND service_id=202`,
+    );
+    await reconcilePediaAutoTierHealth(db);
+    const reenabledRows = await db.queryAll(
+      "SELECT change_type FROM pedia_service_updates WHERE change_type='service_reenabled'",
+    );
+    expect(reenabledRows.length).toBeGreaterThanOrEqual(1);
+
+    process.env.BUYER_ORDER_ACCESS_SECRET = "order-access-test-secret-for-vitest-only";
+    const lowQtyTierRow = await db.queryFirst(
+      "SELECT id, product_id FROM pedia_tiers WHERE supplier='indosmm' AND supplier_service_id=202 AND is_active=1",
+    );
+    expect(lowQtyTierRow?.id).toBeTruthy();
+    const { token: qTok } = await createPediaQuoteToken({
+      product_id: Number(lowQtyTierRow!.product_id),
+      tier_id: Number(lowQtyTierRow!.id),
+      supplier: "indosmm",
+      supplier_service_id: 202,
+      supplier_rate_snapshot: 2000,
+      quantity: 100,
+      unit_price: 20,
+      total: 2000,
+      target_raw: "https://www.tiktok.com/@axvara/video/12345",
+      target_normalized: "https://www.tiktok.com/@axvara/video/12345",
+      credit_code_hash: null,
+      credit_used: 0,
+    });
+    const payWalletRes = await callAccount("POST", ["pedia", "pay-wallet"], {
+      quote_token: qTok,
+      customer_wa: "6281234567890",
+      customer_email: "raka@example.com",
+    });
+    // Should NOT reject with price_changed between Rp2.000 quote & wallet checkout; creates paid order with Rp2.000!
+    expect(payWalletRes.status).toBe(201);
+    const payJson = await payWalletRes.json();
+    expect(payJson.subtotal).toBe(2000);
     expect(
-      (await callMcp({ jsonrpc: "2.0", id: "rev", method: "tools/list" }, `Bearer ${rawMemberToken}`)).status,
-    ).toBe(401);
+      (await db.queryFirst("SELECT payment_status FROM orders WHERE code=?", payJson.code))?.payment_status,
+    ).toBe("paid");
   });
 });

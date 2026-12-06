@@ -5,8 +5,10 @@ import { PEDIA_PLATFORM_LABEL } from "@/lib/pedia/link";
 import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { pediaPlatform } from "@/lib/pedia/platforms";
 import { computePediaPrice } from "@/lib/pedia/pricing";
+import { callPediaProxy } from "@/lib/pedia/proxy";
 import { PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { pediaServiceHealth, type PediaServiceHealth } from "@/lib/pedia/service-stats";
+import { mapServiceUpdateRow, type MemberPediaServiceUpdateItem } from "@/lib/pedia/service-updates";
 import { whiteLabel } from "@/lib/pedia/terms";
 
 export type MemberPediaMonitorItem = {
@@ -34,6 +36,37 @@ export type MemberPediaMonitorItem = {
   orderUrl: string;
 };
 
+export type MemberPediaLiveTelemetry = {
+  completed24h: number;
+  activeQueue: number;
+  avgCompletionMinutes7d: number | null;
+  successRate7d: number | null;
+};
+
+export type MemberPediaPausedServiceItem = {
+  tierId: number;
+  productSlug: string;
+  platform: string;
+  platformLabel: string;
+  serviceName: string;
+  reasonLabel: string;
+  updatedAt: string;
+};
+
+export type MemberPediaServiceSpec = {
+  tierId: number;
+  serviceName: string;
+  platformLabel: string;
+  pricePer1k: number | null;
+  quality: string | null;
+  startTime: string | null;
+  speed: string | null;
+  refillText: string | null;
+  linkExample: string | null;
+  description: string;
+  source: "bridge" | "catalog";
+};
+
 export type MemberPediaMonitorResponse = {
   ok: true;
   summary: {
@@ -42,9 +75,12 @@ export type MemberPediaMonitorResponse = {
     newServices30d: number;
     autoProtectedPaused: number;
   };
+  liveTelemetry: MemberPediaLiveTelemetry;
   platforms: Array<{ id: string; label: string; count: number }>;
   recommended: MemberPediaMonitorItem[];
   recentServices: MemberPediaMonitorItem[];
+  pausedServices: MemberPediaPausedServiceItem[];
+  serviceUpdates: MemberPediaServiceUpdateItem[];
 };
 
 function mapMonitorRow(row: Record<string, unknown>, minOrderRp: number): MemberPediaMonitorItem | null {
@@ -129,6 +165,122 @@ function mapMonitorRow(row: Record<string, unknown>, minOrderRp: number): Member
   };
 }
 
+function pauseReasonLabel(reason: unknown): string {
+  const s = String(reason ?? "");
+  if (s === "health_degraded") return "Dijeda sementara: stabilitas menurun";
+  if (s === "service_missing") return "Layanan dihentikan dari katalog aktif";
+  if (s === "margin") return "Penyesuaian tarif layanan";
+  return "Sedang dalam pemeliharaan";
+}
+
+function sanitizeSpecText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = whiteLabel(String(raw))
+    .replace(/https?:\/\/(?:www\.|ai\.)?indosmm\.(?:id|web\.id)[^\s)\]]*/gi, "https://pedia.axvara.tech")
+    .trim();
+  return cleaned || null;
+}
+
+/** Describe a single active tier via the VPS IndoSMM bridge with safe local fallback, strictly white-labeled. */
+export async function describePediaServiceForMember(
+  db: DatabaseAccess,
+  tierId: number,
+): Promise<MemberPediaServiceSpec | null> {
+  if (!db.d1 || !Number.isSafeInteger(tierId) || tierId <= 0) return null;
+
+  const row = await db
+    .queryFirst(
+      `SELECT t.id AS tier_id, t.supplier, t.supplier_service_id, t.public_name, t.label_note,
+              t.description_md, t.instructions_md, t.speed_per_day, t.quality, t.refill_days,
+              t.managed, t.markup_pct, t.min_profit_rp,
+              p.name AS product_name, p.platform, s.rate_idr_per_1k
+         FROM pedia_tiers t
+         JOIN pedia_products p ON p.id=t.product_id AND p.is_active=1
+         LEFT JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
+        WHERE t.id=? AND t.supplier=? AND t.is_active=1
+        LIMIT 1`,
+      tierId,
+      PEDIA_SALE_PROVIDER,
+    )
+    .catch(() => null);
+  if (!row) return null;
+
+  const platform = String(row.platform ?? "");
+  const platformLabel =
+    pediaPlatform(platform)?.label ??
+    (PEDIA_PLATFORM_LABEL as Record<string, string>)[platform] ??
+    platform;
+  const serviceName =
+    whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")).slice(0, 180) ||
+    "Layanan Pedia";
+  const rate = Number(row.rate_idr_per_1k ?? 0);
+  const pricePer1k =
+    Number.isFinite(rate) && rate > 0
+      ? computePediaPrice({
+          supplierRatePer1k: rate,
+          quantity: 1000,
+          markupPct: Number(row.markup_pct ?? 0) || 0,
+          minProfitRp: Number(row.min_profit_rp ?? 0) || 0,
+          minOrderRp: pediaEffectiveMinOrderRp(row),
+        })
+      : null;
+
+  const refillDays = Number(row.refill_days ?? 0) || 0;
+  const fallbackRefill = refillDays > 0 ? `Garansi refill ${refillDays} hari` : "Non-refill";
+  const fallbackDesc =
+    sanitizeSpecText(
+      [row.description_md, row.instructions_md]
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .join("\n\n"),
+    ) ?? serviceName;
+
+  const supplierServiceId = Number(row.supplier_service_id ?? 0);
+  if (Number.isSafeInteger(supplierServiceId) && supplierServiceId > 0) {
+    try {
+      const bridgeRes = await callPediaProxy<{
+        ok?: boolean;
+        description?: string;
+        quality?: string | null;
+        startTime?: string | null;
+        speed?: string | null;
+        refillText?: string | null;
+        linkExample?: string | null;
+      }>("indosmm", "service_description", { service: supplierServiceId }, 10_000);
+      if (bridgeRes.ok && bridgeRes.data?.description) {
+        return {
+          tierId: Number(row.tier_id),
+          serviceName,
+          platformLabel,
+          pricePer1k,
+          quality: sanitizeSpecText(bridgeRes.data.quality) ?? sanitizeSpecText(String(row.quality ?? "")),
+          startTime: sanitizeSpecText(bridgeRes.data.startTime),
+          speed: sanitizeSpecText(bridgeRes.data.speed) ?? sanitizeSpecText(String(row.speed_per_day ?? "")),
+          refillText: sanitizeSpecText(bridgeRes.data.refillText) ?? fallbackRefill,
+          linkExample: sanitizeSpecText(bridgeRes.data.linkExample),
+          description: (sanitizeSpecText(bridgeRes.data.description) ?? fallbackDesc).slice(0, 2000),
+          source: "bridge",
+        };
+      }
+    } catch {
+      // Fallback safely to catalog metadata when live bridge is offline.
+    }
+  }
+
+  return {
+    tierId: Number(row.tier_id),
+    serviceName,
+    platformLabel,
+    pricePer1k,
+    quality: sanitizeSpecText(String(row.quality ?? "")),
+    startTime: null,
+    speed: sanitizeSpecText(String(row.speed_per_day ?? "")),
+    refillText: fallbackRefill,
+    linkExample: null,
+    description: fallbackDesc.slice(0, 2000),
+    source: "catalog",
+  };
+}
+
 export async function queryMemberPediaMonitor(
   db: DatabaseAccess,
   options?: {
@@ -143,9 +295,12 @@ export async function queryMemberPediaMonitor(
     return {
       ok: true,
       summary: { activeServices: 0, healthyServices: 0, newServices30d: 0, autoProtectedPaused: 0 },
+      liveTelemetry: { completed24h: 0, activeQueue: 0, avgCompletionMinutes7d: null, successRate7d: null },
       platforms: [],
       recommended: [],
       recentServices: [],
+      pausedServices: [],
+      serviceUpdates: [],
     };
   }
 
@@ -196,7 +351,15 @@ export async function queryMemberPediaMonitor(
       JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
       LEFT JOIN pedia_service_stats st ON st.supplier=s.supplier AND st.service_id=s.service_id`;
 
-  const [summaryRow, platformRows, recommendedRows, recentRows] = await Promise.all([
+  const [
+    summaryRow,
+    telemetryRow,
+    platformRows,
+    recommendedRows,
+    recentRows,
+    pausedRows,
+    updateRows,
+  ] = await Promise.all([
     db.queryFirst(
       `SELECT
          (SELECT COUNT(*)
@@ -225,6 +388,18 @@ export async function queryMemberPediaMonitor(
       PEDIA_SALE_PROVIDER,
       PEDIA_SALE_PROVIDER,
     ),
+    db
+      .queryFirst(
+        `SELECT
+           COUNT(CASE WHEN status='completed' AND datetime(COALESCE(completed_at, updated_at)) >= datetime('now','-1 day') THEN 1 END) AS completed_24h,
+           COUNT(CASE WHEN status IN ('queued','submitting','submitted','in_progress') THEN 1 END) AS active_queue,
+           AVG(CASE WHEN status='completed' AND completed_at IS NOT NULL AND datetime(created_at) >= datetime('now','-7 days')
+                    THEN (julianday(completed_at) - julianday(created_at)) * 1440.0 END) AS avg_mins_7d,
+           COUNT(CASE WHEN status IN ('completed','partial','canceled','cancelled','refunded','failed') AND datetime(created_at) >= datetime('now','-7 days') THEN 1 END) AS terminal_7d,
+           COUNT(CASE WHEN status='completed' AND datetime(created_at) >= datetime('now','-7 days') THEN 1 END) AS completed_7d
+          FROM pedia_order_items`,
+      )
+      .catch(() => null),
     db.queryAll(
       `SELECT p.platform, COUNT(*) AS count
          FROM pedia_tiers t
@@ -251,6 +426,29 @@ export async function queryMemberPediaMonitor(
       ...params,
       recentLimit,
     ),
+    db
+      .queryAll(
+        `SELECT t.id AS tier_id, t.public_name, t.label_note, t.auto_disabled_reason, t.updated_at,
+                p.slug AS product_slug, p.platform, p.name AS product_name
+           FROM pedia_tiers t
+           JOIN pedia_products p ON p.id=t.product_id
+          WHERE t.supplier=? AND t.is_active=0 AND t.auto_disabled_reason IN ('health_degraded','service_missing')
+          ORDER BY t.updated_at DESC, t.id DESC
+          LIMIT 15`,
+        PEDIA_SALE_PROVIDER,
+      )
+      .catch(() => []),
+    db
+      .queryAll(
+        `SELECT id, tier_id, product_slug, platform, service_name, change_type,
+                old_price_per_1k, new_price_per_1k, detail_note, created_at
+           FROM pedia_service_updates
+           ${platformFilter && /^[a-z0-9_-]{1,32}$/.test(platformFilter) ? "WHERE platform=?" : ""}
+          ORDER BY id DESC
+          LIMIT 40`,
+        ...(platformFilter && /^[a-z0-9_-]{1,32}$/.test(platformFilter) ? [platformFilter] : []),
+      )
+      .catch(() => []),
   ]);
 
   const recommended = recommendedRows
@@ -259,6 +457,65 @@ export async function queryMemberPediaMonitor(
   const recentServices = recentRows
     .map((r) => mapMonitorRow(r, pediaEffectiveMinOrderRp(r)))
     .filter((item): item is MemberPediaMonitorItem => item !== null);
+  const pausedServices: MemberPediaPausedServiceItem[] = pausedRows.map((row) => {
+    const plat = String(row.platform ?? "").toLowerCase();
+    return {
+      tierId: Number(row.tier_id ?? 0),
+      productSlug: String(row.product_slug ?? ""),
+      platform: plat,
+      platformLabel:
+        pediaPlatform(plat)?.label ??
+        (PEDIA_PLATFORM_LABEL as Record<string, string>)[plat] ??
+        plat,
+      serviceName: whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")).slice(0, 180),
+      reasonLabel: pauseReasonLabel(row.auto_disabled_reason),
+      updatedAt: String(row.updated_at ?? ""),
+    };
+  });
+
+  let serviceUpdates = updateRows
+    .map(mapServiceUpdateRow)
+    .filter((item): item is MemberPediaServiceUpdateItem => item !== null);
+  if (serviceUpdates.length === 0) {
+    const synthetic: MemberPediaServiceUpdateItem[] = [];
+    for (const svc of recentServices.slice(0, 10)) {
+      synthetic.push({
+        id: -svc.tierId,
+        tierId: svc.tierId,
+        productSlug: svc.productSlug,
+        platform: svc.platform,
+        platformLabel: svc.platformLabel,
+        serviceName: svc.serviceName,
+        changeType: "service_added",
+        oldPricePer1k: null,
+        newPricePer1k: svc.pricePer1k,
+        detailNote: svc.isRecent ? "Layanan terbaru di katalog aktif" : "Layanan aktif terpantau",
+        createdAt: "",
+        orderUrl: svc.orderUrl,
+      });
+    }
+    for (const paused of pausedServices.slice(0, 5)) {
+      synthetic.push({
+        id: -(1000000 + paused.tierId),
+        tierId: paused.tierId,
+        productSlug: paused.productSlug,
+        platform: paused.platform,
+        platformLabel: paused.platformLabel,
+        serviceName: paused.serviceName,
+        changeType: "service_disabled",
+        oldPricePer1k: null,
+        newPricePer1k: null,
+        detailNote: paused.reasonLabel,
+        createdAt: paused.updatedAt,
+        orderUrl: `/pedia/o/${encodeURIComponent(paused.productSlug)}`,
+      });
+    }
+    serviceUpdates = synthetic;
+  }
+
+  const terminal7d = Number(telemetryRow?.terminal_7d ?? 0) || 0;
+  const completed7d = Number(telemetryRow?.completed_7d ?? 0) || 0;
+  const rawAvg = telemetryRow?.avg_mins_7d != null ? Number(telemetryRow.avg_mins_7d) : null;
 
   return {
     ok: true,
@@ -267,6 +524,15 @@ export async function queryMemberPediaMonitor(
       healthyServices: Number(summaryRow?.healthy_services ?? 0),
       newServices30d: Number(summaryRow?.new_services_30d ?? 0),
       autoProtectedPaused: Number(summaryRow?.auto_protected_paused ?? 0),
+    },
+    liveTelemetry: {
+      completed24h: Number(telemetryRow?.completed_24h ?? 0) || 0,
+      activeQueue: Number(telemetryRow?.active_queue ?? 0) || 0,
+      avgCompletionMinutes7d:
+        rawAvg !== null && Number.isFinite(rawAvg) && rawAvg >= 0
+          ? Math.max(1, Math.round(rawAvg))
+          : null,
+      successRate7d: terminal7d > 0 ? Math.round((completed7d / terminal7d) * 1000) / 10 : null,
     },
     platforms: platformRows.map((row) => {
       const id = String(row.platform ?? "");
@@ -281,5 +547,7 @@ export async function queryMemberPediaMonitor(
     }),
     recommended,
     recentServices,
+    pausedServices,
+    serviceUpdates,
   };
 }

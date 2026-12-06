@@ -1,9 +1,10 @@
 import type { DatabaseAccess } from "@/lib/db-access";
 import type { Locale } from "@/lib/i18n/locale";
 import { pick } from "@/lib/pedia/api-locale";
-import { isPediaOrderOwnedByBuyer } from "@/lib/pedia/cancel-action";
+import { executePediaOrderCancel, isPediaOrderOwnedByBuyer } from "@/lib/pedia/cancel-action";
 import { notifyPediaNeedsCheck } from "@/lib/pedia/notify";
 import { callPediaProxy } from "@/lib/pedia/proxy";
+import { executePediaRefill } from "@/lib/pedia/refill-action";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { escapeHtml } from "@/lib/telegram/messages/format";
 
@@ -336,12 +337,32 @@ export async function createMemberPediaTicket(
     };
   }
 
-  let finalStatus: "forwarded" | "waiting_admin" = "waiting_admin";
+  let finalStatus: "forwarded" | "waiting_admin" | "answered" = "waiting_admin";
   let forwardStatus: "forwarded" | "fallback_admin" | "not_applicable" = "not_applicable";
   let supplierTicketRef: string | null = null;
+  let autoReplyText: string | null = null;
+
+  // Attempt instant API automation when a ticket asks for refill or cancellation on an eligible order.
+  if (orderCode && category === "refill") {
+    const refillRes = await executePediaRefill(db, orderCode, locale).catch(() => null);
+    if (refillRes?.ok) {
+      finalStatus = "answered";
+      forwardStatus = "forwarded";
+      supplierTicketRef = `auto_${refillRes.mode}_refill`;
+      autoReplyText = refillRes.message;
+    }
+  } else if (orderCode && category === "cancel") {
+    const cancelRes = await executePediaOrderCancel(db, orderCode, locale, { actor: "member" }).catch(() => null);
+    if (cancelRes?.ok) {
+      finalStatus = "answered";
+      forwardStatus = "forwarded";
+      supplierTicketRef = `auto_${cancelRes.mode}_cancel`;
+      autoReplyText = cancelRes.message;
+    }
+  }
 
   const supplierOrderId = orderRow?.supplier_order_id ? String(orderRow.supplier_order_id).trim() : "";
-  if (orderRow?.supplier === "indosmm" && supplierOrderId) {
+  if (!autoReplyText && orderRow?.supplier === "indosmm" && supplierOrderId) {
     try {
       const proxyRes = await callPediaProxy<{ accepted?: boolean; ok?: boolean; ticket_id?: string | number }>(
         "indosmm",
@@ -375,11 +396,18 @@ export async function createMemberPediaTicket(
   await db
     .execRun(
       `UPDATE pedia_tickets
-          SET status = ?, forward_status = ?, supplier_ticket_ref = ?, updated_at = datetime('now')
+          SET status = ?, forward_status = ?, supplier_ticket_ref = ?,
+              admin_reply = COALESCE(?, admin_reply),
+              replied_by = CASE WHEN ? IS NOT NULL THEN 'AXVARA Auto' ELSE replied_by END,
+              replied_at = CASE WHEN ? IS NOT NULL THEN datetime('now') ELSE replied_at END,
+              updated_at = datetime('now')
         WHERE ticket_code = ?`,
       finalStatus,
       forwardStatus,
       supplierTicketRef,
+      autoReplyText,
+      autoReplyText,
+      autoReplyText,
       ticketCode,
     )
     .catch(() => undefined);
@@ -412,17 +440,19 @@ export async function createMemberPediaTicket(
           category,
           subject: whiteLabel(subject),
           message: whiteLabel(message),
-          status: "diproses",
-          adminReply: null,
-          repliedAt: null,
+          status: finalStatus === "answered" ? "dijawab" : "diproses",
+          adminReply: autoReplyText,
+          repliedAt: autoReplyText ? new Date().toISOString() : null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },
-    message: pick(
-      locale,
-      `Tiket ${ticketCode} diterima dan sedang diproses.`,
-      `Ticket ${ticketCode} received and is being processed.`,
-    ),
+    message:
+      autoReplyText ??
+      pick(
+        locale,
+        `Tiket ${ticketCode} diterima dan sedang diproses.`,
+        `Ticket ${ticketCode} received and is being processed.`,
+      ),
   };
 }
 

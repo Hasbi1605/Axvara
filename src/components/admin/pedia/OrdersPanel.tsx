@@ -196,10 +196,12 @@ export function OrdersPanel({ panel }: { panel: PanelState<{ rows: Row[]; ticket
                 <Textarea name="reply" required minLength={2} maxLength={1500} rows={2} placeholder="Tulis jawaban atau tindak lanjut untuk member…" />
               </Field>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-admin-muted">
-                  <input type="checkbox" name="close" value="1" defaultChecked className="rounded border-admin-border" />
-                  Tutup tiket sekalian
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <Checkbox id={`close-ticket-${t.ticket_code}`} name="close" value="1" defaultChecked />
+                  <Label htmlFor={`close-ticket-${t.ticket_code}`} className="text-xs font-normal text-admin-muted">
+                    Tutup tiket sekalian
+                  </Label>
+                </div>
                 <div className="ml-auto flex flex-wrap gap-2">
                   {t.forward_status === "fallback_admin" && t.supplier_order_id && (
                     <Button

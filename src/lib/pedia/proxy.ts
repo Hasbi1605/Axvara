@@ -9,7 +9,7 @@ import { fetchWithTimeout } from "@/lib/fetch-timeout";
 export const PEDIA_PROXY_TIMEOUT_MS = 20_000;
 export const PEDIA_PROVIDERS = ["indosmm"] as const;
 export type PediaProvider = typeof PEDIA_PROVIDERS[number];
-export type PediaAction = "services" | "add" | "status" | "refill" | "refill_status" | "cancel" | "balance" | "ticket_create";
+export type PediaAction = "services" | "add" | "status" | "refill" | "refill_status" | "cancel" | "balance" | "ticket_create" | "service_description";
 export function isPediaProvider(value: unknown): value is PediaProvider {
   return value === "indosmm";
 }
@@ -47,7 +47,7 @@ export async function callPediaProxy<T = unknown>(
   idempotencyKey?: string,
 ): Promise<PediaProxyResult<T>> {
   if (!isPediaProvider(provider)) return { ok: false, kind: "invalid_provider" };
-  if (!["services", "add", "status", "refill", "refill_status", "cancel", "balance", "ticket_create"].includes(action)) return { ok: false, kind: "invalid_action" };
+  if (!["services", "add", "status", "refill", "refill_status", "cancel", "balance", "ticket_create", "service_description"].includes(action)) return { ok: false, kind: "invalid_action" };
   if (!isPediaProxyConfigured()) return { ok: false, kind: "not_configured" };
   const headers: Record<string, string> = {
     "content-type": "application/json", "x-proxy-token": proxyToken(),

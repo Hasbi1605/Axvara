@@ -16,6 +16,7 @@ import {
 import { computePediaPrice } from "@/lib/pedia/pricing";
 import { isPediaPremiumToolCandidate, PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { isDegradedPediaStat } from "@/lib/pedia/service-stats";
+import { recordPediaServiceUpdates, type PediaServiceUpdateInput } from "@/lib/pedia/service-updates";
 import { whiteLabel } from "@/lib/pedia/terms";
 
 export const PEDIA_AUTO_MARKUP_PCT = 45;
@@ -586,7 +587,52 @@ export async function materializeIndoSmmAutoCatalog(
   }
 
   const minOrderRp = pediaEffectiveMinOrderRp({ managed: "auto" });
+  const batchSvcIds = serviceRows
+    .map((r) => Number(r.service_id))
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  const prevTierBySvc = new Map<
+    number,
+    {
+      id: number;
+      rateSnapshot: number;
+      isActive: number;
+      autoDisabledReason: string | null;
+      publicName: string;
+      productSlug: string;
+      platform: string;
+    }
+  >();
+  if (batchSvcIds.length > 0 && db.canSpend(1)) {
+    const placeholders = batchSvcIds.map(() => "?").join(",");
+    const prevRows = await db
+      .queryAll(
+        `SELECT t.id, t.supplier_service_id, t.rate_snapshot, t.is_active, t.auto_disabled_reason,
+                t.public_name, p.slug AS product_slug, p.platform
+           FROM pedia_tiers t
+           JOIN pedia_products p ON p.id=t.product_id
+          WHERE t.supplier=? AND t.managed='auto' AND t.supplier_service_id IN (${placeholders})`,
+        PEDIA_SALE_PROVIDER,
+        ...batchSvcIds,
+      )
+      .catch(() => []);
+    for (const pr of prevRows) {
+      const sid = Number(pr.supplier_service_id ?? 0);
+      if (sid > 0 && !prevTierBySvc.has(sid)) {
+        prevTierBySvc.set(sid, {
+          id: Number(pr.id ?? 0),
+          rateSnapshot: Number(pr.rate_snapshot ?? 0),
+          isActive: Number(pr.is_active ?? 0),
+          autoDisabledReason: pr.auto_disabled_reason ? String(pr.auto_disabled_reason) : null,
+          publicName: String(pr.public_name ?? ""),
+          productSlug: String(pr.product_slug ?? ""),
+          platform: String(pr.platform ?? ""),
+        });
+      }
+    }
+  }
+
   const touchedProductIds = new Set<number>();
+  const serviceUpdatesBatch: PediaServiceUpdateInput[] = [];
   let processed = 0;
   let eligible = 0;
   let createdOrUpdated = 0;
@@ -626,7 +672,20 @@ export async function materializeIndoSmmAutoCatalog(
           svcId,
         )
         .catch(() => ({ changes: 0 }));
-      if (Number(resDis?.changes ?? 0) > 0) disabled++;
+      if (Number(resDis?.changes ?? 0) > 0) {
+        disabled++;
+        const prev = prevTierBySvc.get(svcId);
+        if (prev && serviceUpdatesBatch.length < 25) {
+          serviceUpdatesBatch.push({
+            tierId: prev.id,
+            productSlug: prev.productSlug,
+            platform: prev.platform,
+            serviceName: prev.publicName,
+            changeType: "service_disabled",
+            detailNote: "Layanan tidak lagi tersedia",
+          });
+        }
+      }
       continue;
     }
 
@@ -780,6 +839,73 @@ export async function materializeIndoSmmAutoCatalog(
     );
     createdOrUpdated++;
     touchedProductIds.add(prod.id);
+
+    if (serviceUpdatesBatch.length < 25) {
+      const newPricePer1k = computePediaPrice({
+        supplierRatePer1k: mirror.rate_idr_per_1k,
+        quantity: 1000,
+        markupPct: PEDIA_AUTO_MARKUP_PCT,
+        minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
+        minOrderRp,
+      });
+      const prev = prevTierBySvc.get(svcId);
+      const nextActive = prev?.autoDisabledReason === "manual" ? 0 : degraded ? 0 : 1;
+      if (!prev) {
+        if (!degraded) {
+          serviceUpdatesBatch.push({
+            productSlug: cls.productSlug,
+            platform: cls.platform,
+            serviceName: cls.publicName,
+            changeType: "service_added",
+            newPricePer1k,
+            detailNote: "Layanan baru tersedia otomatis",
+          });
+        }
+      } else if (prev.isActive === 1 && nextActive === 0) {
+        serviceUpdatesBatch.push({
+          tierId: prev.id,
+          productSlug: cls.productSlug,
+          platform: cls.platform,
+          serviceName: cls.publicName,
+          changeType: "service_disabled",
+          newPricePer1k,
+          detailNote: "Dijeda sementara oleh proteksi kualitas",
+        });
+      } else if (prev.isActive === 0 && nextActive === 1) {
+        serviceUpdatesBatch.push({
+          tierId: prev.id,
+          productSlug: cls.productSlug,
+          platform: cls.platform,
+          serviceName: cls.publicName,
+          changeType: "service_reenabled",
+          newPricePer1k,
+          detailNote: "Layanan kembali stabil dan aktif",
+        });
+      } else if (nextActive === 1 && prev.rateSnapshot > 0) {
+        const oldPricePer1k = computePediaPrice({
+          supplierRatePer1k: prev.rateSnapshot,
+          quantity: 1000,
+          markupPct: PEDIA_AUTO_MARKUP_PCT,
+          minProfitRp: PEDIA_AUTO_MIN_PROFIT_RP,
+          minOrderRp,
+        });
+        if (Math.abs(newPricePer1k - oldPricePer1k) >= 100) {
+          serviceUpdatesBatch.push({
+            tierId: prev.id,
+            productSlug: cls.productSlug,
+            platform: cls.platform,
+            serviceName: cls.publicName,
+            changeType: newPricePer1k < oldPricePer1k ? "price_down" : "price_up",
+            oldPricePer1k,
+            newPricePer1k,
+          });
+        }
+      }
+    }
+  }
+
+  if (serviceUpdatesBatch.length > 0) {
+    await recordPediaServiceUpdates(db, serviceUpdatesBatch);
   }
 
   for (const prodId of touchedProductIds) {

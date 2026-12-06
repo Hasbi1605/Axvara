@@ -8,6 +8,7 @@ import {
   Package,
   Plus,
   ShieldCheck,
+  Sparkles,
   UserRound,
   Wallet,
 } from "lucide-react";
@@ -118,6 +119,22 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
       ? "/masuk"
       : `/masuk?redirect_url=${encodeURIComponent(returnTarget)}`;
 
+  if (session.status === "loading") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        data-account-nav-loading
+        aria-label={en ? "Loading account session" : "Memuat sesi akun"}
+        className="flex h-11 w-11 md:h-10 md:w-[104px] shrink-0 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-1.5 md:pl-1.5 md:pr-3"
+      >
+        <span className="h-8 w-8 md:h-7 md:w-7 shrink-0 animate-pulse rounded-full bg-white/15 ring-1 ring-white/15" aria-hidden />
+        <span className="hidden md:block h-3 w-12 animate-pulse rounded-full bg-white/15" aria-hidden />
+      </div>
+    );
+  }
+
   if (session.status !== "member") {
     return (
       <PortalLink
@@ -133,11 +150,19 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   }
 
   const balanceText = formatHeaderBalance(session.shopping, lang);
+  const onPediaSubdomain =
+    mounted &&
+    typeof window !== "undefined" &&
+    window.location.hostname.toLowerCase().startsWith("pedia.");
+  const onPediaPath = pathname === "/pedia" || pathname.startsWith("/pedia/");
+  const pediaHubHref = onPediaSubdomain ? "/monitoring" : onPediaPath ? "/pedia/monitoring" : "/akun/pedia-hub";
+  const pediaHubCrossHost = onPediaSubdomain || onPediaPath ? false : crossHost;
   const menuItems = [
-    { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard },
-    { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package },
-    { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet },
-    { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck },
+    { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard, cross: crossHost },
+    { href: pediaHubHref, label: en ? "Pedia AI & Monitoring" : "Pedia AI & Monitoring", icon: Sparkles, cross: pediaHubCrossHost },
+    { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package, cross: crossHost },
+    { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet, cross: crossHost },
+    { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck, cross: crossHost },
   ];
 
   return (
@@ -156,10 +181,14 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
           {session.user.avatarUrl && !avatarFailed ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              ref={(el) => {
+                if (el && el.complete && el.naturalWidth === 0) setAvatarFailed(true);
+              }}
               src={session.user.avatarUrl}
               alt=""
               width={32}
               height={32}
+              referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
               draggable={false}
               onError={() => setAvatarFailed(true)}
@@ -220,7 +249,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
                 <PortalLink
                   key={item.href}
                   href={item.href}
-                  crossHost={crossHost}
+                  crossHost={item.cross}
                   role="menuitem"
                   onClick={() => setOpen(false)}
                   className={`flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-white/80 transition hover:bg-white/[0.07] hover:text-white ${FOCUS}`}

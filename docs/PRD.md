@@ -1,6 +1,6 @@
 # PRD — AXVARA
 
-## Tata Kelola Member Penuh, Auto-Katalog Pedia & Custom MCP Member — 6 Desember 2026 (lokal → rilis via CI)
+## Tata Kelola Member Penuh, Auto-Katalog Pedia & Menu Member AI/Monitoring — 6 Desember 2026 (lokal → rilis via CI)
 
 - **Tata Kelola Member & Saldo Admin (`/admin?section=members`):**
   - Admin dapat menambah (`credit`), mengurangi (`debit`), maupun menetapkan nominal akhir (`set`) pada **Saldo Belanja** dan **Saldo Affiliate** member dengan alasan audit (`admin_adjustment`, `refund`, `affiliate_commission`, `bonus`, `penalty_deduction`), catatan bebas `note` yang tampil ke member di `/akun/saldo`, serta notifikasi Telegram/Email opsional.
@@ -12,9 +12,9 @@
 - **Pembatalan, Refill 1-Klik & Auto-Refund Saldo Member:**
   - Member yang login dapat melakukan **Cancel 1-klik** di `/akun/pesanan` atau detail `/pedia/pesanan/[code]` (pesanan `pending`, pesanan lunas `queued` sebelum terkirim dengan auto-refund instan ke Saldo Belanja, serta pesanan `submitted`/`in_progress` berdukungan cancel API dengan sinkronisasi poll → auto-refund Saldo Belanja) dan **Refill 1-klik** tanpa memasukkan ulang kontak.
   - Menautkan pesanan tamu yang berstatus terminal gagal/dibatalkan/partial (`POST /api/account/orders/claim`) turut memicu auto-refund Saldo Belanja bila belum pernah direfund.
-- **Pedia Hub Member, Tiket Bantuan Hybrid & Custom MCP Khusus Member (`/akun/pedia-hub` & `/mcp`):**
-  - Halaman **Pedia Hub & AI** (`/akun/pedia-hub`) hanya dapat diakses member login dan memuat **Rekomendasi Terbaik AI**, **Layanan Terbaru (30 hari)**, **Monitoring Kesehatan 7 Hari**, **Tiket Bantuan** (diteruskan otomatis via VPS `/indosmm/ticket_create` dengan fallback mulus ke antrean admin AXVARA saat sesi proxy tak tersedia), dan **Custom MCP**.
-  - Endpoint `POST /mcp` menerima Personal Token **`axv_mcp_...`** (maks 5 token aktif per member aktif, dicatat hash SHA-256 di `buyer_mcp_tokens`) untuk mengakses 8 tool white-label Pedia & Saldo tanpa membocorkan data supplier maupun tool editorial/admin, serta menolak tamu non-login (`401`) dan member yang ditangguhkan/diblokir (`403`).
+- **Menu Member AXVARA Pedia, Monitoring Live, AI Picks & Tiket Otomatis (`/pedia/monitoring` & `/akun/pedia-hub`):**
+  - Halaman **AI & Monitoring** langsung di AXVARA Pedia (`/pedia/monitoring`, ditautkan dari navbar & beranda Pedia) serta **Pedia Hub & AI** (`/akun/pedia-hub`) hanya dapat diakses oleh member login; pengunjung tamu non-login melihat gerbang informasi eksplisit (*"Login untuk melihat Rekomendasi Layanan by AI, Monitoring Layanan Live, Update Layanan, Refill & Cancel Otomatis, dan Tiket Bantuan"*) dengan tombol masuk kembali otomatis ke halaman Pedia.
+  - Member login mengakses 4 tab terintegrasi: **Rekomendasi AI**, **Monitoring Live** (telemetri penyelesaian 24 jam/7 hari, cek spek teknis live white-label per layanan via VPS bridge, dan daftar layanan yang dijeda proteksi kualitas), **Update Layanan** (layanan baru, kenaikan/penurunan harga jual, jeda/pemulihan otomatis), serta **Refill/Cancel Otomatis & Tiket Bantuan** (termasuk eksekusi API refill/cancel otomatis saat membuat tiket bila memenuhi syarat, diteruskan ke VPS bridge atau antrean admin AXVARA tanpa membocorkan identitas supplier). Token MCP member eksternal telah dicabut atas instruksi owner.
 
 ## Akun Member, Wallet Lintas Kanal & Audit Penuh — 4 Desember 2026 (lokal, belum dirilis)
 

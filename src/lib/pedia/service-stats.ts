@@ -9,6 +9,9 @@
 // dari snapshot Daftar Layanan (migrasi 0085) dan tidak ditimpa di sini.
 import type { createDatabaseAccess } from "@/lib/db-access";
 import { fetchWithTimeout } from "@/lib/fetch-timeout";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
+import { computePediaPrice } from "@/lib/pedia/pricing";
+import { recordPediaServiceUpdates, type PediaServiceUpdateInput } from "@/lib/pedia/service-updates";
 
 type Db = ReturnType<typeof createDatabaseAccess>;
 export const PEDIA_STATS_URL = "https://ai.indosmm.web.id/api/analysis?period=168&minOrders=3";
@@ -99,6 +102,46 @@ export async function refreshPediaServiceStats(db: Db, fetcher: typeof fetchWith
 export async function reconcilePediaAutoTierHealth(
   db: Db,
 ): Promise<{ paused: number; reactivated: number; productsSynced: number }> {
+  const toPauseRows = db.canSpend(4)
+    ? await db
+        .queryAll(
+          `SELECT t.id, t.public_name, t.label_note, t.markup_pct, t.min_profit_rp, t.managed,
+                  p.slug, p.platform, p.name AS product_name, s.rate_idr_per_1k
+             FROM pedia_tiers t
+             JOIN pedia_products p ON p.id=t.product_id
+             LEFT JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
+            WHERE t.supplier='indosmm' AND t.is_active=1
+              AND EXISTS (
+                SELECT 1 FROM pedia_service_stats st
+                 WHERE st.supplier=t.supplier AND st.service_id=t.supplier_service_id
+                   AND st.orders_7d>=3
+                   AND (COALESCE(st.cancel_rate, 0)>=40 OR (st.ai_score IS NOT NULL AND st.ai_score<55))
+              )
+            LIMIT 25`,
+        )
+        .catch(() => [])
+    : [];
+  const toReactivateRows = db.canSpend(4)
+    ? await db
+        .queryAll(
+          `SELECT t.id, t.public_name, t.label_note, t.markup_pct, t.min_profit_rp, t.managed,
+                  p.slug, p.platform, p.name AS product_name, s.rate_idr_per_1k
+             FROM pedia_tiers t
+             JOIN pedia_products p ON p.id=t.product_id
+             JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
+            WHERE t.supplier='indosmm' AND t.is_active=0 AND t.auto_disabled_reason='health_degraded'
+              AND s.present=1 AND s.rate_idr_per_1k>0
+              AND NOT EXISTS (
+                SELECT 1 FROM pedia_service_stats st
+                 WHERE st.supplier=t.supplier AND st.service_id=t.supplier_service_id
+                   AND st.orders_7d>=3
+                   AND (COALESCE(st.cancel_rate, 0)>=25 OR (st.ai_score IS NOT NULL AND st.ai_score<65))
+              )
+            LIMIT 25`,
+        )
+        .catch(() => [])
+    : [];
+
   const pausedRes = await db.execRun(
     `UPDATE pedia_tiers
         SET is_active=0, auto_disabled_reason='health_degraded', updated_at=datetime('now')
@@ -142,6 +185,49 @@ export async function reconcilePediaAutoTierHealth(
   const paused = Number(pausedRes.changes ?? 0);
   const reactivated = Number(reactivatedRes.changes ?? 0);
   const productsSynced = Number(prodOnRes.changes ?? 0) + Number(prodOffRes.changes ?? 0);
+  const updates: PediaServiceUpdateInput[] = [];
+  const toPrice = (row: Record<string, unknown>) => {
+    const r = Number(row.rate_idr_per_1k ?? 0);
+    if (!Number.isFinite(r) || r <= 0) return null;
+    return computePediaPrice({
+      supplierRatePer1k: r,
+      quantity: 1000,
+      markupPct: Number(row.markup_pct ?? 0) || 0,
+      minProfitRp: Number(row.min_profit_rp ?? 0) || 0,
+      minOrderRp: pediaEffectiveMinOrderRp(row),
+    });
+  };
+  if (paused > 0) {
+    for (const row of toPauseRows) {
+      if (updates.length >= 25) break;
+      updates.push({
+        tierId: Number(row.id),
+        productSlug: String(row.slug ?? ""),
+        platform: String(row.platform ?? ""),
+        serviceName: String(row.public_name ?? row.label_note ?? row.product_name ?? ""),
+        changeType: "service_disabled",
+        newPricePer1k: toPrice(row),
+        detailNote: "Dijeda sementara karena performa 7 hari menurun",
+      });
+    }
+  }
+  if (reactivated > 0) {
+    for (const row of toReactivateRows) {
+      if (updates.length >= 25) break;
+      updates.push({
+        tierId: Number(row.id),
+        productSlug: String(row.slug ?? ""),
+        platform: String(row.platform ?? ""),
+        serviceName: String(row.public_name ?? row.label_note ?? row.product_name ?? ""),
+        changeType: "service_reenabled",
+        newPricePer1k: toPrice(row),
+        detailNote: "Kembali aktif setelah performa 7 hari pulih",
+      });
+    }
+  }
+  if (updates.length > 0) {
+    await recordPediaServiceUpdates(db, updates);
+  }
   if (paused > 0 || reactivated > 0 || productsSynced > 0) {
     const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
     await bumpCatalogRevision("pedia", db);

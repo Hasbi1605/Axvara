@@ -1,5 +1,4 @@
--- Migrasi 0188: Tiket bantuan Pedia otomatis hybrid (supplier proxy + fallback admin)
--- dan Personal Token MCP khusus member aktif (`buyer_mcp_tokens`).
+-- Migrasi 0188: Tiket bantuan Pedia otomatis hybrid & log update layanan AXVARA Pedia.
 
 CREATE TABLE IF NOT EXISTS pedia_tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,14 +21,17 @@ CREATE INDEX IF NOT EXISTS idx_pedia_tickets_buyer ON pedia_tickets(buyer_user_i
 CREATE INDEX IF NOT EXISTS idx_pedia_tickets_status ON pedia_tickets(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pedia_tickets_order ON pedia_tickets(order_code);
 
-CREATE TABLE IF NOT EXISTS buyer_mcp_tokens (
+CREATE TABLE IF NOT EXISTS pedia_service_updates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  buyer_user_id TEXT NOT NULL REFERENCES buyer_users(id),
-  name TEXT NOT NULL,
-  token_prefix TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
-  last_used_at TEXT DEFAULT NULL,
-  revoked_at TEXT DEFAULT NULL,
+  tier_id INTEGER REFERENCES pedia_tiers(id) ON DELETE SET NULL,
+  product_slug TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  service_name TEXT NOT NULL,
+  change_type TEXT NOT NULL CHECK (change_type IN ('service_added','price_down','price_up','service_disabled','service_reenabled')),
+  old_price_per_1k INTEGER DEFAULT NULL,
+  new_price_per_1k INTEGER DEFAULT NULL,
+  detail_note TEXT DEFAULT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_buyer_mcp_tokens_buyer ON buyer_mcp_tokens(buyer_user_id, revoked_at, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pedia_service_updates_created
+  ON pedia_service_updates(created_at DESC, id DESC);

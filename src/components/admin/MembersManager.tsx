@@ -539,23 +539,25 @@ export function MembersManager() {
         {statusTabs.map((tab) => {
           const selected = statusFilter === tab.key;
           return (
-            <button
+            <Button
               key={tab.key}
               type="button"
               role="tab"
               aria-selected={selected}
+              variant={selected ? "default" : "outline"}
+              size="sm"
               onClick={() => setStatusFilter(tab.key)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`h-8 gap-1.5 rounded-lg px-2.5 text-xs ${
                 selected
-                  ? "border-admin-primary bg-admin-primary/15 text-admin-fg"
-                  : "border-admin-border bg-admin-card text-admin-muted hover:text-admin-fg"
+                  ? "border border-admin-primary bg-admin-primary/15 text-admin-fg hover:bg-admin-primary/20"
+                  : "text-admin-muted hover:text-admin-fg"
               }`}
             >
               <span>{tab.label}</span>
               <span className="rounded bg-admin-subtle px-1.5 py-0.5 font-mono text-[10px] text-admin-fg">
                 {tab.count}
               </span>
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -676,20 +678,22 @@ export function MembersManager() {
                     ["profile", "Profil"],
                   ] as const
                 ).map(([key, label]) => (
-                  <button
+                  <Button
                     key={key}
                     type="button"
                     role="tab"
                     aria-selected={detailTab === key}
+                    variant={detailTab === key ? "secondary" : "ghost"}
+                    size="sm"
                     onClick={() => setDetailTab(key)}
-                    className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
+                    className={`h-8 rounded-md px-2 text-[11px] font-medium ${
                       detailTab === key
-                        ? "bg-admin-card text-admin-fg shadow-sm"
+                        ? "bg-admin-card text-admin-fg shadow-sm hover:bg-admin-card"
                         : "text-admin-muted hover:text-admin-fg"
                     }`}
                   >
                     {label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 

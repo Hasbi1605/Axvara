@@ -2,27 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, Copy, KeyRound, MessageSquarePlus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2 } from "lucide-react";
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  BellRing,
+  CheckCircle2,
+  Eye,
+  MessageSquarePlus,
+  PauseCircle,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { Badge, Segmented, type BadgeTone } from "@/components/console/ui";
 import { useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { formatRp, formatWibDateTime } from "@/lib/console/orders";
-import type { MemberPediaMonitorItem, MemberPediaMonitorResponse } from "@/lib/buyer-account/routes/pedia-monitor";
-import type { BuyerMcpTokenItem } from "@/lib/pedia/member-mcp";
+import type {
+  MemberPediaMonitorItem,
+  MemberPediaMonitorResponse,
+  MemberPediaServiceSpec,
+  MemberPediaServiceUpdateItem,
+} from "@/lib/buyer-account/routes/pedia-monitor";
 import type { MemberPediaTicketItem, PediaTicketCategory } from "@/lib/pedia/tickets";
 
-type HubTab = "recommended" | "recent" | "tickets" | "mcp";
-
-const MCP_TOOLS_SUMMARY = [
-  { name: "pedia_service_monitor", descId: "Pantau katalog & metrik kesehatan 7 hari + harga real-time.", descEn: "Monitor catalog, 7-day health metrics & live prices." },
-  { name: "pedia_ai_recommendations", descId: "Ambil daftar layanan terbaik berdasarkan skor AI & rilis terbaru.", descEn: "Fetch AI-ranked services and newly released items." },
-  { name: "pedia_list_my_orders", descId: "Lihat pesanan Pedia aktif, progres, serta status refill/cancel.", descEn: "List owned Pedia orders, progress & refill/cancel status." },
-  { name: "pedia_refill_order", descId: "Ajukan refill 1-klik untuk pesanan bergaransi.", descEn: "Trigger 1-click refill for eligible guaranteed orders." },
-  { name: "pedia_cancel_order", descId: "Batalkan pesanan antrean/dukungan cancel & auto-refund saldo.", descEn: "Cancel eligible orders and auto-refund to Shopping Balance." },
-  { name: "pedia_create_ticket", descId: "Kirim tiket bantuan refill, pembatalan, percepatan, atau lainnya.", descEn: "Create support tickets for refill, cancel, speed up or general help." },
-  { name: "pedia_list_tickets", descId: "Pantau status dan balasan admin untuk seluruh tiket Anda.", descEn: "View status and replies for your support tickets." },
-  { name: "member_wallet_summary", descId: "Cek Saldo Belanja, Saldo Affiliate, dan riwayat mutasi.", descEn: "Read Shopping/Affiliate balances and ledger history." },
-] as const;
+type HubTab = "recommended" | "live" | "updates" | "tickets";
 
 function healthBadgeMeta(
   health: MemberPediaMonitorItem["health"],
@@ -37,6 +43,24 @@ function healthBadgeMeta(
       return { label: t("Dipantau", "Monitored"), tone: "warning" };
     default:
       return { label: t("Standar", "Standard"), tone: "neutral" };
+  }
+}
+
+function updateBadgeMeta(
+  changeType: MemberPediaServiceUpdateItem["changeType"],
+  t: (id: string, en: string) => string,
+): { label: string; tone: BadgeTone } {
+  switch (changeType) {
+    case "service_added":
+      return { label: t("Layanan baru", "New service"), tone: "success" };
+    case "price_down":
+      return { label: t("Harga turun", "Price drop"), tone: "cyan" };
+    case "price_up":
+      return { label: t("Harga naik", "Price increase"), tone: "warning" };
+    case "service_disabled":
+      return { label: t("Dijeda / nonaktif", "Paused / disabled"), tone: "warning" };
+    case "service_reenabled":
+      return { label: t("Aktif kembali", "Re-enabled"), tone: "success" };
   }
 }
 
@@ -78,6 +102,10 @@ export default function ConsolePediaHubView() {
   const [failed, setFailed] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  const [specBusyId, setSpecBusyId] = useState<number | null>(null);
+  const [specsByTier, setSpecsByTier] = useState<Record<number, MemberPediaServiceSpec>>({});
+  const [specError, setSpecError] = useState<string | null>(null);
+
   const [tickets, setTickets] = useState<MemberPediaTicketItem[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [ticketCat, setTicketCat] = useState<PediaTicketCategory>("refill");
@@ -86,14 +114,6 @@ export default function ConsolePediaHubView() {
   const [ticketMessage, setTicketMessage] = useState("");
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketNotice, setTicketNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-
-  const [mcpTokens, setMcpTokens] = useState<BuyerMcpTokenItem[]>([]);
-  const [mcpLoading, setMcpLoading] = useState(false);
-  const [mcpName, setMcpName] = useState("");
-  const [mcpBusy, setMcpBusy] = useState(false);
-  const [mcpNotice, setMcpNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const loadMonitor = useCallback(async () => {
     abortRef.current?.abort();
@@ -140,21 +160,34 @@ export default function ConsolePediaHubView() {
     }
   }, []);
 
-  const loadMcpTokens = useCallback(async () => {
-    setMcpLoading(true);
+  async function inspectLiveSpec(tierId: number) {
+    if (specsByTier[tierId]) {
+      setSpecsByTier((prev) => {
+        const next = { ...prev };
+        delete next[tierId];
+        return next;
+      });
+      return;
+    }
+    setSpecBusyId(tierId);
+    setSpecError(null);
     try {
-      const res = await fetch("/api/account/mcp-tokens", {
+      const res = await fetch(`/api/account/pedia-monitor?describeTierId=${encodeURIComponent(String(tierId))}`, {
         cache: "no-store",
         credentials: "same-origin",
       });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean; tokens?: BuyerMcpTokenItem[] } | null;
-      if (res.ok && json?.ok && Array.isArray(json.tokens)) {
-        setMcpTokens(json.tokens);
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; spec?: MemberPediaServiceSpec } | null;
+      if (!res.ok || !json?.ok || !json.spec) {
+        setSpecError(t("Detail live belum tersedia untuk layanan ini.", "Live service spec is unavailable right now."));
+        return;
       }
+      setSpecsByTier((prev) => ({ ...prev, [tierId]: json.spec! }));
+    } catch {
+      setSpecError(t("Gagal mengambil spesifikasi live layanan.", "Could not load live service spec."));
     } finally {
-      setMcpLoading(false);
+      setSpecBusyId(null);
     }
-  }, []);
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadMonitor(), query ? 240 : 0);
@@ -166,8 +199,7 @@ export default function ConsolePediaHubView() {
 
   useEffect(() => {
     if (tab === "tickets") void loadTickets();
-    if (tab === "mcp") void loadMcpTokens();
-  }, [tab, loadTickets, loadMcpTokens]);
+  }, [tab, loadTickets]);
 
   async function handleTicketSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -207,69 +239,6 @@ export default function ConsolePediaHubView() {
     }
   }
 
-  async function handleCreateToken(e: React.FormEvent) {
-    e.preventDefault();
-    if (mcpBusy || isSuspended) return;
-    setMcpBusy(true);
-    setMcpNotice(null);
-    setCreatedRawToken(null);
-    try {
-      const res = await fetch("/api/account/mcp-tokens", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "create", name: mcpName.trim() }),
-      });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean; rawToken?: string; message?: string; error?: string } | null;
-      if (!res.ok || !json?.ok || !json.rawToken) {
-        setMcpNotice({ kind: "err", text: json?.error || t("Gagal membuat token MCP.", "Failed to create MCP token.") });
-        return;
-      }
-      setCreatedRawToken(json.rawToken);
-      setMcpName("");
-      setMcpNotice({
-        kind: "ok",
-        text: json.message || t("Token MCP dibuat. Salin sekarang sebelum menutup halaman.", "MCP token created. Copy it now before leaving this page."),
-      });
-      await loadMcpTokens();
-    } catch {
-      setMcpNotice({ kind: "err", text: t("Gagal terhubung ke server.", "Failed to connect to server.") });
-    } finally {
-      setMcpBusy(false);
-    }
-  }
-
-  async function handleRevokeToken(tokenId: number) {
-    if (mcpBusy || isSuspended) return;
-    setMcpBusy(true);
-    setMcpNotice(null);
-    try {
-      const res = await fetch(`/api/account/mcp-tokens?id=${encodeURIComponent(String(tokenId))}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-      if (!res.ok || !json?.ok) {
-        setMcpNotice({ kind: "err", text: json?.error || t("Gagal mencabut token.", "Failed to revoke token.") });
-        return;
-      }
-      setMcpNotice({ kind: "ok", text: t("Token MCP dicabut.", "MCP token revoked.") });
-      await loadMcpTokens();
-    } finally {
-      setMcpBusy(false);
-    }
-  }
-
-  async function copyText(key: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
-    } catch {
-      /* ignore clipboard denial */
-    }
-  }
-
   const items = tab === "recommended" ? data?.recommended ?? [] : data?.recentServices ?? [];
   const summary = data?.summary ?? {
     activeServices: 0,
@@ -277,20 +246,14 @@ export default function ConsolePediaHubView() {
     newServices30d: 0,
     autoProtectedPaused: 0,
   };
-  const mcpConfigSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        "axvara-pedia": {
-          url: "https://axvara.tech/mcp",
-          headers: {
-            Authorization: `Bearer ${createdRawToken ?? "YOUR_AXV_MCP_TOKEN"}`,
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
+  const telemetry = data?.liveTelemetry ?? {
+    completed24h: 0,
+    activeQueue: 0,
+    avgCompletionMinutes7d: null,
+    successRate7d: null,
+  };
+  const updates = data?.serviceUpdates ?? [];
+  const pausedList = data?.pausedServices ?? [];
 
   return (
     <div className="min-w-0 space-y-5">
@@ -301,24 +264,32 @@ export default function ConsolePediaHubView() {
           </h1>
           <p className="mt-1 text-[13px] text-stone-600">
             {t(
-              "Monitoring performa layanan 7 hari real-time, tiket bantuan otomatis, dan Custom MCP khusus member aktif.",
-              "Real-time 7-day service health telemetry, automated support tickets, and member-only Custom MCP.",
+              "Rekomendasi layanan by AI, monitoring live, pembaruan katalog otomatis, dan tiket bantuan khusus member login.",
+              "AI-ranked service picks, live monitoring, automatic service updates, and automated member support tickets.",
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (tab === "tickets") void loadTickets();
-            else if (tab === "mcp") void loadMcpTokens();
-            else void loadMonitor();
-          }}
-          disabled={loading || ticketsLoading || mcpLoading}
-          className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-3.5 text-[13px] font-medium text-stone-800 transition hover:bg-stone-100 disabled:opacity-60"
-        >
-          <RefreshCw size={14} className={loading || ticketsLoading || mcpLoading ? "animate-spin" : ""} aria-hidden />
-          {t("Segarkan data", "Refresh")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/pedia/monitoring"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] border border-stone-200 bg-white px-3.5 text-[13px] font-medium text-stone-800 transition hover:bg-stone-50"
+          >
+            {t("Buka di AXVARA Pedia", "Open in AXVARA Pedia")}
+            <ArrowRight size={13} aria-hidden />
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              if (tab === "tickets") void loadTickets();
+              else void loadMonitor();
+            }}
+            disabled={loading || ticketsLoading}
+            className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-stone-200 bg-stone-50 px-3.5 text-[13px] font-medium text-stone-800 transition hover:bg-stone-100 disabled:opacity-60"
+          >
+            <RefreshCw size={14} className={loading || ticketsLoading ? "animate-spin" : ""} aria-hidden />
+            {t("Segarkan data", "Refresh")}
+          </button>
+        </div>
       </div>
 
       <section aria-label={t("Ringkasan status Pedia", "Pedia status summary")} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -355,13 +326,13 @@ export default function ConsolePediaHubView() {
             value={tab}
             onChange={setTab}
             options={[
-              { value: "recommended", label: t("Rekomendasi Terbaik", "Top Recommended") },
-              { value: "recent", label: t("Layanan Terbaru", "Newest Services") },
+              { value: "recommended", label: t("Rekomendasi AI", "AI Picks") },
+              { value: "live", label: t("Monitoring Live", "Live Monitoring") },
+              { value: "updates", label: t("Update Layanan", "Service Updates") },
               { value: "tickets", label: t("Tiket Bantuan", "Support Tickets") },
-              { value: "mcp", label: t("Custom MCP", "Custom MCP") },
             ]}
           />
-          {(tab === "recommended" || tab === "recent") && (
+          {tab !== "tickets" && (
             <>
               <select
                 aria-label={t("Filter platform", "Filter platform")}
@@ -376,19 +347,58 @@ export default function ConsolePediaHubView() {
                   </option>
                 ))}
               </select>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("Cari followers, views, likes…", "Search followers, views, likes…")}
-                className="ml-auto h-10 w-full rounded-[10px] border border-stone-200 bg-stone-50 px-3 text-[13px] text-stone-900 placeholder:text-stone-500 sm:w-64"
-              />
+              {tab !== "updates" && (
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("Cari followers, views, likes…", "Search followers, views, likes…")}
+                  className="ml-auto h-10 w-full rounded-[10px] border border-stone-200 bg-stone-50 px-3 text-[13px] text-stone-900 placeholder:text-stone-500 sm:w-64"
+                />
+              )}
             </>
           )}
         </div>
 
-        {(tab === "recommended" || tab === "recent") && (
+        {(tab === "recommended" || tab === "live") && (
           <>
+            {tab === "live" && (
+              <div className="grid grid-cols-2 gap-3 border-b border-stone-200 bg-stone-50/70 px-5 py-4 sm:grid-cols-4 sm:px-6">
+                <div>
+                  <p className="text-[11px] font-medium text-stone-500">{t("Selesai 24 jam", "Completed 24h")}</p>
+                  <p className="mt-0.5 text-base font-semibold text-stone-900 tabular-nums">
+                    {telemetry.completed24h.toLocaleString("id-ID")}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-stone-500">{t("Sedang diproses", "Active queue")}</p>
+                  <p className="mt-0.5 text-base font-semibold text-teal-800 tabular-nums">
+                    {telemetry.activeQueue.toLocaleString("id-ID")}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-stone-500">{t("Rata-rata selesai (7h)", "Avg finish (7d)")}</p>
+                  <p className="mt-0.5 text-base font-semibold text-stone-900 tabular-nums">
+                    {telemetry.avgCompletionMinutes7d != null
+                      ? `${telemetry.avgCompletionMinutes7d} ${t("menit", "mins")}`
+                      : "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-stone-500">{t("Tingkat sukses (7h)", "Success rate (7d)")}</p>
+                  <p className="mt-0.5 text-base font-semibold text-emerald-700 tabular-nums">
+                    {telemetry.successRate7d != null ? `${telemetry.successRate7d}%` : "—"}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {specError && (
+              <p role="alert" className="mx-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 sm:mx-6">
+                {specError}
+              </p>
+            )}
+
             {loading && !data ? (
               <div className="px-5 py-12 text-center text-sm text-stone-500" role="status">
                 {t("Memuat pemantauan layanan…", "Loading live service metrics…")}
@@ -413,60 +423,168 @@ export default function ConsolePediaHubView() {
               <div className="divide-y divide-stone-200">
                 {items.map((item) => {
                   const badge = healthBadgeMeta(item.health, t);
+                  const liveSpec = specsByTier[item.tierId];
                   return (
                     <article
                       key={`${tab}-${item.tierId}`}
-                      className="flex flex-col justify-between gap-3 px-5 py-4 transition hover:bg-stone-50 sm:flex-row sm:items-center sm:px-6"
+                      className="space-y-3 px-5 py-4 transition hover:bg-stone-50 sm:px-6"
                     >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge tone={badge.tone} dot>
-                            {badge.label}
-                          </Badge>
-                          <span className="text-xs font-semibold text-teal-800">
-                            {item.platformLabel} · {item.metric}
-                          </span>
-                          {item.isRecommended && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                              <Sparkles size={10} aria-hidden />
-                              {t("Pilihan AI", "AI Pick")}
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={badge.tone} dot>
+                              {badge.label}
+                            </Badge>
+                            <span className="text-xs font-semibold text-teal-800">
+                              {item.platformLabel} · {item.metric}
                             </span>
-                          )}
-                          {item.refillDays > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-medium text-teal-800">
-                              <ShieldCheck size={10} aria-hidden />
-                              Refill {item.refillDays}d
-                            </span>
-                          )}
+                            {item.isRecommended && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                <Sparkles size={10} aria-hidden />
+                                {t("Pilihan AI", "AI Pick")}
+                              </span>
+                            )}
+                            {item.refillDays > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-medium text-teal-800">
+                                <ShieldCheck size={10} aria-hidden />
+                                Refill {item.refillDays}d
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-sm font-semibold text-stone-900">{item.serviceName}</h3>
+                          <p className="text-xs text-stone-500">
+                            {t("Min–Maks", "Min–Max")}: {item.minQty.toLocaleString("id-ID")}–{item.maxQty.toLocaleString("id-ID")}
+                            {item.avgTime ? ` · Avg ${item.avgTime}` : ""}
+                            {item.successRate != null ? ` · ${t("Sukses", "Success")} ${Math.round(item.successRate)}%` : ""}
+                            {item.aiScore != null ? ` · AI ${item.aiScore}/100` : ""}
+                          </p>
                         </div>
-                        <h3 className="text-sm font-semibold text-stone-900">{item.serviceName}</h3>
-                        <p className="text-xs text-stone-500">
-                          {t("Min–Maks", "Min–Max")}: {item.minQty.toLocaleString("id-ID")}–{item.maxQty.toLocaleString("id-ID")}
-                          {item.avgTime ? ` · Avg ${item.avgTime}` : ""}
-                          {item.successRate != null ? ` · ${t("Sukses", "Success")} ${Math.round(item.successRate)}%` : ""}
-                          {item.aiScore != null ? ` · AI ${item.aiScore}/100` : ""}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center justify-between gap-4 sm:flex-col sm:items-end sm:gap-1.5">
-                        <div className="text-left sm:text-right">
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-end sm:gap-1.5">
                           <p className="cx-num text-sm font-bold text-stone-900">
                             {formatRp(item.pricePer1k, locale)} <span className="text-[11px] font-normal text-stone-500">/ 1.000</span>
                           </p>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={specBusyId === item.tierId}
+                              onClick={() => void inspectLiveSpec(item.tierId)}
+                              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 transition hover:bg-stone-100 disabled:opacity-50"
+                            >
+                              <Eye size={13} aria-hidden />
+                              {specBusyId === item.tierId
+                                ? t("Memuat…", "Loading…")
+                                : liveSpec
+                                  ? t("Tutup spek", "Hide spec")
+                                  : t("Cek Spek Live", "Live Spec")}
+                            </button>
+                            <Link
+                              href={item.orderUrl}
+                              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 text-xs font-semibold text-white transition hover:bg-stone-800"
+                            >
+                              {t("Pesan", "Order")}
+                              <ArrowRight size={13} aria-hidden />
+                            </Link>
+                          </div>
                         </div>
-                        <Link
-                          href={item.orderUrl}
-                          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 text-xs font-semibold text-white transition hover:bg-stone-800"
-                        >
-                          {t("Pesan", "Order")}
-                          <ArrowRight size={13} aria-hidden />
-                        </Link>
                       </div>
+                      {liveSpec && (
+                        <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs text-stone-700">
+                          <div className="flex flex-wrap gap-3 font-medium text-stone-900">
+                            {liveSpec.startTime && <span>Start: {liveSpec.startTime}</span>}
+                            {liveSpec.speed && <span>Speed: {liveSpec.speed}</span>}
+                            {liveSpec.quality && <span>Quality: {liveSpec.quality}</span>}
+                            {liveSpec.refillText && <span>Refill: {liveSpec.refillText}</span>}
+                          </div>
+                          {liveSpec.description && (
+                            <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-stone-600">
+                              {liveSpec.description}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </article>
                   );
                 })}
               </div>
             )}
+
+            {tab === "live" && pausedList.length > 0 && (
+              <div className="border-t border-stone-200 bg-amber-50/40 p-5 sm:p-6">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-900">
+                  <PauseCircle size={14} aria-hidden />
+                  {t("Layanan Dijeda Proteksi Kualitas Otomatis", "Services Auto-Paused by Quality Guard")} ({pausedList.length})
+                </h3>
+                <ul className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                  {pausedList.map((ps) => (
+                    <li key={ps.tierId} className="rounded-lg border border-amber-200/80 bg-white px-3 py-2 text-xs">
+                      <p className="font-semibold text-stone-900">{ps.serviceName}</p>
+                      <p className="mt-0.5 text-[11px] text-amber-800">
+                        {ps.platformLabel} · {ps.reasonLabel}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </>
+        )}
+
+        {tab === "updates" && (
+          <div className="divide-y divide-stone-200">
+            {loading && !data ? (
+              <div className="px-5 py-12 text-center text-sm text-stone-500" role="status">
+                {t("Memuat pembaruan layanan…", "Loading service updates…")}
+              </div>
+            ) : updates.length === 0 ? (
+              <div className="px-5 py-12 text-center text-xs text-stone-500">
+                {t("Belum ada log perubahan layanan terbaru.", "No recent service changes recorded yet.")}
+              </div>
+            ) : (
+              updates.map((upd, idx) => {
+                const badge = updateBadgeMeta(upd.changeType, t);
+                return (
+                  <div key={`${upd.id}-${idx}`} className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={badge.tone} dot>
+                          {badge.label}
+                        </Badge>
+                        <span className="text-xs font-semibold text-teal-800">{upd.platformLabel}</span>
+                        {upd.createdAt && (
+                          <span className="text-[11px] text-stone-500">
+                            {formatWibDateTime(upd.createdAt) ?? upd.createdAt}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-stone-900">{upd.serviceName}</p>
+                      {upd.detailNote && <p className="text-xs text-stone-600">{upd.detailNote}</p>}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      {upd.oldPricePer1k != null && upd.newPricePer1k != null ? (
+                        <div className="text-right text-xs">
+                          <span className="text-stone-400 line-through">{formatRp(upd.oldPricePer1k, locale)}</span>{" "}
+                          <span className="inline-flex items-center gap-0.5 font-bold text-stone-900">
+                            {upd.changeType === "price_down" ? <ArrowDownRight size={12} /> : <ArrowUpRight size={12} />}
+                            {formatRp(upd.newPricePer1k, locale)}
+                          </span>
+                        </div>
+                      ) : upd.newPricePer1k != null ? (
+                        <span className="text-xs font-bold text-stone-900">{formatRp(upd.newPricePer1k, locale)} / 1.000</span>
+                      ) : null}
+                      {upd.changeType !== "service_disabled" && (
+                        <Link
+                          href={upd.orderUrl}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-stone-200 px-3 text-xs font-medium text-stone-800 hover:bg-stone-100"
+                        >
+                          {t("Buka", "Open")}
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         )}
 
         {tab === "tickets" && (
@@ -475,12 +593,12 @@ export default function ConsolePediaHubView() {
               <div>
                 <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
                   <MessageSquarePlus size={16} aria-hidden />
-                  {t("Ajukan Tiket Bantuan Pedia", "Submit Pedia Support Ticket")}
+                  {t("Ajukan Tiket Bantuan Pedia Otomatis", "Submit Automated Pedia Support Ticket")}
                 </h2>
                 <p className="mt-1 text-xs text-stone-600">
                   {t(
-                    "Kendala refill, pembatalan, atau percepatan pesanan Pedia diproses otomatis dan diteruskan ke tim kami.",
-                    "Refill, cancellation, or speed-up issues for your Pedia orders are routed automatically to our team.",
+                    "Permintaan Refill atau Cancel diproses otomatis terlebih dahulu; kendala lainnya langsung diteruskan ke sistem layanan & tim AXVARA.",
+                    "Refill and Cancel requests execute automatically when eligible; other issues route seamlessly to support.",
                   )}
                 </p>
               </div>
@@ -577,13 +695,17 @@ export default function ConsolePediaHubView() {
                   disabled={ticketBusy || isSuspended}
                   className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] bg-stone-900 px-4 text-[13px] font-semibold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
+                  <CheckCircle2 size={14} aria-hidden />
                   {ticketBusy ? t("Mengirim…", "Submitting…") : t("Kirim Tiket", "Submit Ticket")}
                 </button>
               </div>
             </form>
 
             <div className="p-5 sm:p-6">
-              <h3 className="mb-3 text-sm font-semibold text-stone-900">{t("Riwayat Tiket Anda", "Your Support Tickets")}</h3>
+              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-stone-900">
+                <Activity size={15} aria-hidden />
+                {t("Riwayat Tiket Anda", "Your Support Tickets")}
+              </h3>
               {ticketsLoading && tickets.length === 0 ? (
                 <p className="py-6 text-center text-xs text-stone-500" role="status">
                   {t("Memuat daftar tiket…", "Loading tickets…")}
@@ -619,8 +741,9 @@ export default function ConsolePediaHubView() {
                         <p className="whitespace-pre-wrap text-stone-600">{tk.message}</p>
                         {tk.adminReply && (
                           <div className="rounded-lg border border-teal-200 bg-teal-50/60 p-3 text-stone-800">
-                            <p className="text-[11px] font-semibold text-teal-900">
-                              {t("Balasan Tim AXVARA", "AXVARA Support Reply")}
+                            <p className="flex items-center gap-1 text-[11px] font-semibold text-teal-900">
+                              <BellRing size={12} aria-hidden />
+                              {t("Respon Sistem / Tim AXVARA", "AXVARA System / Team Response")}
                               {tk.repliedAt ? ` · ${formatWibDateTime(tk.repliedAt) ?? tk.repliedAt}` : ""}
                             </p>
                             <p className="mt-1 whitespace-pre-wrap">{tk.adminReply}</p>
@@ -631,165 +754,6 @@ export default function ConsolePediaHubView() {
                   })}
                 </div>
               )}
-            </div>
-          </div>
-        )}
-
-        {tab === "mcp" && (
-          <div className="divide-y divide-stone-200">
-            <div className="space-y-4 p-5 sm:p-6">
-              <div>
-                <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
-                  <Terminal size={16} aria-hidden />
-                  {t("AXVARA Custom MCP (Khusus Member Login)", "AXVARA Custom MCP (Members Only)")}
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  {t(
-                    "Hubungkan asisten AI (Claude, Cursor, atau client MCP) ke akun AXVARA Anda untuk memantau kesehatan layanan, rekomendasi AI, cek/refill/cancel pesanan, tiket bantuan, dan ringkasan saldo. Akses ditolak untuk tamu non-login.",
-                    "Connect your AI assistant (Claude, Cursor, or any MCP client) to monitor services, check AI picks, refill/cancel orders, open tickets, and view balances. Signed-in active members only.",
-                  )}
-                </p>
-              </div>
-
-              {isSuspended && (
-                <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  {t("Akun ditangguhkan sementara: token MCP tidak dapat dibuat atau digunakan.", "Account suspended: MCP tokens cannot be created or used.")}
-                </p>
-              )}
-
-              {mcpNotice && (
-                <p
-                  role={mcpNotice.kind === "err" ? "alert" : "status"}
-                  className={
-                    mcpNotice.kind === "err"
-                      ? "rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                      : "rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800"
-                  }
-                >
-                  {mcpNotice.text}
-                </p>
-              )}
-
-              {createdRawToken && (
-                <div className="space-y-3 rounded-xl border border-teal-300 bg-teal-50/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-teal-950">
-                      {t("Token Baru Anda (Salin sekarang, tidak ditampilkan ulang)", "Your New Token (Copy now, shown once)")}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void copyText("raw-token", createdRawToken)}
-                      className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-teal-900 px-3 text-xs font-semibold text-white hover:bg-teal-800"
-                    >
-                      {copiedKey === "raw-token" ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-                      {copiedKey === "raw-token" ? t("Tersalin", "Copied") : t("Salin Token", "Copy Token")}
-                    </button>
-                  </div>
-                  <code className="block break-all rounded-lg border border-teal-200 bg-white px-3 py-2 font-mono text-xs text-stone-900">
-                    {createdRawToken}
-                  </code>
-                </div>
-              )}
-
-              <form onSubmit={(e) => void handleCreateToken(e)} className="flex flex-wrap items-end gap-2">
-                <label className="min-w-[220px] flex-1 space-y-1 text-xs font-medium text-stone-700">
-                  <span>{t("Nama Token Koneksi (maks 5 aktif)", "Connection Token Name (max 5 active)")}</span>
-                  <input
-                    type="text"
-                    value={mcpName}
-                    onChange={(e) => setMcpName(e.target.value)}
-                    required
-                    minLength={2}
-                    maxLength={60}
-                    disabled={mcpBusy || isSuspended}
-                    placeholder={t("Contoh: Claude Desktop Laptop", "e.g. Claude Desktop Laptop")}
-                    className="h-10 w-full rounded-[10px] border border-stone-200 bg-stone-50 px-3 text-[13px] text-stone-900 placeholder:text-stone-400"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={mcpBusy || isSuspended}
-                  className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] bg-stone-900 px-4 text-[13px] font-semibold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <KeyRound size={14} aria-hidden />
-                  {mcpBusy ? t("Membuat…", "Creating…") : t("Buat Token MCP", "Create MCP Token")}
-                </button>
-              </form>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  {t("Token Aktif Anda", "Active Tokens")} ({mcpTokens.length}/5)
-                </h3>
-                {mcpLoading && mcpTokens.length === 0 ? (
-                  <p className="py-3 text-xs text-stone-500" role="status">
-                    {t("Memuat daftar token…", "Loading tokens…")}
-                  </p>
-                ) : mcpTokens.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-stone-200 px-4 py-4 text-xs text-stone-500">
-                    {t("Belum ada token MCP aktif. Buat satu token di atas untuk mulai menghubungkan client AI.", "No active MCP tokens yet. Create one above to connect your AI client.")}
-                  </p>
-                ) : (
-                  <div className="divide-y divide-stone-200 rounded-xl border border-stone-200">
-                    {mcpTokens.map((tk) => (
-                      <div key={tk.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
-                        <div>
-                          <p className="font-semibold text-stone-900">{tk.name}</p>
-                          <p className="mt-0.5 font-mono text-[11px] text-stone-500">
-                            {tk.tokenPrefix}•••• · {t("Dibuat", "Created")} {formatWibDateTime(tk.createdAt) ?? tk.createdAt}
-                            {tk.lastUsedAt ? ` · ${t("Dipakai", "Last used")} ${formatWibDateTime(tk.lastUsedAt) ?? tk.lastUsedAt}` : ""}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={mcpBusy || isSuspended}
-                          onClick={() => void handleRevokeToken(tk.id)}
-                          className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                        >
-                          <Trash2 size={12} aria-hidden />
-                          {t("Cabut", "Revoke")}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                    {t("Konfigurasi MCP Streamable HTTP", "MCP Streamable HTTP Config")}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => void copyText("mcp-json", mcpConfigSnippet)}
-                    className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
-                  >
-                    {copiedKey === "mcp-json" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-                    {copiedKey === "mcp-json" ? t("Tersalin", "Copied") : t("Salin JSON", "Copy JSON")}
-                  </button>
-                </div>
-                <pre className="overflow-x-auto rounded-xl border border-stone-200 bg-stone-950 p-3.5 text-[11px] leading-relaxed text-stone-100">
-                  <code>{mcpConfigSnippet}</code>
-                </pre>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  {t("Tools Khusus Member Login (8)", "Member-Only Tools (8)")}
-                </h3>
-                <ul className="space-y-1.5 text-xs">
-                  {MCP_TOOLS_SUMMARY.map((tool) => (
-                    <li key={tool.name} className="rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2">
-                      <span className="font-mono font-semibold text-stone-900">{tool.name}</span>
-                      <p className="mt-0.5 text-[11px] text-stone-600">
-                        {locale === "en" ? tool.descEn : tool.descId}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
             </div>
           </div>
         )}

@@ -17,7 +17,7 @@ import { clientIp } from "@/lib/rateLimit";
 import { verifyPediaQuoteToken } from "@/lib/pedia/quote";
 import { pediaBounds } from "@/lib/pedia/bounds";
 import { computePediaPrice, pediaMargin } from "@/lib/pedia/pricing";
-import { pediaMinOrderRp } from "@/lib/pedia/ops-config";
+import { pediaEffectiveMinOrderRp } from "@/lib/pedia/ops-config";
 import { generateOrderCode } from "@/lib/security";
 import { isPediaProvider } from "@/lib/pedia/proxy";
 import { deriveNameFromEmail } from "@/lib/utils";
@@ -233,7 +233,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const minOrderRp = pediaMinOrderRp();
   const product = await auth.db
     .queryFirst(`SELECT * FROM pedia_products WHERE id=? AND is_active=1`, quote.product_id)
     .catch(() => null);
@@ -252,6 +251,7 @@ export async function POST(req: NextRequest) {
       404,
     );
   }
+  const minOrderRp = pediaEffectiveMinOrderRp(tier);
   if (
     !isPediaProvider(tier.supplier) ||
     tier.supplier !== quote.supplier ||
@@ -326,15 +326,17 @@ export async function POST(req: NextRequest) {
     sellPrice: freshTotal,
   });
   if (margin < Number(tier.min_profit_rp)) {
-    const disabled = await auth.db
-      .execRun(
-        `UPDATE pedia_tiers SET is_active=0, auto_disabled_reason='margin', updated_at=datetime('now') WHERE id=? AND is_active=1`,
-        Number(tier.id),
-      )
-      .catch(() => ({ changes: 0 }));
-    if (Number(disabled?.changes ?? 0) > 0) {
-      const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
-      await bumpCatalogRevision("pedia", auth.db);
+    if (String(tier.managed ?? "curated") !== "auto") {
+      const disabled = await auth.db
+        .execRun(
+          `UPDATE pedia_tiers SET is_active=0, auto_disabled_reason='margin', updated_at=datetime('now') WHERE id=? AND is_active=1`,
+          Number(tier.id),
+        )
+        .catch(() => ({ changes: 0 }));
+      if (Number(disabled?.changes ?? 0) > 0) {
+        const { bumpCatalogRevision } = await import("@/lib/catalog-cache");
+        await bumpCatalogRevision("pedia", auth.db);
+      }
     }
     return jsonNoStore(
       {

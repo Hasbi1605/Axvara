@@ -57,6 +57,9 @@ describe("0084 pedia_order_items tier FK", () => {
   it("matches the bootstrap schema definition", () => {
     const schema = fs.readFileSync("drizzle/schema.sql", "utf8");
     const body = (sql: string, name: string) => sql.slice(sql.indexOf(`${name} (`) + name.length).split(");")[0].replace(/\s+/g, " ").trim();
-    expect(body(migration, "pedia_order_items_new0084")).toBe(body(schema, "CREATE TABLE IF NOT EXISTS pedia_order_items"));
+    // 0187 adds cancel_status and cancel_last_at to pedia_order_items in schema.sql.
+    const normalizedSchema = body(schema, "CREATE TABLE IF NOT EXISTS pedia_order_items")
+      .replace(", cancel_status TEXT DEFAULT NULL, cancel_last_at TEXT DEFAULT NULL", "");
+    expect(body(migration, "pedia_order_items_new0084")).toBe(normalizedSchema);
   });
 });

@@ -65,8 +65,7 @@ export function isAllowedSubdomainAccountPath(pathname: string, hostOnly: string
     (pathname === "/api/account/pedia/pay-wallet" ||
       pathname === "/api/account/orders/pedia-action" ||
       pathname === "/api/account/pedia-monitor" ||
-      pathname === "/api/account/pedia-tickets" ||
-      pathname === "/api/account/mcp-tokens")
+      pathname === "/api/account/pedia-tickets")
   ) {
     return true;
   }

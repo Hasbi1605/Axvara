@@ -21,7 +21,8 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
   const [mobileSearch, setMobileSearch] = useState(false);
   const mobileToggle = useRef<HTMLButtonElement>(null);
   // 2026-11-07: bahasa mengikuti cookie axv_locale yang sama dengan Market.
-  const t = pediaCopy(useDisplayLocale());
+  const locale = useDisplayLocale();
+  const t = pediaCopy(locale);
 
   const onCatalog = path === "/pedia" || path === "/pedia/layanan";
   const scrollToCatalog = () => document.getElementById("pedia-catalog")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -81,7 +82,17 @@ export function PediaNavbar({ buyerAccountEnabled = false }: { buyerAccountEnabl
           <button ref={mobileToggle} type="button" onClick={() => setMobileSearch((v) => !v)} className="lg:hidden shrink-0 w-11 h-11 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-white/75 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF]" aria-label={t.searchToggle} aria-expanded={mobileSearch}>
             {mobileSearch ? <X className="w-4 h-4" /> : <IosIcon name="search" size={16} tint="white" />}
           </button>
-          <nav aria-label={t.navAria} className="hidden items-center text-sm text-white/70 md:flex">
+          <nav aria-label={t.navAria} className="hidden items-center gap-0.5 text-sm text-white/70 md:flex">
+            {buyerAccountEnabled && (
+              <Link
+                prefetch={false}
+                href="/pedia/monitoring"
+                aria-current={path === "/pedia/monitoring" ? "page" : undefined}
+                className="whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                {locale === "en" ? "AI & Monitor" : "AI & Monitoring"}
+              </Link>
+            )}
             <Link prefetch={false} href="/pedia/lacak" aria-current={path === "/pedia/lacak" ? "page" : undefined} className="whitespace-nowrap rounded-full px-2.5 lg:px-3 py-2 transition hover:bg-white/[0.08] hover:text-white">{t.navTrack}</Link>
           </nav>
           {/* 2026-11-07 (owner): switcher bahasa + mata uang yang sama dengan Market,

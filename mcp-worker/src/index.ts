@@ -294,30 +294,6 @@ export default {
       return rpcFailure(null, "Invalid JSON-RPC request", -32600);
     }
 
-    if (bearer.startsWith("Bearer axv_mcp_")) {
-      try {
-        const upstream = await fetch(`${env.AXVARA_API_ORIGIN}/mcp`, {
-          method: "POST",
-          headers: {
-            authorization: bearer,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(rpc),
-        });
-        const text = await upstream.text();
-        return new Response(text, {
-          status: upstream.status,
-          headers: {
-            ...responseHeaders,
-            "content-type": upstream.headers.get("content-type") || "application/json",
-            ...(upstream.headers.get("Retry-After") ? { "Retry-After": upstream.headers.get("Retry-After")! } : {}),
-          },
-        });
-      } catch (error) {
-        return rpcFailure(rpc.id, error instanceof Error ? error.message : "Member MCP upstream gagal");
-      }
-    }
-
     if (rpc.method === "initialize") {
       const requested = rpc.params?.protocolVersion;
       const protocolVersion = ["2025-06-18", "2025-03-26"].includes(String(requested))

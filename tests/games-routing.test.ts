@@ -56,8 +56,17 @@ it("allows only first-party image hosts in the public CSP; admin CSP stays stric
   const imgSrc = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("img-src"))!
     .split(/\s+/).slice(1);
   // OD5: gambar produk Sekalipay tidak dirender lagi, jadi host-nya tidak
-  // lagi diizinkan. Aset game berasal dari /brand/games (same-origin).
-  expect(imgSrc).toEqual(["'self'", "https://images.unsplash.com", "https://picsum.photos", "data:", "blob:"]);
+  // lagi diizinkan. Aset game berasal dari /brand/games (same-origin),
+  // sedangkan avatar profil member di navbar berasal dari img.clerk.com / Google.
+  expect(imgSrc).toEqual([
+    "'self'",
+    "https://images.unsplash.com",
+    "https://picsum.photos",
+    "https://img.clerk.com",
+    "https://lh3.googleusercontent.com",
+    "data:",
+    "blob:",
+  ]);
   expect(imgSrc.some((src) => src.includes("sekalipay.com"))).toBe(false);
   expect(csp).not.toContain("*");
   expect(csp).toContain("default-src 'self'");

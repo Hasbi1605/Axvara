@@ -1,18 +1,26 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { PediaOrbit } from "@/components/pedia/PediaOrbit";
 import { PediaServiceCards } from "@/components/pedia/PediaServiceCards";
 import { PediaWhatsAppLink } from "@/components/pedia/PediaWhatsAppLink";
 import { PlatformCatalog } from "@/components/pedia/PlatformCatalog";
+import { useBuyerAccountEnabled } from "@/components/shared/BuyerAccountContext";
 import { ScrollRope } from "@/components/storefront/ScrollRope";
 import { useDisplayLocale } from "@/hooks/useDisplayPrices";
+import { useMemberNavSession } from "@/hooks/useMemberNavSession";
 import { pediaCopy } from "@/lib/pedia/copy";
 import type { PediaCatalogSummary } from "@/lib/pedia/catalog-summary";
 import { HeroTrustRow } from "@/components/storefront/HeroTrustRow";
 
 export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] }) {
   const locale = useDisplayLocale();
+  const en = locale === "en";
   const t = pediaCopy(locale);
+  const buyerAccountEnabled = useBuyerAccountEnabled();
+  const memberSession = useMemberNavSession(buyerAccountEnabled);
+  const isMember = memberSession.status === "member";
   return <>
     <ScrollRope />
     <section className="relative overflow-hidden mx-auto max-w-[1280px] px-4 pb-4 pt-10 sm:px-6 sm:pt-14 lg:px-8">
@@ -28,6 +36,47 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
       </div>
     </section>
     <div className="mx-auto -mt-1 mb-6 max-w-[1280px] px-4 sm:mb-10 sm:px-6 lg:px-8"><PediaServiceCards /></div>
+    {buyerAccountEnabled && (
+      <section className="mx-auto mb-6 max-w-[1280px] px-4 sm:mb-8 sm:px-6 lg:px-8">
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#00E5FF]/25 bg-gradient-to-r from-[#0C132D] via-[#0B1126] to-[#090E22] p-5 sm:flex-row sm:items-center sm:px-6">
+          <div className="min-w-0 space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DF3FF]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
+              {isMember
+                ? en
+                  ? "AXVARA Pedia Member Tools Unlocked"
+                  : "Fitur Member AXVARA Pedia Aktif"
+                : en
+                  ? "Member-Only Smart Pedia Hub"
+                  : "Khusus Member Login"}
+            </p>
+            <p className="text-sm font-medium text-white">
+              {isMember
+                ? en
+                  ? "Open AI Service Picks, Live Monitoring, Service Updates, and 1-click Auto Refill/Cancel."
+                  : "Buka Rekomendasi Layanan by AI, Monitoring Layanan Live, Update Layanan, dan Refill/Cancel Otomatis."
+                : en
+                  ? "Sign in to view AI Service Recommendations, Live Service Monitoring, Auto Refill/Cancel, and Support Tickets."
+                  : "Login untuk melihat Rekomendasi Layanan by AI, Monitoring Layanan Live, Update Layanan, Refill Otomatis, dan Tiket Bantuan."}
+            </p>
+          </div>
+          <Link
+            prefetch={false}
+            href="/pedia/monitoring"
+            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#00E5FF] px-5 text-xs font-semibold text-[#080C1E] transition hover:bg-[#5CEDFF]"
+          >
+            {isMember
+              ? en
+                ? "Open AI & Monitoring"
+                : "Buka AI & Monitoring"
+              : en
+                ? "Sign in & Explore"
+                : "Login & Lihat Fitur"}
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        </div>
+      </section>
+    )}
     <PlatformCatalog products={products} />
   </>;
 }
