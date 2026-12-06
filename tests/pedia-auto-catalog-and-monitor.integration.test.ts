@@ -7,7 +7,9 @@ import { getBuyerProfileStore } from "@/lib/buyer-account/store";
 import {
   classifyIndoSmmService,
   formatAxvaraServiceName,
+  isForeignCountryTargeted,
   isNonSmmSupplierService,
+  isSupplierMarkedUnavailable,
   materializeIndoSmmAutoCatalog,
   rebalancePediaCuratedPool,
   selectPediaPoolWinners,
@@ -635,5 +637,176 @@ describe("IndoSMM full auto-catalog, dynamic A2 pricing, health guard & member m
     expect(rbJson.ok).toBe(true);
     expect(rbJson.done).toBe(true);
     expect(rbJson.activeAfter).toBe(1);
+  });
+
+  it("fixes promo-category metric mismatches, blocks [DELAY] & foreign-country services, tightens health guard, and consolidates duplicate auto-* products safely", async () => {
+    const { fx, db } = setupEnvDb();
+
+    // 1. Multi-metric Promo category MUST use service name first (never mislabel Likes/Views as Followers)
+    const promoLikes = classifyIndoSmmService({
+      service_id: 6678,
+      name: "Instagram Likes [ Max 1M ] | Mixed Quality | Cancel Enable | 90 Days ♻️ | Instant Start",
+      category: "Layanan Instagram Promo [Followers / Likes / Views] 🔥",
+      type: "Default",
+      rate_idr_per_1k: 2000,
+      min_qty: 50,
+      max_qty: 100000,
+      api_refill: 1,
+      present: 1,
+    });
+    expect(promoLikes).toMatchObject({ metric: "likes", targetKind: "post" });
+    expect(promoLikes?.publicName).toContain("Likes");
+    expect(promoLikes?.publicName).not.toContain("Followers");
+
+    const promoViews = classifyIndoSmmService({
+      service_id: 9422,
+      name: "Instagram Video Views [ Max 200M ] | All Link | 𝐈𝐍𝐒𝐓𝐀𝐍𝐓 ⚡️",
+      category: "Layanan Instagram Promo [Followers / Likes / Views] 🔥",
+      type: "Default",
+      rate_idr_per_1k: 500,
+      min_qty: 100,
+      max_qty: 1000000,
+      api_refill: 0,
+      present: 1,
+    });
+    expect(promoViews).toMatchObject({ metric: "views", targetKind: "reel" });
+    expect(promoViews?.publicName).toContain("Views");
+    expect(promoViews?.publicName).not.toContain("Followers");
+
+    // Likes + Impressions -> likes (not views!)
+    const likesImp = classifyIndoSmmService({
+      service_id: 2309,
+      name: "Instagram Likes + Impressions [HQ] [Max: 7K] [Start Time: Instant]",
+      category: "Instagram Likes [No Refill]",
+      type: "Default",
+      rate_idr_per_1k: 5000,
+      min_qty: 50,
+      max_qty: 7000,
+      api_refill: 0,
+      present: 1,
+    });
+    expect(likesImp).toMatchObject({ metric: "likes", targetKind: "post" });
+
+    // 2. [DELAY SEMUA] / maintenance & foreign country-targeted services rejected; Indonesia & Global allowed
+    expect(isSupplierMarkedUnavailable("Tiktok - Likes | R30", "TikTok Likes [DELAY SEMUA]")).toBe(true);
+    expect(
+      classifyIndoSmmService({
+        service_id: 2378,
+        name: "Tiktok - Likes | MQ 1K | R30",
+        category: "TikTok Likes [DELAY SEMUA]",
+        type: "Default",
+        rate_idr_per_1k: 3000,
+        min_qty: 50,
+        max_qty: 10000,
+        api_refill: 1,
+        present: 1,
+      }),
+    ).toBeNull();
+
+    expect(isForeignCountryTargeted("Spotify Followers [🇩🇪 GERMANY]", "Spotify Followers [Country Targeted]")).toBe(true);
+    expect(isForeignCountryTargeted("🇸🇦 Instagram Followers [ Saudi Arabia Mix ]", "Instagram Followers [Country Targeted]")).toBe(true);
+    expect(isForeignCountryTargeted("🇺🇸Twitter Comments [USA] [CUSTOM]", "X/Twitter Comments [Country Targeted]")).toBe(true);
+    expect(isForeignCountryTargeted("🇮🇩 Instagram Followers Indonesia [REAL AKTIF]", "Instagram Followers Indonesia")).toBe(false);
+    expect(isForeignCountryTargeted("Instagram Followers [Max 1M] [HQ]", "Instagram Followers [Guaranteed]")).toBe(false);
+
+    expect(
+      classifyIndoSmmService({
+        service_id: 4824,
+        name: "🇸🇦 Instagram Followers [ Saudi Arabia Mix ] [ Max 500K ]",
+        category: "Instagram Followers [Country Targeted]",
+        type: "Default",
+        rate_idr_per_1k: 12000,
+        min_qty: 50,
+        max_qty: 500000,
+        api_refill: 0,
+        present: 1,
+      }),
+    ).toBeNull();
+
+    // 3. Tighter health threshold kicks out high-volume weak services (e.g. 69% success / 31% cancel)
+    const filteredWinners = selectPediaPoolWinners([
+      {
+        service_id: 7985,
+        name: "Threads Likes Indonesia Real",
+        category: "Threads [Indonesia] 🇮🇩",
+        type: "Default",
+        rate_idr_per_1k: 25000,
+        min_qty: 20,
+        max_qty: 5000,
+        api_refill: 0,
+        present: 1,
+        orders_7d: 39,
+        success_rate: 69,
+        cancel_rate: 31,
+        ai_score: 65,
+      },
+      {
+        service_id: 7999,
+        name: "Threads Likes Indonesia Real Backup",
+        category: "Threads [Indonesia] 🇮🇩",
+        type: "Default",
+        rate_idr_per_1k: 26000,
+        min_qty: 20,
+        max_qty: 5000,
+        api_refill: 0,
+        present: 1,
+        orders_7d: 25,
+        success_rate: 96,
+        cancel_rate: 4,
+        ai_score: 88,
+      },
+    ]);
+    expect(filteredWinners.map((w) => w.row.service_id)).toEqual([7999]);
+
+    // 4. FK-safe consolidation of duplicate `auto-*` products into canonical products (including `comments-custom-*`)
+    fx.sql.exec(`
+      INSERT INTO pedia_products(id,slug,platform,metric,target_kind,name,packages_json,step,is_active,managed) VALUES
+        (1,'followers-instagram','instagram','followers','profile','Followers Instagram','[100,250,500,1000]',10,1,'curated'),
+        (2,'auto-instagram-followers-profile','instagram','followers','profile','Instagram Followers','[50,100,250,500,1000]',1,1,'auto'),
+        (3,'comments-facebook','facebook','comments','post','Komentar Facebook','[10,25,50]',1,0,'curated'),
+        (4,'comments-custom-facebook','facebook','comments','post','Komentar Custom Facebook','[10,25,50]',1,1,'curated'),
+        (5,'auto-facebook-comments-post-comments','facebook','comments','post','Facebook Komentar (Custom)','[10,25,50]',1,1,'auto');
+
+      INSERT INTO pedia_supplier_services(supplier,service_id,name,category,type,rate_idr_per_1k,min_qty,max_qty,api_refill,api_cancel,present) VALUES
+        ('indosmm', 801, 'Instagram Followers Global Real [R30]', 'Instagram Followers', 'Default', 20000, 50, 100000, 1, 0, 1),
+        ('indosmm', 802, 'Facebook Custom Comments Indonesia Real', 'Facebook Comments', 'Custom Comments', 45000, 10, 200, 0, 0, 1);
+
+      INSERT INTO pedia_service_stats(supplier,service_id,avg_time,orders_7d,success_rate,cancel_rate,refill_rate,ai_score,period_hours) VALUES
+        ('indosmm', 801, '10 menit', 120, 99, 1, 0, 94, 168),
+        ('indosmm', 802, '12 menit', 80, 98, 2, 0, 91, 168);
+
+      -- Existing tiers stranded on duplicate auto-* products
+      INSERT INTO pedia_tiers(id,product_id,tier,supplier,supplier_service_id,price_group,markup_pct,min_profit_rp,refill_days,package_prices_json,rate_snapshot,is_active,managed,public_name) VALUES
+        (10,2,'premium','indosmm',801,'G2',45,1500,30,'{"100":4400}',20000,1,'auto','Followers Global Real'),
+        (11,5,'premium','indosmm',802,'G2',45,1500,0,'{"10":2000}',45000,1,'auto','Komentar Custom Indonesia Real');
+    `);
+
+    const cons = await rebalancePediaCuratedPool(db, { force: true, recureLegacy: true, maxUpserts: 50 });
+    expect(cons.ok).toBe(true);
+    expect(cons.done).toBe(true);
+
+    // Duplicate auto-* products MUST now be inactive, while canonical products hold the active tiers!
+    const activeProdSlugs = (
+      fx.sql.prepare("SELECT slug FROM pedia_products WHERE is_active=1 ORDER BY slug").all() as Array<{ slug: string }>
+    ).map((r) => r.slug);
+    expect(activeProdSlugs).toEqual(["comments-custom-facebook", "followers-instagram"]);
+
+    // Old stranded tier rows (id 10, 11) MUST still exist (FK safe!) with is_active=0
+    const oldRows = fx.sql
+      .prepare("SELECT id, is_active, auto_disabled_reason FROM pedia_tiers WHERE id IN (10, 11) ORDER BY id")
+      .all() as Array<{ id: number; is_active: number; auto_disabled_reason: string }>;
+    expect(oldRows).toEqual([
+      { id: 10, is_active: 0, auto_disabled_reason: "pool_replaced" },
+      { id: 11, is_active: 0, auto_disabled_reason: "pool_replaced" },
+    ]);
+
+    // Active tiers MUST be exactly 2, attached to canonical products 1 and 4
+    const activeTiers = fx.sql
+      .prepare("SELECT product_id, supplier_service_id FROM pedia_tiers WHERE is_active=1 ORDER BY supplier_service_id")
+      .all() as Array<{ product_id: number; supplier_service_id: number }>;
+    expect(activeTiers).toEqual([
+      { product_id: 1, supplier_service_id: 801 },
+      { product_id: 4, supplier_service_id: 802 },
+    ]);
   });
 });

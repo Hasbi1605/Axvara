@@ -27,7 +27,7 @@ export const PEDIA_AUTO_MARKUP_PCT = 45;
 export const PEDIA_AUTO_MIN_PROFIT_RP = 1_500;
 export const PEDIA_POOL_TARGET_MAX = 520;
 export const PEDIA_POOL_REBALANCE_INTERVAL_HOURS = 6;
-export const PEDIA_POOL_REBALANCED_AT_KEY = "pedia_pool_v2_rebalanced_at";
+export const PEDIA_POOL_REBALANCED_AT_KEY = "pedia_pool_v3_rebalanced_at";
 
 export const PEDIA_AUTO_DEFAULT_PACKAGES = [
   1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
@@ -57,6 +57,45 @@ const EXTRA_NON_SMM_RE =
 
 const UNSUPPORTED_MECHANIC_RE =
   /\b(poll|polling|vote|voting|comment\s*likes?|comment\s*repl|mention|auto\s*likes?|drip-?feed\s*only|subscription)\b/i;
+
+const UNAVAILABLE_STATUS_RE =
+  /\[\s*(?:delay(?:\s+semua)?|delayed|off|offline|down|maintenance|error|not\s*working|stopped|disabled)\s*\]|\bdelay\s+semua\b|\bsedang\s+(?:gangguan|maintenance|off)\b/i;
+
+const INDONESIA_RE = /\b(?:indonesia|indonesian|indo|lokal)\b|🇮🇩|\[\s*id\s*\]|\(\s*id\s*\)/i;
+
+const FOREIGN_COUNTRY_NAME_RE =
+  /\b(?:saudi(?:\s*arabia)?|germany|german|deutschland|brazil(?:ian)?|india(?:n)?|turkey|turkish|russia(?:n)?|vietnam(?:ese)?|thailand|thai\b|philippines?|filipino|malaysia(?:n)?|singapore(?:an)?|south\s*korea|korean|japan(?:ese)?|china|chinese|taiwan(?:ese)?|hong\s*kong|france|french|spain|spanish|italy|italian|mexico|mexican|nigeria(?:n)?|egypt(?:ian)?|pakistan(?:i)?|bangladesh(?:i)?|iran(?:ian)?|ukraine|ukrainian|poland|polish|netherlands?|dutch|sweden|swedish|canada|canadian|australia(?:n)?|argentina|colombia|chile|peru|morocco|algeria|iraq|kuwait|qatar|uae|dubai|oman|bahrain|jordan|lebanon|israel|kenya|south\s*africa|romania|czech|hungary|greece|portugal|belgium|austria|switzerland|norway|denmark|finland|ireland|scotland|england|britain|british|american)\b|\[\s*(?:usa?|uk|de|fr|es|it|br|in|tr|ru|sa|ae|vn|th|ph|my|sg|kr|jp|cn|tw|hk|mx|ng|eg|pk|bd|ir|ua|pl|nl|ca|au|ar|co|eu|europe|latam|arab|cis)\b[^\]]*\]|\(\s*(?:usa?|uk|de|fr|es|it|br|in|tr|ru|sa|ae|vn|th|ph|my|sg|kr|jp|cn|tw|hk|mx|ng|eg|pk|bd|ir|ua|pl|nl|ca|au|ar|co|eu|arab|cis)\s*\)|\b(?:usa|uk)\s+(?:real|hq|accounts?|followers?|likes?|views?|comments?|members?|mix|targeted)\b|\barab\s+(?:real|hq|accounts?|followers?|likes?|views?|mix|gulf)\b/i;
+
+const REGIONAL_FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+
+/** True when a supplier service is explicitly targeted at a foreign country (outside Indonesia/Global). */
+export function isForeignCountryTargeted(rawName: unknown, rawCategory: unknown): boolean {
+  const rawCombined = `${String(rawName ?? "")} ${String(rawCategory ?? "")}`;
+  if (INDONESIA_RE.test(rawCombined)) return false;
+
+  const normName = normalizeSourceText(String(rawName ?? ""));
+  const normCat = normalizeSourceText(String(rawCategory ?? ""));
+  const normCombined = `${normName} ${normCat}`;
+
+  const flags = rawCombined.match(REGIONAL_FLAG_RE) ?? [];
+  if (flags.some((f) => f !== "🇮🇩")) {
+    return true;
+  }
+
+  if (/\bcountry\s*targeted\b|\btargeted\s*country\b|\bgeo[\s-]*targeted\b/i.test(normCat)) {
+    if (!/\b(?:global|worldwide|international|all\s*countr)/i.test(normName)) {
+      return true;
+    }
+  }
+
+  return FOREIGN_COUNTRY_NAME_RE.test(normCombined);
+}
+
+/** True when the supplier explicitly marks a service or its category as delayed/offline/maintenance. */
+export function isSupplierMarkedUnavailable(rawName: unknown, rawCategory: unknown): boolean {
+  const norm = normalizeSourceText(`${String(rawName ?? "")} ${String(rawCategory ?? "")}`);
+  return UNAVAILABLE_STATUS_RE.test(norm);
+}
 
 export function isNonSmmSupplierService(name: unknown, category: unknown): boolean {
   if (isPediaPremiumToolCandidate(name, category)) return true;
@@ -204,12 +243,17 @@ function detectMetricAndTarget(
 
   switch (platform) {
     case "instagram": {
-      if (/\bstor(?:y|ies)\b/i.test(text) && hasView) return { metric: "views", targetKind: "story" };
+      if (/\bstor(?:y|ies)\b/i.test(text) && hasLike) return { metric: "likes", targetKind: "story" };
       if (/\bstor(?:y|ies)\b/i.test(text)) return { metric: "views", targetKind: "profile" };
       if (hasFollower) return { metric: "followers", targetKind: "profile" };
       if (hasSave) return { metric: "saves", targetKind: "post" };
       if (hasShare) return { metric: "shares", targetKind: "post" };
-      if (hasView) return { metric: "views", targetKind: /\breel/i.test(text) ? "reel" : "post" };
+      if (hasLike && !/\bviews?\b/i.test(text)) return { metric: "likes", targetKind: "post" };
+      if (hasView) {
+        const photoOnly =
+          /\bphotos?\b/i.test(text) && !/\b(?:reel|video|igtv|all\s*link)\b/i.test(text);
+        return { metric: "views", targetKind: photoOnly ? "post" : "reel" };
+      }
       if (hasLike) return { metric: "likes", targetKind: "post" };
       return null;
     }
@@ -559,13 +603,19 @@ export function classifyIndoSmmService(
   const normName = normalizeSourceText(svc.name);
   const normCat = normalizeSourceText(svc.category);
   if (UNSUPPORTED_MECHANIC_RE.test(normName)) return null;
+  if (isSupplierMarkedUnavailable(svc.name, svc.category)) return null;
+  if (isForeignCountryTargeted(svc.name, svc.category)) return null;
 
   const inputKind: "comments" | null = svc.type === "Custom Comments" ? "comments" : null;
   const combined = `${normCat} ${normName}`;
-  const platform = detectPlatform(combined);
+  const platform = detectPlatform(normName) ?? detectPlatform(combined);
   if (!platform) return null;
 
-  const mt = detectMetricAndTarget(platform, combined, inputKind);
+  // Match metric from service name FIRST so multi-metric promo categories
+  // (e.g. "Layanan Instagram Promo [Followers / Likes / Views]") never poison Likes/Views as Followers.
+  const mt =
+    detectMetricAndTarget(platform, normName, inputKind) ??
+    detectMetricAndTarget(platform, normCat, inputKind);
   if (!mt) return null;
 
   const example = pediaTargetExample(platform, mt.targetKind);
@@ -694,11 +744,19 @@ function scorePoolCandidate(row: PoolCandidateRow, cls: ClassifiedIndoSmmService
   return Math.round((healthTier + aiBonus + demandBonus + refillBonus + cancelApiBonus + qualityBonus) * 10) / 10;
 }
 
+function isWeakPoolCandidate(row: PoolCandidateRow): boolean {
+  const orders = Math.max(0, Number(row.orders_7d ?? 0) || 0);
+  if (orders < 5) return false;
+  const cancel = row.cancel_rate != null && Number.isFinite(Number(row.cancel_rate)) ? Number(row.cancel_rate) : 0;
+  const success = row.success_rate != null && Number.isFinite(Number(row.success_rate)) ? Number(row.success_rate) : 100;
+  return cancel >= 25 || success < 80;
+}
+
 /**
  * Pure deterministic selector for the self-healing AXVARA Pedia catalog pool (~450–520 active services).
  * Groups eligible non-degraded services into (platform, metric, targetKind, inputKind, region, refillBucket),
- * picks top reliability + best value + distinct options per bucket, guarantees coverage across every active
- * product, and enforces `maxTotal` cleanly.
+ * rejects weak/failing high-volume services, picks top reliability + best value + distinct options per bucket,
+ * guarantees coverage across every active product, and enforces `maxTotal` cleanly.
  */
 export function selectPediaPoolWinners(
   candidates: PoolCandidateRow[],
@@ -723,6 +781,11 @@ export function selectPediaPoolWinners(
     ) {
       continue;
     }
+    // Unconditionally block high-volume services with >=25% cancel rate or <80% success rate
+    const orders = Math.max(0, Number(row.orders_7d ?? 0) || 0);
+    if (orders >= 10 && isWeakPoolCandidate(row)) {
+      continue;
+    }
 
     const cls = classifyIndoSmmService(row);
     if (!cls) continue;
@@ -742,7 +805,9 @@ export function selectPediaPoolWinners(
   }
 
   const rawWinners: PoolWinner[] = [];
-  for (const [bucketKey, entries] of byBucket.entries()) {
+  for (const [bucketKey, allEntries] of byBucket.entries()) {
+    const nonWeak = allEntries.filter((e) => !isWeakPoolCandidate(e.row));
+    const entries = nonWeak.length > 0 ? nonWeak : allEntries;
     const sample = entries[0];
     const quota = bucketQuotaFor(sample.cls.platform, sample.cls.metric);
     const byReliability = [...entries].sort(
@@ -760,12 +825,17 @@ export function selectPediaPoolWinners(
     picked.push(flagship);
     pickedIds.add(Number(flagship.row.service_id));
 
-    // Slot 2: best competitive value (cheapest healthy/clean candidate)
+    // Slot 2: best competitive value (prefer proven healthy >=600, then clean >=200)
     if (quota >= 2 && byReliability.length > 1) {
-      const healthyPool = byReliability.filter(
-        (e) => !pickedIds.has(Number(e.row.service_id)) && e.score >= 200,
+      const provenPool = byReliability.filter(
+        (e) => !pickedIds.has(Number(e.row.service_id)) && e.score >= 600,
       );
-      const valuePool = healthyPool.length ? healthyPool : byReliability.filter((e) => !pickedIds.has(Number(e.row.service_id)));
+      const healthyPool = provenPool.length
+        ? provenPool
+        : byReliability.filter((e) => !pickedIds.has(Number(e.row.service_id)) && e.score >= 200);
+      const valuePool = healthyPool.length
+        ? healthyPool
+        : byReliability.filter((e) => !pickedIds.has(Number(e.row.service_id)));
       const cheapest = [...valuePool].sort(
         (a, b) =>
           Number(a.row.rate_idr_per_1k) - Number(b.row.rate_idr_per_1k) ||
@@ -861,14 +931,25 @@ type CanonicalProductEntry = {
   managed: string;
 };
 
-async function loadCanonicalProductIndex(db: DatabaseAccess) {
+type CanonicalProductIndex = {
+  byKey: Map<string, CanonicalProductEntry>;
+  byCommentKey: Map<string, CanonicalProductEntry>;
+  bySlug: Map<string, CanonicalProductEntry>;
+  byId: Map<number, CanonicalProductEntry>;
+};
+
+async function loadCanonicalProductIndex(db: DatabaseAccess): Promise<CanonicalProductIndex> {
   const rows = await db.queryAll(
     `SELECT id, slug, platform, metric, target_kind, packages_json, step, managed
        FROM pedia_products
-      ORDER BY CASE WHEN managed='curated' AND slug NOT LIKE 'auto-%' THEN 0 ELSE 1 END, id ASC`,
+      ORDER BY CASE WHEN slug NOT LIKE 'auto-%' THEN 0 ELSE 1 END,
+               CASE WHEN managed='curated' THEN 0 ELSE 1 END,
+               id ASC`,
   );
   const byKey = new Map<string, CanonicalProductEntry>();
+  const byCommentKey = new Map<string, CanonicalProductEntry>();
   const bySlug = new Map<string, CanonicalProductEntry>();
+  const byId = new Map<number, CanonicalProductEntry>();
   for (const row of rows) {
     let pkgs: number[] = [];
     try {
@@ -885,28 +966,60 @@ async function loadCanonicalProductIndex(db: DatabaseAccess) {
       managed: String(row.managed ?? "curated"),
     };
     bySlug.set(entry.slug, entry);
-    const key = `${String(row.platform)}|${String(row.metric)}|${String(row.target_kind)}`;
-    if (!byKey.has(key)) byKey.set(key, entry);
+    byId.set(entry.id, entry);
+
+    const platform = String(row.platform);
+    const metric = String(row.metric);
+    const targetKind = String(row.target_kind);
+    const key = `${platform}|${metric}|${targetKind}`;
+    const isCustomSlug = entry.slug.includes("custom");
+    const isAutoSlug = entry.slug.startsWith("auto-");
+
+    if (metric === "comments") {
+      // For Custom Comments products, strongly prefer canonical `comments-custom-*` over generic/auto slugs.
+      const prevC = byCommentKey.get(key);
+      if (
+        !prevC ||
+        (!isAutoSlug && isCustomSlug && (!prevC.slug.includes("custom") || prevC.slug.startsWith("auto-"))) ||
+        (!isAutoSlug && prevC.slug.startsWith("auto-"))
+      ) {
+        byCommentKey.set(key, entry);
+      }
+      if (!byKey.has(key) && !isCustomSlug) {
+        byKey.set(key, entry);
+      }
+    } else if (!byKey.has(key)) {
+      byKey.set(key, entry);
+    }
   }
-  return { byKey, bySlug };
+  return { byKey, byCommentKey, bySlug, byId };
+}
+
+function findCanonicalExistingProduct(
+  cls: ClassifiedIndoSmmService,
+  index: CanonicalProductIndex,
+  preferCanonical: boolean,
+): CanonicalProductEntry | undefined {
+  if (!preferCanonical) {
+    return index.bySlug.get(cls.productSlug);
+  }
+  const key = `${cls.platform}|${cls.metric}|${cls.targetKind}`;
+  if (cls.inputKind === "comments") {
+    return index.byCommentKey.get(key) ?? index.bySlug.get(cls.productSlug);
+  }
+  return index.byKey.get(key) ?? index.bySlug.get(cls.productSlug);
 }
 
 async function resolveOrCreateProductForService(
   db: DatabaseAccess,
   cls: ClassifiedIndoSmmService,
-  index: { byKey: Map<string, CanonicalProductEntry>; bySlug: Map<string, CanonicalProductEntry> },
+  index: CanonicalProductIndex,
   preferCanonical = true,
 ): Promise<CanonicalProductEntry | null> {
-  // Prefer existing canonical product on matching (platform, metric, target_kind) unless comments need separate slug
-  const key = `${cls.platform}|${cls.metric}|${cls.targetKind}`;
-  const existing = !preferCanonical
-    ? index.bySlug.get(cls.productSlug)
-    : cls.inputKind === "comments"
-      ? index.bySlug.get(cls.productSlug) ??
-        [...index.bySlug.values()].find((p) => p.slug.includes("komentar") && p.slug.includes(cls.platform))
-      : index.byKey.get(key) ?? index.bySlug.get(cls.productSlug);
+  const existing = findCanonicalExistingProduct(cls, index, preferCanonical);
   if (existing) return existing;
 
+  const key = `${cls.platform}|${cls.metric}|${cls.targetKind}`;
   const defaultPkgs =
     cls.inputKind === "comments" ? PEDIA_AUTO_COMMENT_PACKAGES : PEDIA_AUTO_DEFAULT_PACKAGES;
   const checklistJson = JSON.stringify([
@@ -950,7 +1063,12 @@ async function resolveOrCreateProductForService(
     managed: String(inserted.managed ?? "auto"),
   };
   index.bySlug.set(entry.slug, entry);
-  if (cls.inputKind !== "comments" && !index.byKey.has(key)) index.byKey.set(key, entry);
+  index.byId.set(entry.id, entry);
+  if (cls.inputKind === "comments") {
+    if (!index.byCommentKey.has(key)) index.byCommentKey.set(key, entry);
+  } else if (!index.byKey.has(key)) {
+    index.byKey.set(key, entry);
+  }
   return entry;
 }
 
@@ -1042,43 +1160,42 @@ export async function rebalancePediaCuratedPool(
     )
     .catch(() => []);
 
+  type ExistingTierSnapshot = {
+    id: number;
+    productId: number;
+    isActive: number;
+    managed: string;
+    autoDisabledReason: string | null;
+    publicName: string;
+    rateSnapshot: number;
+    refillDays: number;
+    productSlug: string;
+    platform: string;
+  };
+
   const manuallyPausedIds = new Set<number>();
-  const existingByServiceId = new Map<
-    number,
-    {
-      id: number;
-      productId: number;
-      isActive: number;
-      managed: string;
-      autoDisabledReason: string | null;
-      publicName: string;
-      rateSnapshot: number;
-      refillDays: number;
-      productSlug: string;
-      platform: string;
-    }
-  >();
+  const existingRowsByServiceId = new Map<number, ExistingTierSnapshot[]>();
 
   for (const r of existingTierRows) {
     const sid = Number(r.supplier_service_id ?? 0);
     if (!Number.isSafeInteger(sid) || sid <= 0) continue;
     const reason = r.auto_disabled_reason ? String(r.auto_disabled_reason) : null;
     if (reason === "manual") manuallyPausedIds.add(sid);
-    const prev = existingByServiceId.get(sid);
-    if (!prev || Number(r.is_active ?? 0) > prev.isActive) {
-      existingByServiceId.set(sid, {
-        id: Number(r.id),
-        productId: Number(r.product_id),
-        isActive: Number(r.is_active ?? 0),
-        managed: String(r.managed ?? "curated"),
-        autoDisabledReason: reason,
-        publicName: String(r.public_name ?? ""),
-        rateSnapshot: Number(r.rate_snapshot ?? 0),
-        refillDays: Number(r.refill_days ?? 0),
-        productSlug: String(r.product_slug ?? ""),
-        platform: String(r.platform ?? ""),
-      });
-    }
+    const snap: ExistingTierSnapshot = {
+      id: Number(r.id),
+      productId: Number(r.product_id),
+      isActive: Number(r.is_active ?? 0),
+      managed: String(r.managed ?? "curated"),
+      autoDisabledReason: reason,
+      publicName: String(r.public_name ?? ""),
+      rateSnapshot: Number(r.rate_snapshot ?? 0),
+      refillDays: Number(r.refill_days ?? 0),
+      productSlug: String(r.product_slug ?? ""),
+      platform: String(r.platform ?? ""),
+    };
+    const arr = existingRowsByServiceId.get(sid) ?? [];
+    arr.push(snap);
+    existingRowsByServiceId.set(sid, arr);
   }
 
   const winners = selectPediaPoolWinners(mirrorRows, {
@@ -1112,21 +1229,32 @@ export async function rebalancePediaCuratedPool(
     retiredCount = Number((retiredRes as { changes?: number })?.changes ?? 0);
   }
 
-  // 2. Determine which winners need materialization or refresh (inactive, stale curated, name/price/refill drift)
+  // 2. Load canonical product index first so winners stuck on duplicate `auto-*` products are consolidated cleanly.
+  const productIndex = db.canSpend(3) ? await loadCanonicalProductIndex(db) : null;
+
   const needsSync = winners.filter((w) => {
     const sid = Number(w.row.service_id);
-    const prev = existingByServiceId.get(sid);
-    if (!prev) return true;
-    if (prev.autoDisabledReason === "manual") return false;
-    if (prev.isActive !== 1) return true;
-    if (recureLegacy && prev.managed !== "auto") return true;
-    if (prev.publicName !== w.cls.publicName) return true;
-    if (prev.refillDays !== w.cls.refillDays) return true;
-    if (Math.abs(prev.rateSnapshot - Number(w.row.rate_idr_per_1k)) >= 1) return true;
+    const rows = existingRowsByServiceId.get(sid) ?? [];
+    if (rows.some((r) => r.autoDisabledReason === "manual")) return false;
+    if (rows.length === 0) return true;
+
+    const targetProd = productIndex ? findCanonicalExistingProduct(w.cls, productIndex, true) : undefined;
+    if (!targetProd) return true;
+
+    // Must have an active row on the canonical product and NO stray active rows on duplicate products
+    const hasStrayActive = rows.some((r) => r.isActive === 1 && r.productId !== targetProd.id);
+    if (hasStrayActive) return true;
+
+    const onTarget = rows.find((r) => r.productId === targetProd.id);
+    if (!onTarget) return true;
+    if (onTarget.isActive !== 1) return true;
+    if (recureLegacy && onTarget.managed !== "auto") return true;
+    if (onTarget.publicName !== w.cls.publicName) return true;
+    if (onTarget.refillDays !== w.cls.refillDays) return true;
+    if (Math.abs(onTarget.rateSnapshot - Number(w.row.rate_idr_per_1k)) >= 1) return true;
     return false;
   });
 
-  const productIndex = needsSync.length > 0 && db.canSpend(3) ? await loadCanonicalProductIndex(db) : null;
   const minOrderRp = pediaEffectiveMinOrderRp({ managed: "auto" });
   const serviceUpdatesBatch: PediaServiceUpdateInput[] = [];
   let upsertedCount = 0;
@@ -1134,20 +1262,19 @@ export async function rebalancePediaCuratedPool(
 
   if (productIndex) {
     for (const w of needsSync) {
-      if (upsertedCount >= maxUpserts || !db.canSpend(5)) break;
+      if (upsertedCount >= maxUpserts || !db.canSpend(6)) break;
       attemptedCount++;
       const sid = Number(w.row.service_id);
-      const prev = existingByServiceId.get(sid);
+      const rows = existingRowsByServiceId.get(sid) ?? [];
       const cls = w.cls;
 
-      let prod: CanonicalProductEntry | null = null;
-      if (prev) {
-        prod = [...productIndex.bySlug.values()].find((p) => p.id === prev.productId) ?? null;
-      }
-      if (!prod) {
-        prod = await resolveOrCreateProductForService(db, cls, productIndex);
-      }
+      // Always consolidate onto the canonical product (never leave tiers stranded on duplicate `auto-*` slugs)
+      const prod = await resolveOrCreateProductForService(db, cls, productIndex, true);
       if (!prod) continue;
+
+      const prevOnTarget = rows.find((r) => r.productId === prod.id);
+      const prevAnyActive = rows.find((r) => r.isActive === 1);
+      const prev = prevOnTarget ?? prevAnyActive;
 
       const cappedMax =
         cls.inputKind === "comments"
@@ -1190,7 +1317,22 @@ export async function rebalancePediaCuratedPool(
           ? 1
           : 0;
 
-      if (prev) {
+      // FK-safe consolidation: retire any duplicate active tier rows for this service on other (e.g. `auto-*`) products
+      if (rows.some((r) => r.isActive === 1 && r.productId !== prod.id)) {
+        const dedupRes = await db
+          .execRun(
+            `UPDATE pedia_tiers
+                SET is_active=0, auto_disabled_reason='pool_replaced', updated_at=datetime('now')
+              WHERE supplier=? AND supplier_service_id=? AND product_id!=? AND is_active=1`,
+            PEDIA_SALE_PROVIDER,
+            sid,
+            prod.id,
+          )
+          .catch(() => ({ changes: 0 }));
+        retiredCount += Number((dedupRes as { changes?: number })?.changes ?? 0);
+      }
+
+      if (prevOnTarget) {
         await db.execRun(
           `UPDATE pedia_tiers
               SET tier=?, label_note=?, price_group='G2', markup_pct=?, min_profit_rp=?,
@@ -1219,7 +1361,7 @@ export async function rebalancePediaCuratedPool(
           cls.dropLabel,
           cls.speedPerDay,
           cls.inputKind,
-          prev.id,
+          prevOnTarget.id,
         );
       } else {
         await db.execRun(
