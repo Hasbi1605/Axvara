@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "build:fast": "NEXT_SKIP_TYPECHECK=1 NEXT_SKIP_LINT=1 next build",
-    "build:pages": "npx @cloudflare/next-on-pages && node scripts/patch-pages-routes.js",
+    "build:pages": "npx @cloudflare/next-on-pages && node scripts/patch-pages-routes.js && node scripts/dedupe-pages-worker.cjs",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
