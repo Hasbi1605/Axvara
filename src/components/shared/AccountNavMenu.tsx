@@ -3,7 +3,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
-  Activity,
   ChevronDown,
   LayoutDashboard,
   Package,
@@ -150,19 +149,11 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
   }
 
   const balanceText = formatHeaderBalance(session.shopping, lang);
-  const onPediaSubdomain =
-    mounted &&
-    typeof window !== "undefined" &&
-    window.location.hostname.toLowerCase().startsWith("pedia.");
-  const onPediaPath = pathname === "/pedia" || pathname.startsWith("/pedia/");
-  const pediaHubHref = onPediaSubdomain ? "/monitoring" : "/pedia/monitoring";
-  const pediaHubCrossHost = onPediaSubdomain || onPediaPath ? false : crossHost;
   const menuItems = [
-    { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard, cross: crossHost },
-    { href: pediaHubHref, label: en ? "Pedia Monitoring" : "Monitoring Pedia", icon: Activity, cross: pediaHubCrossHost },
-    { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package, cross: crossHost },
-    { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet, cross: crossHost },
-    { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck, cross: crossHost },
+    { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard },
+    { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package },
+    { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet },
+    { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck },
   ];
 
   return (
@@ -249,7 +240,7 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
                 <PortalLink
                   key={item.href}
                   href={item.href}
-                  crossHost={item.cross}
+                  crossHost={crossHost}
                   role="menuitem"
                   onClick={() => setOpen(false)}
                   className={`flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-white/80 transition hover:bg-white/[0.07] hover:text-white ${FOCUS}`}

@@ -149,8 +149,11 @@ describe("AccountNavMenu across Market, Pedia, and Games headers", () => {
     const menu = await screen.findByRole("menu", { name: "Menu akun" });
     expect(menu.textContent).toContain("Muhammad Hifzi");
     expect(menu.textContent).toContain("Isi saldo");
+    expect(menu.textContent).toContain("Dashboard akun");
     expect(menu.textContent).toContain("Pesanan saya");
+    expect(menu.textContent).toContain("Saldo & mutasi");
     expect(menu.textContent).toContain("Keamanan & PIN");
+    expect(screen.queryByRole("menuitem", { name: /Monitoring Pedia|Pedia Monitoring/i })).toBeNull();
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());

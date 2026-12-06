@@ -315,7 +315,7 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
     expect(optionValues).toEqual(["refill", "speed_up", "other"]);
   });
 
-  it("renders clean Layanan & Monitoring bar on /pedia homepage, AccountNavMenu link, and checkout ServiceInfoCard detail drawer", async () => {
+  it("renders clean Layanan & Monitoring bar on /pedia homepage, omits Monitoring Pedia from AccountNavMenu, and renders checkout ServiceInfoCard detail drawer", async () => {
     navState.pathname = "/";
     document.cookie = "__session=clerk_session_jwt; path=/";
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
@@ -387,8 +387,8 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
 
     const trigger = await screen.findByRole("button", { name: /Menu akun, saldo Rp10\.000/i });
     fireEvent.click(trigger);
-    const pediaLink = screen.getByRole("menuitem", { name: /Monitoring Pedia/i });
-    expect(pediaLink.getAttribute("href")).toBe("/pedia/monitoring");
+    expect(screen.queryByRole("menuitem", { name: /Monitoring Pedia|Pedia Monitoring/i })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /Dashboard akun/i }).getAttribute("href")).toBe("/akun");
 
     const memberBar = document.querySelector("[data-pedia-member-bar]");
     expect(memberBar).toBeTruthy();
