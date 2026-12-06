@@ -5959,7 +5959,7 @@ bukan bukti skip. Agent tetap berhenti setelah git push, tidak memantau rilis.
 GitHub secret `HEROKU_API_KEY_AKUN1` dari `.heroku-credentials` ignored. Pages tiga
 secret_text existing WHATSAPP_GATEWAY_URL (Heroku existing), WHATSAPP_WEBHOOK_TOKEN
 (sama AXVARA_WEBHOOK_TOKEN Heroku), WHATSAPP_BOT_NUMBER=6283181632507; tidak menambah
-env Pages. DATABASE_URL/URL/token/TARGET_GROUP_ID Heroku existing dipertahankan.
+env Pages. DATABASE_URL/URL/token/TARGET_GROUP_ID Heroku existing dipertahankan (6 config var warisan tak terpakai `CF_ACCOUNT_ID`, `CF_API_EMAIL`, `CF_API_KEY`, `CF_D1_DB_ID`, `WR_API_KEY`, `WR_PROXY_TOKEN` dihapus 6 Des 2026).
 Nomor awal6283181632507 dipakai hanya untuk bootstrap kompatibel. Nomor sesi aktif
 dibaca dari `axvara_wa_runtime`, bukan env WA_BOT_NUMBER/WHATSAPP_BOT_NUMBER lama.
 

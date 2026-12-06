@@ -26,7 +26,7 @@ laporan `../docs/security/dependency-audit-2026-10-27.md`. Deploy tetap hanya CI
   upload session lokal, atau deploy manual. Setelah push diterima berhenti.
 - Secret CI `HEROKU_API_KEY_AKUN1` berasal dari root `.heroku-credentials` ignored;
   konfigurasi Heroku existing `DATABASE_URL`, `AXVARA_WEBHOOK_TOKEN`,
-  `AXVARA_WEBHOOK_URL`, `PUBLIC_BASE_URL`, `TARGET_GROUP_ID` dipertahankan.
+  `AXVARA_WEBHOOK_URL`, `PUBLIC_BASE_URL`, `TARGET_GROUP_ID` (serta bootstrap `WA_BOT_NUMBER`) dipertahankan; 6 config var warisan tak terpakai (`CF_ACCOUNT_ID`, `CF_API_EMAIL`, `CF_API_KEY`, `CF_D1_DB_ID`, `WR_API_KEY`, `WR_PROXY_TOKEN`) sudah dihapus pada 6 Desember 2026 (backup lokal ignored `.heroku-credentials.legacy-backup-20261206`, chmod 600).
   Pages `WHATSAPP_WEBHOOK_TOKEN` harus sama dengan token gateway.
 - Nomor awal `6283181632507` hanya bootstrap; nomor aktif/revisi/pin grup tersimpan
   di singleton PG `axvara_wa_runtime`. Admin action:number → `/notification-number`
