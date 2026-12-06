@@ -596,7 +596,7 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                           )}
                           <div className="min-w-0 flex-1 space-y-2.5 text-left">
                             <p className="font-semibold text-stone-900">
-                              Binance Pay · USDT (0% Gas)
+                              Binance Pay · USDT
                             </p>
                             {bill.recipient_id && (
                               <div>
@@ -805,38 +805,19 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                               {t("QRIS (Instan · IDR)", "QRIS (Instant · IDR)")}
                             </button>
                           )}
-                          {topupMethods.binance_pay && (
+                          {(topupMethods.crypto || topupMethods.binance_pay) && (
                             <button
                               type="button"
-                              aria-pressed={selectedMethod === "binance_pay"}
+                              aria-pressed={selectedMethod === "crypto" || selectedMethod === "binance_pay"}
                               onClick={() => {
-                                setSelectedMethod("binance_pay");
-                                topupIntentRef.current = makeHexIntent();
+                                if (selectedMethod === "qris") {
+                                  const hasAvailNet = activeCryptoOptions.some((c) => c.available);
+                                  setSelectedMethod(topupMethods.crypto && hasAvailNet ? "crypto" : topupMethods.binance_pay ? "binance_pay" : "crypto");
+                                  topupIntentRef.current = makeHexIntent();
+                                }
                               }}
                               className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
-                                selectedMethod === "binance_pay"
-                                  ? "border-stone-900 bg-stone-900 text-white"
-                                  : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
-                              }`}
-                            >
-                              <span>Binance Pay · USDT</span>
-                              {activeBinanceOffer && (
-                                <span className={`ml-1.5 text-xs ${selectedMethod === "binance_pay" ? "text-amber-300" : "text-stone-500"}`}>
-                                  ≈ US${activeBinanceOffer.amount_text}
-                                </span>
-                              )}
-                            </button>
-                          )}
-                          {topupMethods.crypto && (
-                            <button
-                              type="button"
-                              aria-pressed={selectedMethod === "crypto"}
-                              onClick={() => {
-                                setSelectedMethod("crypto");
-                                topupIntentRef.current = makeHexIntent();
-                              }}
-                              className={`min-h-10 cursor-pointer rounded-lg border px-4 text-[13px] font-medium transition ${
-                                selectedMethod === "crypto"
+                                selectedMethod === "crypto" || selectedMethod === "binance_pay"
                                   ? "border-stone-900 bg-stone-900 text-white"
                                   : "border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100"
                               }`}
@@ -846,51 +827,70 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                           )}
                         </div>
 
-                        {selectedMethod === "binance_pay" && (
-                          <p className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
-                            {t(
-                              "0% fee jaringan. Kode unik desimal ditambahkan saat tagihan dibuat untuk verifikasi otomatis (atau pakai Order ID Binance).",
-                              "0% network fee. A unique decimal code is added when creating the invoice for auto-detection (or verify via Binance Order ID).",
+                        {(selectedMethod === "crypto" || selectedMethod === "binance_pay") && (activeCryptoOptions.length > 0 || topupMethods.binance_pay) && (
+                          <div className="space-y-2">
+                            {activeCryptoOptions.length > 0 && (
+                              <div className="space-y-1.5">
+                                <p className="text-[11px] font-medium text-stone-600">{t("Pilih jaringan USDT", "Choose USDT network")}</p>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  {activeCryptoOptions.map((opt) => {
+                                    const isSelected = selectedMethod === "crypto" && effectiveCryptoNet === opt.id && opt.available;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        disabled={!opt.available}
+                                        aria-pressed={isSelected}
+                                        onClick={() => {
+                                          setSelectedMethod("crypto");
+                                          setSelectedCryptoNet(opt.id);
+                                          topupIntentRef.current = makeHexIntent();
+                                        }}
+                                        className={`flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-left text-xs transition ${
+                                          !opt.available
+                                            ? "cursor-not-allowed border-stone-200 bg-stone-50 text-stone-400 opacity-70"
+                                            : isSelected
+                                              ? "cursor-pointer border-stone-900 bg-stone-900 text-white"
+                                              : "cursor-pointer border-stone-200 bg-white text-stone-800 hover:border-stone-400"
+                                        }`}
+                                      >
+                                        <span className="font-semibold">USDT · {opt.network_label}</span>
+                                        <span className={`shrink-0 font-mono text-[11px] ${isSelected ? "text-amber-300" : "text-stone-500"}`}>
+                                          {opt.available && opt.amount_text
+                                            ? `US$${opt.amount_text}`
+                                            : opt.min_total_text
+                                              ? `Min. US$${opt.min_total_text}`
+                                              : t("Tidak tersedia", "Unavailable")}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             )}
-                          </p>
-                        )}
 
-                        {selectedMethod === "crypto" && activeCryptoOptions.length > 0 && (
-                          <div className="space-y-1.5">
-                            <p className="text-[11px] font-medium text-stone-600">{t("Pilih jaringan USDT", "Choose USDT network")}</p>
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              {activeCryptoOptions.map((opt) => {
-                                const isSelected = effectiveCryptoNet === opt.id && opt.available;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    disabled={!opt.available}
-                                    aria-pressed={isSelected}
-                                    onClick={() => {
-                                      setSelectedCryptoNet(opt.id);
-                                      topupIntentRef.current = makeHexIntent();
-                                    }}
-                                    className={`flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-left text-xs transition ${
-                                      !opt.available
-                                        ? "cursor-not-allowed border-stone-200 bg-stone-50 text-stone-400 opacity-70"
-                                        : isSelected
-                                          ? "cursor-pointer border-stone-900 bg-stone-900 text-white"
-                                          : "cursor-pointer border-stone-200 bg-white text-stone-800 hover:border-stone-400"
-                                    }`}
-                                  >
-                                    <span className="font-semibold">USDT · {opt.network_label}</span>
-                                    <span className={`shrink-0 font-mono text-[11px] ${isSelected ? "text-amber-300" : "text-stone-500"}`}>
-                                      {opt.available && opt.amount_text
-                                        ? `US$${opt.amount_text}`
-                                        : opt.min_total_text
-                                          ? `Min. US$${opt.min_total_text}`
-                                          : t("Tidak tersedia", "Unavailable")}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            {topupMethods.binance_pay && (
+                              <button
+                                type="button"
+                                aria-pressed={selectedMethod === "binance_pay"}
+                                onClick={() => {
+                                  setSelectedMethod("binance_pay");
+                                  topupIntentRef.current = makeHexIntent();
+                                }}
+                                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border px-3 text-left text-xs transition ${
+                                  selectedMethod === "binance_pay"
+                                    ? "cursor-pointer border-stone-900 bg-stone-900 text-white"
+                                    : "cursor-pointer border-stone-200 bg-white text-stone-800 hover:border-stone-400"
+                                }`}
+                              >
+                                <span className="font-semibold">Binance Pay · USDT</span>
+                                {activeBinanceOffer && (
+                                  <span className={`shrink-0 font-mono text-[11px] ${selectedMethod === "binance_pay" ? "text-amber-300" : "text-stone-500"}`}>
+                                    US${activeBinanceOffer.amount_text}
+                                  </span>
+                                )}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -972,6 +972,9 @@ export function BuyerWalletPanel({ botUrl, topup = false }: { botUrl: string | n
                     <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3 text-sm">
                       <div className="min-w-0">
                         <strong className="text-stone-900">{walletActivityLabel(entry.reason, locale)}</strong>
+                        {entry.note ? (
+                          <p className="mt-0.5 break-words text-xs text-stone-600">{entry.note}</p>
+                        ) : null}
                         <p className="break-all text-xs text-stone-500">
                           {entry.reference ? `${entry.reference} · ` : ""}
                           {formatWibDateTime(entry.created_at, locale)}

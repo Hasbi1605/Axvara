@@ -18,7 +18,8 @@ import { formatRupiah } from "@/lib/utils";
  * membuka grup lain menutup yang sebelumnya, dan mengklik grup yang sama menutupnya.
  * Menutup grup yang memuat pilihan menghapus pilihan eksplisit (selectedId null); header tertutup tidak menampilkan
  * ringkasan "Dipilih"/logo kedua. Grup Crypto memakai header khusus (judul + total USD + chip logo bulat) dan panel `CryptoPanel`
- * (subgrup Populer/Stablecoin, baris logo+simbol+jaringan; koin di bawah minimum nonaktif dengan "Min. US$x"). Semua metode tanpa pencarian.
+ * (subgrup Populer/Stablecoin, baris logo+simbol+jaringan, serta opsi Binance Pay tepat di bawah USDT; koin di bawah minimum
+ * nonaktif dengan "Min. US$x"). Semua metode tanpa pencarian.
  * Satu grup radio native (`name="checkout-pay"`): radio di panel tersembunyi tidak bisa difokus.
  */
 export type WalletPaymentSlot =
@@ -295,26 +296,45 @@ function QrisCard({ option, selectedId, onSelect, disabled, copy, badge }: Share
   );
 }
 
-function BinancePayCard({ option, selectedId, onSelect, disabled, copy, locale }: Shared & { option: BinancePayOption; locale: PayLocale }) {
+/** Logo bulat Binance Pay untuk baris & chip header Crypto. */
+function BinanceCoinLogo({ option, size = 24, ring = false }: { option: BinancePayOption; size?: 24 | 20; ring?: boolean }) {
+  const logo = methodLogo(option);
+  const box = size === 24 ? "h-6 w-6" : "h-5 w-5";
   return (
-    <PayOptionCard
-      option={option}
-      selected={selectedId === option.id}
-      disabled={disabled}
-      onSelect={() => onSelect(option.id)}
-      reason={copy.unavailable}
-      name={
-        <span className="inline-flex flex-wrap items-center gap-2">
-          {option.label}
-          <span className="rounded-full border border-[#FFB800]/35 bg-[#FFB800]/15 px-2 py-0.5 text-[10px] font-bold leading-4 text-[#FFD66B]">
-            {copy.binancePayBadge}
-          </span>
-        </span>
-      }
-      meta={<span>{copy.binancePaySub}</span>}
-      amount={usdFor(option.usdText, locale)}
-      caption={locale === "en" ? "+ unique code" : "+ kode unik"}
-    />
+    <span aria-hidden data-coin-logo className={`flex ${box} shrink-0 items-center justify-center overflow-hidden rounded-full bg-white${ring ? " ring-2 ring-[#0B1228]" : ""}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={logo ? logo.src : "/payments/binance-pay.svg"} alt="" aria-hidden width={size - 4} height={size - 4} className="h-4 w-4 object-contain" draggable={false} />
+    </span>
+  );
+}
+
+/** Baris Binance Pay di dalam grup Crypto (tepat di bawah USDT): ringkas tanpa badge atau teks helper berlebih. */
+function BinancePayRow({ option, selected, disabled, onSelect, locale }: { option: BinancePayOption; selected: boolean; disabled: boolean; onSelect: () => void; locale: PayLocale }) {
+  const unavailable = !option.available;
+  return (
+    <label
+      aria-disabled={unavailable || undefined}
+      className={`${ROW} ${FOCUS} ${selected ? "bg-white/[0.06] ring-1 ring-inset ring-[#00E5FF]/50" : ""} ${unavailable ? "cursor-not-allowed opacity-55" : `cursor-pointer ${selected ? "" : "hover:bg-white/[0.06]"}`} ${!unavailable && disabled ? "opacity-60" : ""}`}
+    >
+      <input
+        type="radio"
+        name="checkout-pay"
+        value={option.id}
+        checked={selected}
+        disabled={disabled || unavailable}
+        onChange={() => { if (!unavailable && !disabled) onSelect(); }}
+        className="sr-only"
+      />
+      <BinanceCoinLogo option={option} />
+      <span className="min-w-0 text-[14px] leading-5">
+        <span className="font-semibold text-white">{option.label}</span>
+        {" "}<span className="ml-1 text-[12px] font-normal text-white/60">USDT</span>
+      </span>
+      <span className="flex items-center gap-2.5">
+        <span className="whitespace-nowrap text-[12px] tabular-nums text-white/60">{usdFor(option.usdText, locale)}</span>
+        <RadioDot checked={selected} />
+      </span>
+    </label>
   );
 }
 
@@ -520,7 +540,7 @@ function NetworkChip({ option, selected, disabled, onSelect, copy }: { option: C
   );
 }
 
-function CryptoPanel({ options, shared, open }: { options: CryptoOption[]; shared: Shared; open: boolean }) {
+function CryptoPanel({ options, binanceOptions, shared, open, locale }: { options: CryptoOption[]; binanceOptions: BinancePayOption[]; shared: Shared; open: boolean; locale: PayLocale }) {
   const { copy, selectedId, onSelect, disabled } = shared;
   const [expanded, setExpanded] = useState<string | null>(null);
   const entries = symbolEntries(options);
@@ -556,6 +576,7 @@ function CryptoPanel({ options, shared, open }: { options: CryptoOption[]; share
     { key: "popular", title: copy.cryptoSubPopular, items: sorted(entries.filter((entry) => entry.group === "popular")) },
     { key: "stable", title: copy.cryptoSubStable, items: sorted(entries.filter((entry) => entry.group === "stable")) },
   ]).filter((section) => section.items.length > 0);
+  const hasStableSection = sections.some((section) => section.key === "stable");
 
   return (
     <div className="space-y-3">
@@ -583,9 +604,39 @@ function CryptoPanel({ options, shared, open }: { options: CryptoOption[]; share
                 </div>
               );
             })}
+            {section.key === "stable" && binanceOptions.length > 0 && (
+              <div className="mt-0.5 border-t border-white/[0.08] pt-1">
+                {binanceOptions.map((option) => (
+                  <BinancePayRow
+                    key={option.id}
+                    option={option}
+                    selected={selectedId === option.id}
+                    disabled={disabled}
+                    onSelect={() => onSelect(option.id)}
+                    locale={locale}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </div>
       ))}
+      {!hasStableSection && binanceOptions.length > 0 && (
+        <div role="group" aria-label={copy.cryptoSubStable}>
+          <div className={`grid gap-0.5 p-1.5 ${SURFACE} border-white/10`}>
+            {binanceOptions.map((option) => (
+              <BinancePayRow
+                key={option.id}
+                option={option}
+                selected={selectedId === option.id}
+                disabled={disabled}
+                onSelect={() => onSelect(option.id)}
+                locale={locale}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -599,22 +650,28 @@ function selectedSummary(option: PayOption, copy: Copy): string {
 
 type Group = { key: GroupKey; title: string; options: PayOption[] };
 
-function GroupSection({ group, open, onToggle, selected, shared }: { group: Group; open: boolean; onToggle: () => void; selected: PayOption | null; shared: Shared }) {
+function GroupSection({ group, open, onToggle, selected, shared, locale }: { group: Group; open: boolean; onToggle: () => void; selected: PayOption | null; shared: Shared; locale: PayLocale }) {
   const { copy, disabled } = shared;
   const panelId = `pay-group-${group.key}`;
   const total = group.options.length;
   const availableCount = group.options.filter((option) => option.available).length;
   const gatewayGroup = group.key === "va" || group.key === "ewallet" || group.key === "other";
   const cryptoGroup = group.key === "crypto";
-  const cryptoOptions = cryptoGroup ? (group.options as CryptoOption[]) : [];
-  const symbolCount = new Set(cryptoOptions.map((option) => option.label.trim().toUpperCase())).size;
-  // Total USD identik untuk semua koin (angka server apa adanya); tanpa koin tersedia tidak ada keterangan jumlah.
-  const firstCoin = cryptoOptions.find((option) => option.available);
+  const cryptoOptions = cryptoGroup ? group.options.filter((option): option is CryptoOption => option.kind === "crypto") : [];
+  const binancePayOptions = cryptoGroup ? group.options.filter((option): option is BinancePayOption => option.kind === "binance_pay") : [];
+  const symbolCount = new Set(cryptoOptions.map((option) => option.label.trim().toUpperCase())).size + binancePayOptions.length;
+  const previewCrypto = previewCoins(cryptoOptions);
+  const previewChipCount = previewCrypto.length + binancePayOptions.length;
+  const cheapestUsd = cryptoGroup
+    ? [...binancePayOptions, ...cryptoOptions]
+        .filter((option) => option.available && Boolean(option.usdText))
+        .reduce<string | null>((min, option) => (min === null || Number(option.usdText) < Number(min) ? option.usdText : min), null)
+    : null;
   const gatewayOptions = gatewayGroup ? (group.options as GatewayOption[]) : [];
   // Biaya termurah di grup = estimasi server apa adanya (tanpa hitung ulang); tanpa kanal tersedia = keterangan belum tersedia.
   const cheapest = gatewayOptions.filter(isAvailableGateway).reduce<number | null>((min, option) => (min === null || option.feeIdr < min ? option.feeIdr : min), null);
   const caption = cryptoGroup
-    ? (firstCoin ? copy.cryptoCaption(firstCoin.usdText) : null)
+    ? (cheapestUsd ? copy.cryptoCaption(cheapestUsd) : null)
     : gatewayGroup ? (cheapest === null ? copy.gatewayCaptionNone : cheapest > 0 ? copy.gatewayCaptionFrom(cheapest) : copy.gatewayCaptionFree) : null;
   const summary = !open && selected ? selectedSummary(selected, copy) : null;
   const countText = gatewayGroup ? (availableCount === 0 ? copy.noneAvailable : copy.availableCount(availableCount)) : null;
@@ -635,9 +692,10 @@ function GroupSection({ group, open, onToggle, selected, shared }: { group: Grou
         {cryptoGroup ? (
           <span data-coin-chips className="flex w-full items-center">
             <span className="flex items-center -space-x-1.5">
-              {previewCoins(cryptoOptions).map((option) => <CoinLogo key={option.id} option={option} ring />)}
+              {previewCrypto.map((option) => <CoinLogo key={option.id} option={option} ring />)}
+              {binancePayOptions.map((option) => <BinanceCoinLogo key={option.id} option={option} ring />)}
             </span>
-            {symbolCount > previewCoins(cryptoOptions).length && <span aria-hidden className="ml-2 text-[12px] text-white/60">{copy.moreChips(symbolCount - previewCoins(cryptoOptions).length)}</span>}
+            {symbolCount > previewChipCount && <span aria-hidden className="ml-2 text-[12px] text-white/60">{copy.moreChips(symbolCount - previewChipCount)}</span>}
           </span>
         ) : (
           <span data-bank-chips className="flex w-full items-center">
@@ -649,14 +707,14 @@ function GroupSection({ group, open, onToggle, selected, shared }: { group: Grou
         )}
         {summary && selected && (
           <span data-selected-summary className="flex w-full items-center gap-2 text-[12px] leading-4 text-white">
-            {selected.kind === "crypto" ? <CoinLogo option={selected} /> : <LogoChip option={selected} ring />}
+            {selected.kind === "crypto" ? <CoinLogo option={selected} /> : selected.kind === "binance_pay" ? <BinanceCoinLogo option={selected} /> : <LogoChip option={selected} ring />}
             <span className="min-w-0">{copy.selectedPrefix}: {summary}</span>
           </span>
         )}
       </button>
       <Collapse open={open} id={panelId}>
         <div className="space-y-2 pt-2">
-          {cryptoGroup ? <CryptoPanel options={cryptoOptions} shared={shared} open={open} /> : <GatewayPanel options={gatewayOptions} groupKey={group.key as GatewayGroupKey} shared={shared} />}
+          {cryptoGroup ? <CryptoPanel options={cryptoOptions} binanceOptions={binancePayOptions} shared={shared} open={open} locale={locale} /> : <GatewayPanel options={gatewayOptions} groupKey={group.key as GatewayGroupKey} shared={shared} />}
         </div>
       </Collapse>
     </section>
@@ -688,18 +746,18 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
     { key: "va", title: copy.groupVa, options: ordered(gateways.filter((option) => option.group === "va")) },
     { key: "ewallet", title: copy.groupEwallet, options: orderedEwallet(gateways.filter((option) => option.group === "ewallet")) },
     { key: "other", title: copy.groupOther, options: ordered(gateways.filter((option) => option.group === "other")) },
-    { key: "crypto", title: copy.groupCrypto, options: cryptos }, // urutan kurasi server; CryptoPanel mengelompokkan per simbol
+    { key: "crypto", title: copy.groupCrypto, options: [...cryptos, ...binancePays] }, // USDT lalu Binance Pay tepat di bawahnya
   ] as Group[]).filter((group) => group.options.length > 0);
 
   const selected = options.find((option) => option.id === selectedId) ?? null;
-  const groupOf = (option: PayOption | null): GroupKey | "qris" | "binance_pay" | null => (
-    !option ? null : option.kind === "qris" ? "qris" : option.kind === "binance_pay" ? "binance_pay" : option.kind === "crypto" ? "crypto" : option.group
+  const groupOf = (option: PayOption | null): GroupKey | "qris" | null => (
+    !option ? null : option.kind === "qris" ? "qris" : option.kind === "crypto" || option.kind === "binance_pay" ? "crypto" : option.group
   );
   const selectedGroup = groupOf(selected);
 
-  // Awal: satu grup non-QRIS yang memuat pilihan terbuka (mis. pilihan dipulihkan dari quote). QRIS/Binance Pay selalu terlihat, tanpa state buka.
+  // Awal: satu grup non-QRIS yang memuat pilihan terbuka (mis. pilihan dipulihkan dari quote). QRIS selalu terlihat, tanpa state buka.
   useEffect(() => {
-    if (seeded.current || !selectedGroup || selectedGroup === "qris" || selectedGroup === "binance_pay") return;
+    if (seeded.current || !selectedGroup || selectedGroup === "qris") return;
     seeded.current = true;
     setOpenGroup(selectedGroup);
   }, [selectedGroup]);
@@ -741,16 +799,9 @@ export function PaymentMethodPicker({ options, selectedId, onSelect, locale = "i
             ))}
           </div>
         )}
-        {binancePays.length > 0 && (
-          <div className="grid gap-2">
-            {binancePays.map((option) => (
-              <BinancePayCard key={option.id} option={option} {...shared} locale={locale} />
-            ))}
-          </div>
-        )}
         {groups.map((group) => (
           <GroupSection
-            key={group.key} group={group} shared={shared}
+            key={group.key} group={group} shared={shared} locale={locale}
             open={openGroup === group.key}
             onToggle={() => toggleGroup(group.key)}
             selected={selectedGroup === group.key ? selected : null}

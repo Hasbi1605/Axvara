@@ -361,15 +361,13 @@ export function payCopy(locale: PayLocale) {
     ctaGateway: (total: number) => (id ? `Buat Pesanan — estimasi ${rp(total)}` : `Place order — estimated ${rp(total)}`),
     ctaCrypto: (amountText: string) => (id ? `Buat Pesanan — ${usdFor(amountText, locale)}` : `Place order — ${usdFor(amountText, locale)}`),
     stagePrepare: id ? "Menyiapkan pembayaran…" : "Preparing payment…",
-    binancePaySub: id ? "USDT · 0% fee jaringan · otomatis + kode unik" : "USDT · 0% network fee · auto-detect + unique code",
-    binancePayBadge: id ? "0% Gas" : "0% Gas",
+    binancePaySub: "USDT",
     binancePayServiceFeeRow: id ? "Biaya layanan Binance Pay" : "Binance Pay service fee",
-    binancePayUniqueNote: id ? "Kode unik desimal ditambahkan saat tagihan dibuat untuk verifikasi otomatis." : "A unique decimal code is added on invoice creation for auto-detection.",
     railFootnote: {
       qris: id ? "QRIS diverifikasi otomatis." : "QRIS is verified automatically.",
       gateway: id ? "Dibayar di halaman penyedia pembayaran." : "Paid on the payment provider page.",
       crypto: "",
-      binance_pay: id ? "Diverifikasi otomatis lewat nominal unik, atau langsung via Order ID Binance." : "Auto-verified via unique amount, or directly via Binance Order ID.",
+      binance_pay: "",
     },
     redirect: id ? "Membuka halaman pesanan… Jangan tutup halaman atau buat pesanan ulang." : "Opening the order page… Do not close this page or create the order again.",
   };

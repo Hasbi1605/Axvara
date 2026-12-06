@@ -50,7 +50,7 @@ const OPTIONS: PayOption[] = [
 ];
 
 describe("Binance Pay storefront UI", () => {
-  it("renders Binance Pay as a 1-click direct card in PaymentMethodPicker with 0% Gas badge", () => {
+  it("renders Binance Pay inside the Crypto group right below USDT with no 0% Gas badge or cluttered helper text", () => {
     const onSelect = vi.fn();
     render(
       <PaymentMethodPicker
@@ -61,14 +61,30 @@ describe("Binance Pay storefront UI", () => {
       />,
     );
 
-    const radio = document.querySelector('input[type="radio"][value="binance_pay"]') as HTMLInputElement;
-    expect(radio).not.toBeNull();
-    const card = radio.closest("label")!;
-    expect(card.textContent).toContain("Binance Pay");
-    expect(card.textContent).toContain("0% Gas");
-    expect(card.textContent).toContain("US$1,63");
+    // Crypto group starts collapsed; Binance Pay is NOT a standalone top-level card.
+    const cryptoHeader = screen.getByRole("button", { name: /^Crypto/i });
+    expect(cryptoHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(cryptoHeader.textContent).toContain("US$1,63");
+    expect(screen.queryByText(/0% Gas/i)).toBeNull();
 
-    fireEvent.click(radio);
+    // Expand Crypto group -> USDT row appears first, Binance Pay row appears right below it.
+    fireEvent.click(cryptoHeader);
+    expect(cryptoHeader.getAttribute("aria-expanded")).toBe("true");
+
+    const cryptoPanel = document.getElementById("pay-group-crypto")!;
+    const usdtRadio = cryptoPanel.querySelector('input[type="radio"][value="nowpayments:usdtbsc"]') as HTMLInputElement;
+    const bnpRadio = cryptoPanel.querySelector('input[type="radio"][value="binance_pay"]') as HTMLInputElement;
+    expect(usdtRadio).not.toBeNull();
+    expect(bnpRadio).not.toBeNull();
+    expect(usdtRadio.compareDocumentPosition(bnpRadio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const bnpRow = bnpRadio.closest("label")!;
+    expect(bnpRow.textContent).toContain("Binance Pay");
+    expect(bnpRow.textContent).toContain("USDT");
+    expect(bnpRow.textContent).toContain("US$1,63");
+    expect(bnpRow.textContent).not.toMatch(/0% Gas|fee jaringan|kode unik/i);
+
+    fireEvent.click(bnpRadio);
     expect(onSelect).toHaveBeenCalledWith("binance_pay");
   });
 

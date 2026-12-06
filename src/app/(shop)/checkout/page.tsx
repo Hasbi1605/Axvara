@@ -729,7 +729,6 @@ function CheckoutInner() {
           <span>{copyForLocale.binancePayServiceFeeRow}</span><span className="shrink-0 tabular-nums">{usdFor(binanceSel.surchargeText, uiLocale)}</span>
         </div>
       )}
-      <p className="text-[11px] text-white/50">{copyForLocale.binancePayUniqueNote}</p>
     </div>
   ) : cryptoSel ? (
     // Revisi owner 6 Nov: rincian crypto cukup dua baris (Subtotal USD + Biaya layanan) di atas Total;
