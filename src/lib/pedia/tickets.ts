@@ -1,22 +1,26 @@
 import type { DatabaseAccess } from "@/lib/db-access";
 import type { Locale } from "@/lib/i18n/locale";
 import { pick } from "@/lib/pedia/api-locale";
-import { executePediaOrderCancel, isPediaOrderOwnedByBuyer } from "@/lib/pedia/cancel-action";
+import { isPediaOrderOwnedByBuyer } from "@/lib/pedia/cancel-action";
 import { notifyPediaNeedsCheck } from "@/lib/pedia/notify";
 import { callPediaProxy } from "@/lib/pedia/proxy";
 import { executePediaRefill } from "@/lib/pedia/refill-action";
 import { whiteLabel } from "@/lib/pedia/terms";
 import { escapeHtml } from "@/lib/telegram/messages/format";
 
-export const PEDIA_TICKET_CATEGORIES = ["refill", "cancel", "speed_up", "other"] as const;
+export const PEDIA_TICKET_CATEGORIES = ["refill", "speed_up", "other"] as const;
 export type PediaTicketCategory = (typeof PEDIA_TICKET_CATEGORIES)[number];
+
+/** Includes legacy `"cancel"` rows stored before cancel tickets were retired so history/admin views stay intact. */
+const PEDIA_TICKET_STORED_CATEGORIES = ["refill", "cancel", "speed_up", "other"] as const;
+export type PediaTicketStoredCategory = (typeof PEDIA_TICKET_STORED_CATEGORIES)[number];
 
 export type PediaTicketPublicStatus = "diproses" | "dijawab" | "ditutup";
 
 export type MemberPediaTicketItem = {
   ticketCode: string;
   orderCode: string | null;
-  category: PediaTicketCategory;
+  category: PediaTicketStoredCategory;
   subject: string;
   message: string;
   status: PediaTicketPublicStatus;
@@ -34,7 +38,7 @@ export type AdminPediaTicketRow = {
   order_code: string | null;
   supplier_service_id: number | null;
   supplier_order_id: string | null;
-  category: PediaTicketCategory;
+  category: PediaTicketStoredCategory;
   subject: string;
   message: string;
   status: string;
@@ -47,7 +51,7 @@ export type AdminPediaTicketRow = {
   updated_at: string;
 };
 
-const INDOSMM_TICKET_SUBCATEGORY: Record<PediaTicketCategory, number> = {
+const INDOSMM_TICKET_SUBCATEGORY: Record<PediaTicketStoredCategory, number> = {
   refill: 2,
   cancel: 4,
   speed_up: 6,
@@ -88,8 +92,6 @@ function defaultSubjectFor(category: PediaTicketCategory, orderCode: string | nu
   switch (category) {
     case "refill":
       return pick(locale, `Permintaan Refill${suffix}`, `Refill Request${suffix}`);
-    case "cancel":
-      return pick(locale, `Permintaan Pembatalan${suffix}`, `Cancellation Request${suffix}`);
     case "speed_up":
       return pick(locale, `Percepatan Pesanan${suffix}`, `Speed Up Order${suffix}`);
     default:
@@ -106,8 +108,8 @@ export function toPublicTicketStatus(rawStatus: unknown): PediaTicketPublicStatu
 
 function mapMemberTicket(row: Record<string, unknown>): MemberPediaTicketItem {
   const cat = String(row.category ?? "other");
-  const category = (PEDIA_TICKET_CATEGORIES as readonly string[]).includes(cat)
-    ? (cat as PediaTicketCategory)
+  const category = (PEDIA_TICKET_STORED_CATEGORIES as readonly string[]).includes(cat)
+    ? (cat as PediaTicketStoredCategory)
     : "other";
   const replyRaw = row.admin_reply == null ? "" : String(row.admin_reply);
   return {
@@ -342,7 +344,7 @@ export async function createMemberPediaTicket(
   let supplierTicketRef: string | null = null;
   let autoReplyText: string | null = null;
 
-  // Attempt instant API automation when a ticket asks for refill or cancellation on an eligible order.
+  // Attempt instant API automation when a ticket asks for refill on an eligible order.
   if (orderCode && category === "refill") {
     const refillRes = await executePediaRefill(db, orderCode, locale).catch(() => null);
     if (refillRes?.ok) {
@@ -350,14 +352,6 @@ export async function createMemberPediaTicket(
       forwardStatus = "forwarded";
       supplierTicketRef = `auto_${refillRes.mode}_refill`;
       autoReplyText = refillRes.message;
-    }
-  } else if (orderCode && category === "cancel") {
-    const cancelRes = await executePediaOrderCancel(db, orderCode, locale, { actor: "member" }).catch(() => null);
-    if (cancelRes?.ok) {
-      finalStatus = "answered";
-      forwardStatus = "forwarded";
-      supplierTicketRef = `auto_${cancelRes.mode}_cancel`;
-      autoReplyText = cancelRes.message;
     }
   }
 
@@ -486,8 +480,8 @@ export async function listAdminOpenPediaTickets(
     supplier_service_id:
       r.supplier_service_id != null ? Number(r.supplier_service_id) : null,
     supplier_order_id: r.supplier_order_id ? String(r.supplier_order_id) : null,
-    category: (PEDIA_TICKET_CATEGORIES as readonly string[]).includes(String(r.category))
-      ? (String(r.category) as PediaTicketCategory)
+    category: (PEDIA_TICKET_STORED_CATEGORIES as readonly string[]).includes(String(r.category))
+      ? (String(r.category) as PediaTicketStoredCategory)
       : "other",
     subject: String(r.subject ?? ""),
     message: String(r.message ?? ""),
@@ -632,8 +626,8 @@ export async function retryForwardPediaTicket(
   if (row.forward_status === "forwarded") {
     return { ok: false, status: 409, error: "already_forwarded" };
   }
-  const cat = (PEDIA_TICKET_CATEGORIES as readonly string[]).includes(String(row.category))
-    ? (String(row.category) as PediaTicketCategory)
+  const cat = (PEDIA_TICKET_STORED_CATEGORIES as readonly string[]).includes(String(row.category))
+    ? (String(row.category) as PediaTicketStoredCategory)
     : "other";
   const res = await callPediaProxy<{ accepted?: boolean; ok?: boolean; ticket_id?: string | number }>(
     "indosmm",

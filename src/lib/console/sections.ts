@@ -1,7 +1,6 @@
 export type ConsoleSectionKey =
   | "overview"
   | "pesanan"
-  | "pedia-hub"
   | "saldo"
   | "topup"
   | "affiliate"
@@ -11,7 +10,6 @@ export type ConsoleSectionKey =
 
 const VALID_SECTIONS = new Set<ConsoleSectionKey>([
   "pesanan",
-  "pedia-hub",
   "saldo",
   "topup",
   "affiliate",
@@ -19,6 +17,19 @@ const VALID_SECTIONS = new Set<ConsoleSectionKey>([
   "pengaturan",
   "telegram",
 ]);
+
+/** Detect retired `/akun/pedia-hub` URLs so the server redirects cleanly to `/pedia/monitoring`. */
+export function isLegacyPediaHubPathname(
+  paramsSection: string[] | undefined,
+  headerPathname: string | null,
+): boolean {
+  if (paramsSection && paramsSection.length === 1 && paramsSection[0] === "pedia-hub") {
+    return true;
+  }
+  if (!headerPathname) return false;
+  const clean = headerPathname.replace(/\.rsc$/i, "").replace(/\/+$/, "");
+  return clean === "/akun/pedia-hub";
+}
 
 /** Resolve canonical buyer-console section key from a pathname string. */
 export function parseAccountPathname(

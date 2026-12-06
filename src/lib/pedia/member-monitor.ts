@@ -8,7 +8,11 @@ import { computePediaPrice } from "@/lib/pedia/pricing";
 import { callPediaProxy } from "@/lib/pedia/proxy";
 import { PEDIA_SALE_PROVIDER } from "@/lib/pedia/sales-policy";
 import { pediaServiceHealth, type PediaServiceHealth } from "@/lib/pedia/service-stats";
-import { mapServiceUpdateRow, type MemberPediaServiceUpdateItem } from "@/lib/pedia/service-updates";
+import {
+  decodeBasicHtmlEntities,
+  mapServiceUpdateRow,
+  type MemberPediaServiceUpdateItem,
+} from "@/lib/pedia/service-updates";
 import { whiteLabel } from "@/lib/pedia/terms";
 
 export type MemberPediaMonitorItem = {
@@ -100,9 +104,9 @@ function mapMonitorRow(row: Record<string, unknown>, minOrderRp: number): Member
 
   const platform = String(row.platform ?? "");
   const productSlug = String(row.product_slug ?? "");
-  const productName = whiteLabel(String(row.product_name ?? "")).slice(0, 120);
+  const productName = decodeBasicHtmlEntities(whiteLabel(String(row.product_name ?? ""))).slice(0, 120);
   const rawName = String(row.public_name ?? row.label_note ?? row.product_name ?? "");
-  const serviceName = whiteLabel(rawName).slice(0, 180) || productName;
+  const serviceName = decodeBasicHtmlEntities(whiteLabel(rawName)).slice(0, 180) || productName;
   const pricePer1k = computePediaPrice({
     supplierRatePer1k: rate,
     quantity: 1000,
@@ -175,7 +179,7 @@ function pauseReasonLabel(reason: unknown): string {
 
 function sanitizeSpecText(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const cleaned = whiteLabel(String(raw))
+  const cleaned = decodeBasicHtmlEntities(whiteLabel(String(raw)))
     .replace(/https?:\/\/(?:www\.|ai\.)?indosmm\.(?:id|web\.id)[^\s)\]]*/gi, "https://pedia.axvara.tech")
     .trim();
   return cleaned || null;
@@ -211,7 +215,7 @@ export async function describePediaServiceForMember(
     (PEDIA_PLATFORM_LABEL as Record<string, string>)[platform] ??
     platform;
   const serviceName =
-    whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")).slice(0, 180) ||
+    decodeBasicHtmlEntities(whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? ""))).slice(0, 180) ||
     "Layanan Pedia";
   const rate = Number(row.rate_idr_per_1k ?? 0);
   const pricePer1k =
@@ -467,7 +471,9 @@ export async function queryMemberPediaMonitor(
         pediaPlatform(plat)?.label ??
         (PEDIA_PLATFORM_LABEL as Record<string, string>)[plat] ??
         plat,
-      serviceName: whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")).slice(0, 180),
+      serviceName: decodeBasicHtmlEntities(
+        whiteLabel(String(row.public_name ?? row.label_note ?? row.product_name ?? "")),
+      ).slice(0, 180),
       reasonLabel: pauseReasonLabel(row.auto_disabled_reason),
       updatedAt: String(row.updated_at ?? ""),
     };

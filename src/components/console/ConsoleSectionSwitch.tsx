@@ -4,7 +4,6 @@ import { Suspense } from "react";
 import * as NextNavigation from "next/navigation";
 import ConsoleOverviewView from "@/components/console/views/ConsoleOverviewView";
 import ConsoleOrdersView from "@/components/console/views/ConsoleOrdersView";
-import ConsolePediaHubView from "@/components/console/views/ConsolePediaHubView";
 import ConsoleAffiliateView from "@/components/console/views/ConsoleAffiliateView";
 import ConsoleSettingsView from "@/components/console/views/ConsoleSettingsView";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
@@ -62,9 +61,6 @@ export default function ConsoleSectionSwitch({
   switch (activeSection) {
     case "pesanan":
       view = <ConsoleOrdersView />;
-      break;
-    case "pedia-hub":
-      view = <ConsolePediaHubView />;
       break;
     case "saldo":
       view = <BuyerWalletPanel key="saldo" />;

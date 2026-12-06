@@ -3,12 +3,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   ChevronDown,
   LayoutDashboard,
   Package,
   Plus,
   ShieldCheck,
-  Sparkles,
   UserRound,
   Wallet,
 } from "lucide-react";
@@ -155,11 +155,11 @@ export function AccountNavMenu({ enabled = false, locale }: AccountNavMenuProps)
     typeof window !== "undefined" &&
     window.location.hostname.toLowerCase().startsWith("pedia.");
   const onPediaPath = pathname === "/pedia" || pathname.startsWith("/pedia/");
-  const pediaHubHref = onPediaSubdomain ? "/monitoring" : onPediaPath ? "/pedia/monitoring" : "/akun/pedia-hub";
+  const pediaHubHref = onPediaSubdomain ? "/monitoring" : "/pedia/monitoring";
   const pediaHubCrossHost = onPediaSubdomain || onPediaPath ? false : crossHost;
   const menuItems = [
     { href: "/akun", label: en ? "Account dashboard" : "Dashboard akun", icon: LayoutDashboard, cross: crossHost },
-    { href: pediaHubHref, label: en ? "Pedia AI & Monitoring" : "Pedia AI & Monitoring", icon: Sparkles, cross: pediaHubCrossHost },
+    { href: pediaHubHref, label: en ? "Pedia AI & Monitoring" : "Pedia AI & Monitoring", icon: Activity, cross: pediaHubCrossHost },
     { href: "/akun/pesanan", label: en ? "My orders" : "Pesanan saya", icon: Package, cross: crossHost },
     { href: "/akun/saldo", label: en ? "Balance & activity" : "Saldo & mutasi", icon: Wallet, cross: crossHost },
     { href: "/akun/keamanan", label: en ? "Security & PIN" : "Keamanan & PIN", icon: ShieldCheck, cross: crossHost },

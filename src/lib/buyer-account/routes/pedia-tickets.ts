@@ -56,11 +56,15 @@ export async function POST(req: NextRequest) {
       body.data && typeof body.data === "object" && (body.data as { locale?: unknown }).locale === "en"
         ? "en"
         : "id";
+    const firstIssue = parsed.error.issues[0];
+    const invalidCat = firstIssue?.path?.[0] === "category";
     return jsonNoStore(
       {
-        error:
-          parsed.error.issues[0]?.message ??
-          pickBuyerCopy(locale, "Data tiket tidak valid.", "Invalid ticket payload."),
+        error: invalidCat
+          ? pickBuyerCopy(locale, "Kategori tiket tidak valid.", "Invalid ticket category.")
+          : firstIssue?.message ??
+            pickBuyerCopy(locale, "Data tiket tidak valid.", "Invalid ticket payload."),
+        ...(invalidCat ? { reason: "invalid_category" } : {}),
       },
       400,
     );

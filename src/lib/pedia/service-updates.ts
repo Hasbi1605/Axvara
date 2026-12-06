@@ -44,9 +44,19 @@ const VALID_CHANGE_TYPES = new Set<PediaServiceUpdateType>([
   "service_reenabled",
 ]);
 
+export function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(?:0*39|x0*27);|&apos;/gi, "'");
+}
+
 function cleanUpdateNote(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const cleaned = whiteLabel(String(raw)).replace(/\s+/g, " ").trim().slice(0, 140);
+  const cleaned = decodeBasicHtmlEntities(whiteLabel(String(raw)))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
   return cleaned || null;
 }
 
@@ -64,7 +74,7 @@ export async function recordPediaServiceUpdates(
     if (!VALID_CHANGE_TYPES.has(item.changeType)) continue;
     const slug = String(item.productSlug || "").trim().slice(0, 120);
     const platform = String(item.platform || "").trim().toLowerCase().slice(0, 40);
-    const serviceName = whiteLabel(String(item.serviceName || "")).trim().slice(0, 180);
+    const serviceName = decodeBasicHtmlEntities(whiteLabel(String(item.serviceName || ""))).trim().slice(0, 180);
     if (!slug || !platform || !serviceName) continue;
 
     const oldP =
@@ -125,7 +135,7 @@ export function mapServiceUpdateRow(row: Record<string, unknown>): MemberPediaSe
       pediaPlatform(platform)?.label ??
       (PEDIA_PLATFORM_LABEL as Record<string, string>)[platform] ??
       platform,
-    serviceName: whiteLabel(String(row.service_name ?? "")).slice(0, 180),
+    serviceName: decodeBasicHtmlEntities(whiteLabel(String(row.service_name ?? ""))).slice(0, 180),
     changeType: ct as PediaServiceUpdateType,
     oldPricePer1k:
       row.old_price_per_1k != null && Number.isFinite(Number(row.old_price_per_1k))

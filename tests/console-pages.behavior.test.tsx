@@ -13,12 +13,14 @@ import ConsoleAccountPage, { generateMetadata } from "@/app/(console)/akun/[[...
 
 const navState = vi.hoisted(() => ({ pathname: "/akun", search: "", headerPathname: null as string | null }));
 const notFoundMock = vi.hoisted(() => vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }));
+const redirectMock = vi.hoisted(() => vi.fn((target: string) => { throw new Error(`NEXT_REDIRECT:${target}`); }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navState.search),
   usePathname: () => navState.pathname,
   notFound: notFoundMock,
+  redirect: redirectMock,
 }));
 
 vi.mock("next/headers", () => ({
@@ -39,6 +41,7 @@ afterEach(() => {
   navState.search = "";
   navState.headerPathname = null;
   notFoundMock.mockClear();
+  redirectMock.mockClear();
 });
 
 function wrap(node: React.ReactNode) {
@@ -286,8 +289,19 @@ describe("console pages live API flows (zero dummy data)", () => {
 
     expect(parseAccountPathname("/akun")).toBe("overview");
     expect(parseAccountPathname("/akun/saldo.rsc")).toBe("saldo");
+    expect(parseAccountPathname("/akun/pedia-hub")).toBe("not_found");
     expect(parseAccountPathname("/akun/unknown")).toBe("not_found");
     expect(resolveServerAccountSection(undefined, "/akun/keamanan")).toBe("keamanan");
+
+    // Legacy /akun/pedia-hub redirects directly to /pedia/monitoring
+    navState.headerPathname = "/akun/pedia-hub";
+    await expect(
+      ConsoleAccountPage({
+        params: Promise.resolve({}),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("NEXT_REDIRECT:/pedia/monitoring");
+    expect(redirectMock).toHaveBeenCalledWith("/pedia/monitoring");
 
     // Simulate Next.js 15 Edge bug: params.section is undefined while middleware header carries /akun/saldo
     navState.headerPathname = "/akun/saldo";
@@ -364,6 +378,7 @@ describe("console pages live API flows (zero dummy data)", () => {
     );
 
     expect(screen.getByText("Memuat dashboard AXVARA…").closest("[data-console-handoff]")).not.toBeNull();
+    expect(screen.queryByRole("link", { name: /Pedia Hub/i })).toBeNull();
     await waitFor(
       () => expect(document.querySelector("[data-console-handoff]")).toBeNull(),
       { timeout: 2500 },

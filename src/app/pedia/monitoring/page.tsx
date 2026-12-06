@@ -12,11 +12,11 @@ export async function generateMetadata(): Promise<Metadata> {
   const en = locale === "en";
   const site = pediaSiteMetadata(locale);
   const title = en
-    ? "AI Picks & Live Monitoring"
-    : "Rekomendasi AI & Monitoring Live";
+    ? "AI & Monitoring"
+    : "AI & Monitoring";
   const description = en
-    ? "Member-only AI service recommendations, live completion telemetry, service updates, auto refill/cancel, and support tickets."
-    : "Rekomendasi layanan by AI, monitoring layanan live, pembaruan layanan otomatis, refill/cancel 1-klik, dan tiket bantuan khusus member login.";
+    ? "Member-only AI service recommendations, live completion telemetry, service updates, auto refill, and support tickets."
+    : "Rekomendasi layanan by AI, monitoring layanan live, pembaruan layanan otomatis, refill otomatis, dan tiket bantuan khusus member login.";
   return {
     title,
     description,

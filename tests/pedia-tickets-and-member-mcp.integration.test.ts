@@ -8,6 +8,7 @@ import { materializeIndoSmmAutoCatalog } from "@/lib/pedia/indosmm-auto-catalog"
 import { reconcilePediaAutoTierHealth } from "@/lib/pedia/service-stats";
 import { createPediaQuoteToken } from "@/lib/pedia/quote";
 import { makeAgentToken } from "@/lib/agent-auth";
+import { creditWallet } from "@/lib/wallet";
 import { readBuyerWallet } from "@/lib/wallet/link";
 
 const clerkMock = vi.hoisted(() => ({
@@ -394,7 +395,7 @@ describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monito
     expect((await dispatchAccount("GET", ["pedia-tickets"])).status).toBe(401);
   });
 
-  it("gates /api/account/pedia-monitor to members, logs service updates white-label, bridges live specs, auto-executes refill/cancel tickets, retires axv_mcp_, and enforces Rp2.000 auto floor in wallet checkout", async () => {
+  it("gates /api/account/pedia-monitor to members, logs service updates white-label, bridges live specs, auto-executes refill tickets while rejecting cancel tickets, retires axv_mcp_, and enforces Rp2.000 auto floor in wallet checkout", async () => {
     const { db } = setupDb();
     await seedBuyerAndCatalog(db);
     await db.execRun("UPDATE pedia_supplier_services SET present=1");
@@ -462,7 +463,7 @@ describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monito
       `INSERT INTO pedia_supplier_services
          (supplier, service_id, name, category, type, rate_idr_per_1k, min_qty, max_qty, api_refill, api_cancel, present, first_seen_at)
        VALUES
-         ('indosmm', 202, 'TikTok Views Indonesia Fast [IndoSMM]', 'TikTok Views', 'Default', 3000, 100, 50000, 0, 1, 1, datetime('now'))`,
+         ('indosmm', 202, 'TikTok Views HQ &amp; Indonesia Fast [IndoSMM]', 'TikTok Views', 'Default', 3000, 100, 50000, 0, 1, 1, datetime('now'))`,
     );
     await materializeIndoSmmAutoCatalog(db, { serviceIds: [202] });
     await db.execRun(
@@ -481,6 +482,7 @@ describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monito
     expect(changeTypes).toContain("price_down");
     expect(changeTypes).toContain("service_disabled");
     expect(JSON.stringify(updateRows).toLowerCase()).not.toContain("indosmm");
+    expect(JSON.stringify(updateRows)).not.toContain("&amp;");
 
     // 4. Member monitor returns liveTelemetry + serviceUpdates + pausedServices + bridged white-label specs
     vi.stubGlobal(
@@ -536,7 +538,7 @@ describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monito
     });
     expect(JSON.stringify(specJson).toLowerCase()).not.toContain("indosmm");
 
-    // 5. Creating a refill or cancel ticket automatically invokes API refill / cancel & credits refund
+    // 5. Creating a refill ticket automatically invokes API refill; cancel category is retired (400) and does not cancel order
     const autoRefillTicket = await callAccount("POST", ["pedia-tickets"], {
       category: "refill",
       orderCode: "AXP-20261206-COMP0001",
@@ -547,16 +549,31 @@ describe("Pedia hybrid automated tickets, IndoSMM VPS bridge & member web monito
     expect(refillTicketJson.ticket.status).toBe("dijawab");
     expect(refillTicketJson.ticket.adminReply).toBeTruthy();
 
-    const autoCancelTicket = await callAccount("POST", ["pedia-tickets"], {
+    const rejectedCancelTicket = await callAccount("POST", ["pedia-tickets"], {
       category: "cancel",
       orderCode: "AXP-20261206-QUEU0002",
       message: "Salah link target, mohon batalkan pesanan yang masih antri.",
     });
-    expect(autoCancelTicket.status).toBe(201);
-    const cancelTicketJson = await autoCancelTicket.json();
-    expect(cancelTicketJson.ticket.status).toBe("dijawab");
+    expect(rejectedCancelTicket.status).toBe(400);
+    const cancelRejectJson = await rejectedCancelTicket.json();
+    expect(cancelRejectJson.reason).toBe("invalid_category");
     const walletAfter = await readBuyerWallet(db, "user_mcp_1");
-    expect(walletAfter.shopping).toBe(29000);
+    expect(walletAfter.shopping).toBe(0);
+    const queuedItemAfter = await db.queryFirst(
+      "SELECT status FROM pedia_order_items WHERE order_code=?",
+      "AXP-20261206-QUEU0002",
+    );
+    expect(queuedItemAfter?.status).toBe("queued");
+
+    // Seed wallet balance for step 6 wallet checkout test (independent of retired cancel ticket)
+    await creditWallet(db, {
+      identity: { kind: "buyer", id: "user_mcp_1" },
+      wallet: "shopping",
+      amount: 20_000,
+      reason: "admin_adjustment",
+      reference: "seed:step6",
+      idempotencyKey: "seed:step6:user_mcp_1",
+    });
 
     // 6. Recover service 202 (logs service_reenabled) and verify wallet checkout uses pediaEffectiveMinOrderRp(tier) = Rp2.000!
     await db.execRun(

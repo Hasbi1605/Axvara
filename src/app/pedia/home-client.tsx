@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Sparkles } from "lucide-react";
+import { Activity, ArrowRight } from "lucide-react";
 import { PediaOrbit } from "@/components/pedia/PediaOrbit";
 import { PediaServiceCards } from "@/components/pedia/PediaServiceCards";
 import { PediaWhatsAppLink } from "@/components/pedia/PediaWhatsAppLink";
@@ -35,48 +35,98 @@ export function PediaHomeClient({ products }: { products: PediaCatalogSummary[] 
         <div className="flex min-w-0 justify-center lg:justify-end shrink-0 mt-6 lg:mt-0"><PediaOrbit /></div>
       </div>
     </section>
-    <div className="mx-auto -mt-1 mb-6 max-w-[1280px] px-4 sm:mb-10 sm:px-6 lg:px-8"><PediaServiceCards /></div>
-    {buyerAccountEnabled && (
-      <section className="mx-auto mb-6 max-w-[1280px] px-4 sm:mb-8 sm:px-6 lg:px-8">
-        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#00E5FF]/25 bg-gradient-to-r from-[#0C132D] via-[#0B1126] to-[#090E22] p-5 sm:flex-row sm:items-center sm:px-6">
-          <div className="min-w-0 space-y-1">
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DF3FF]">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              {isMember
-                ? en
-                  ? "AXVARA Pedia Member Tools Unlocked"
-                  : "Fitur Member AXVARA Pedia Aktif"
-                : en
-                  ? "Member-Only Smart Pedia Hub"
-                  : "Khusus Member Login"}
-            </p>
-            <p className="text-sm font-medium text-white">
-              {isMember
-                ? en
-                  ? "Open AI Service Picks, Live Monitoring, Service Updates, and 1-click Auto Refill/Cancel."
-                  : "Buka Rekomendasi Layanan by AI, Monitoring Layanan Live, Update Layanan, dan Refill/Cancel Otomatis."
-                : en
-                  ? "Sign in to view AI Service Recommendations, Live Service Monitoring, Auto Refill/Cancel, and Support Tickets."
-                  : "Login untuk melihat Rekomendasi Layanan by AI, Monitoring Layanan Live, Update Layanan, Refill Otomatis, dan Tiket Bantuan."}
-            </p>
+    <div className="mx-auto -mt-1 mb-6 max-w-[1280px] px-4 sm:mb-10 sm:px-6 lg:px-8">
+      <PediaServiceCards />
+      {buyerAccountEnabled && (
+        <div
+          data-pedia-member-bar=""
+          aria-label={en ? "AI & Monitoring access" : "Akses AI & Monitoring"}
+          className="mt-2 flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 sm:mt-3 sm:flex-row sm:items-center sm:justify-between sm:px-4"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85"
+            >
+              <Activity className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-semibold leading-5 text-white sm:text-sm">
+                  AI &amp; Monitoring
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/50">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${isMember ? "bg-emerald-400" : "bg-white/35"}`}
+                    aria-hidden="true"
+                  />
+                  {isMember
+                    ? en
+                      ? "Active"
+                      : "Member aktif"
+                    : en
+                      ? "Members only"
+                      : "Khusus member"}
+                </span>
+              </div>
+              <p className="text-[11px] leading-[1.4] text-white/55 sm:text-xs sm:leading-5">
+                {isMember
+                  ? en
+                    ? "AI service picks, live status, price updates, and refill tickets."
+                    : "Rekomendasi layanan, status katalog live, update harga, serta refill dan tiket."
+                  : en
+                    ? "Sign in for AI service picks, live monitoring, price updates, and support tickets."
+                    : "Masuk untuk rekomendasi layanan, monitoring live, update harga, dan tiket bantuan."}
+              </p>
+            </div>
           </div>
-          <Link
-            prefetch={false}
-            href="/pedia/monitoring"
-            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#00E5FF] px-5 text-xs font-semibold text-[#080C1E] transition hover:bg-[#5CEDFF]"
-          >
-            {isMember
-              ? en
-                ? "Open AI & Monitoring"
-                : "Buka AI & Monitoring"
-              : en
-                ? "Sign in & Explore"
-                : "Login & Lihat Fitur"}
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-          </Link>
+
+          <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+            {isMember && (
+              <nav
+                aria-label={en ? "Monitoring shortcuts" : "Pintasan AI & Monitoring"}
+                className="hidden items-center gap-0.5 xl:flex"
+              >
+                {[
+                  { tab: "recommended", label: en ? "AI Picks" : "Rekomendasi" },
+                  { tab: "live", label: "Live" },
+                  { tab: "updates", label: en ? "Updates" : "Update" },
+                  { tab: "tickets", label: en ? "Refill & Tickets" : "Refill & Tiket" },
+                ].map((item) => (
+                  <Link
+                    key={item.tab}
+                    prefetch={false}
+                    href={`/pedia/monitoring?tab=${item.tab}`}
+                    className="rounded-full px-2.5 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+                <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-white/10" />
+              </nav>
+            )}
+            <Link
+              prefetch={false}
+              href="/pedia/monitoring"
+              className={`inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00E5FF] sm:w-auto ${
+                isMember
+                  ? "bg-white text-[#080C1E] hover:bg-white/90"
+                  : "border border-white/[0.14] bg-white/[0.06] text-white hover:border-white/25 hover:bg-white/[0.11]"
+              }`}
+            >
+              {isMember
+                ? en
+                  ? "Open"
+                  : "Buka"
+                : en
+                  ? "Sign in"
+                  : "Masuk"}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
-      </section>
-    )}
+      )}
+    </div>
     <PlatformCatalog products={products} />
   </>;
 }

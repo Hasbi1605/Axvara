@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PediaMemberHubClient } from "@/components/pedia/PediaMemberHubClient";
+import { PediaHomeClient } from "@/app/pedia/home-client";
 import { AccountNavMenu } from "@/components/shared/AccountNavMenu";
 import { BuyerAccountProvider } from "@/components/shared/BuyerAccountContext";
 import { clearMemberNavSessionCache } from "@/hooks/useMemberNavSession";
@@ -156,7 +157,38 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
           });
         }
         if (url.startsWith("/api/account/orders")) {
-          return Response.json({ ok: true, orders: [] });
+          return Response.json({
+            ok: true,
+            orders: [
+              {
+                code: "AXP-20261206-COMP0001",
+                orderKind: "pedia",
+                title: "Followers IG Real",
+                itemCount: 1,
+                subtotal: 25000,
+                paymentMethod: "qris",
+                status: "lunas",
+                paymentStatus: "paid",
+                fulfillmentStatus: "completed",
+                salesChannel: "web",
+                createdAt: "2026-12-06 01:00:00",
+                paidAt: "2026-12-06 01:01:00",
+                expiresAt: null,
+                trackingUrl: "/pedia/pesanan/AXP-20261206-COMP0001",
+                pedia: {
+                  itemStatus: "completed",
+                  quantity: 1000,
+                  remains: 0,
+                  refillDays: 30,
+                  refillStatus: null,
+                  refillEligible: true,
+                  cancelEligible: true,
+                  cancelMode: "supplier",
+                  cancelStatus: null,
+                },
+              },
+            ],
+          });
         }
         if (url.startsWith("/api/account/pedia-tickets")) {
           return Response.json({ ok: true, tickets: [] });
@@ -180,12 +212,72 @@ describe("AXVARA Pedia member hub gate, session stability & RSC boundary guard",
       return el!;
     });
     expect(unlocked).toBeTruthy();
+    expect(unlocked.textContent).not.toContain("Pusat Layanan Member AXVARA Pedia");
 
     fireEvent.click(screen.getByRole("button", { name: /Cek Spek Live/i }));
     await waitFor(() => expect(document.body.textContent).toContain("0-1 Hours"));
 
     fireEvent.click(screen.getByRole("tab", { name: /Update Layanan/i }));
     expect(document.body.textContent).toContain("Tarif turun otomatis");
+    expect(document.body.textContent).toContain("Harga turun");
+
+    const ticketTab = screen.getByRole("tab", { name: /^Refill & Tiket$/i });
+    fireEvent.click(ticketTab);
+    await waitFor(() => expect(document.body.textContent).toContain("AXP-20261206-COMP0001"));
+    expect(screen.getByRole("button", { name: /Refill Otomatis/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Cancel Otomatis/i })).toBeNull();
+    const catSelect = screen.getByLabelText(/Kategori/i) as HTMLSelectElement;
+    const optionValues = Array.from(catSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(["refill", "speed_up", "other"]);
+  });
+
+  it("renders clean AI & Monitoring utility bar on /pedia homepage and points AccountNavMenu directly to /pedia/monitoring", async () => {
+    navState.pathname = "/";
+    document.cookie = "__session=clerk_session_jwt; path=/";
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const u = String(input);
+        if (u === "/api/account/session") {
+          return Response.json({
+            user: {
+              id: "u_3",
+              name: "Hasbi",
+              email: "hasbi@example.com",
+              initials: "HA",
+              imageUrl: null,
+              hasPin: true,
+            },
+          });
+        }
+        if (u === "/api/account/wallet") {
+          return Response.json({ shopping: 10_000, affiliate: 0 });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    render(
+      <BuyerAccountProvider enabled>
+        <DisplayPreferencesProvider>
+          <AccountNavMenu enabled />
+          <PediaHomeClient products={[]} />
+        </DisplayPreferencesProvider>
+      </BuyerAccountProvider>,
+    );
+
+    const trigger = await screen.findByRole("button", { name: /Menu akun, saldo Rp10\.000/i });
+    fireEvent.click(trigger);
+    const pediaLink = screen.getByRole("menuitem", { name: /Pedia AI & Monitoring/i });
+    expect(pediaLink.getAttribute("href")).toBe("/pedia/monitoring");
+
+    const memberBar = document.querySelector("[data-pedia-member-bar]");
+    expect(memberBar).toBeTruthy();
+    expect(memberBar?.textContent).toContain("AI & Monitoring");
+    expect(memberBar?.textContent).not.toContain("Fitur Member AXVARA Pedia Aktif");
+    expect(memberBar?.textContent).not.toContain("Refill/Cancel");
   });
 
   it("detects __session hint, renders loading pill without 'Masuk' flash, and keeps member UI when /wallet fails transiently", async () => {

@@ -1,5 +1,11 @@
 # DESIGN.md — AXVARA Design System
 
+## Pembersihan UI AI & Monitoring Pedia & Bar Utilitas Beranda `/pedia` — 6 Desember 2026 (lokal → rilis via CI)
+
+- **Satu pintu di AXVARA Pedia (`/pedia/monitoring`), bukan di sidebar `/akun`:** item duplikat `Pedia Hub & AI` dihapus dari sidebar Console (`ConsoleShell.tsx`) dan `ConsolePediaHubView.tsx` pensiun; menu profil `AccountNavMenu` dan tautan warisan `/akun/pedia-hub` langsung mengarah ke `/pedia/monitoring`.
+- **Bar utilitas `AI & Monitoring` beranda `/pedia` (`src/app/pedia/home-client.tsx`):** menggantikan banner gradien bertepi cyan *`✨ Fitur Member AXVARA Pedia Aktif`* dengan satu baris utilitas kompak tepat di bawah `PediaServiceCards` (`mt-2 sm:mt-3`) memakai permukaan tenang identik `CrossServicePromo` (`rounded-2xl border border-white/[0.08] bg-white/[0.03]`, ikon `Activity` 36×36, status titik 6px `Member aktif` / `Khusus member` tanpa pill/sparkle), dilengkapi pintasan tab langsung pada desktop lebar (`Rekomendasi · Live · Update · Refill & Tiket` → `?tab=`) dan tombol `Buka →` putih (atau `Masuk →` outline untuk tamu) agar tidak ada ruang kosong di tengah maupun persaingan aksen cyan dengan katalog.
+- **Permukaan tenang `/pedia/monitoring` (`src/components/pedia/PediaMemberHubClient.tsx`):** menghapus pill eyebrow `✨ Pusat Layanan Member AXVARA Pedia`, 4 kartu KPI pelangi `ax-glass` terpisah, dan 4 kartu terkunci bergaya SaaS di gerbang tamu — diganti tajuk langsung `AI & Monitoring`, satu bar metrik terpadu 4 kolom berbatas hairline dengan angka monokrom `tabular-nums`, tab aktif putih `bg-white text-[#080C1E]` serasi filter `PlatformCatalog`, baris layanan berlabel tenang tanpa tumpukan pill neon, label `Update Layanan` ramah baca (`Layanan baru`, `Harga turun`, `Harga naik`, `Dijeda`, `Aktif kembali`), serta tab 4 **`Refill & Tiket`** tanpa opsi maupun tombol cancel.
+
 ## Hierarki Navbar 3-Zona Storefront (Market, Pedia, Games) — 5 Desember 2026 (lokal)
 
 - **Tata letak 1 baris ramping (`64px`, `max-w-[1280px]`) terbagi 3 zona tegas** pada `Navbar`, `PediaNavbar`, dan `GamesNavbar` untuk menghilangkan kesan sesak dan persaingan kontainer kotak setelah penambahan kontrol bahasa/mata uang serta menu akun:

@@ -19,7 +19,6 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   TrendingUp,
   Wallet,
   X,
@@ -46,7 +45,6 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/akun", label: "Overview", icon: LayoutGrid },
       { href: "/akun/pesanan", label: "Pesanan Saya", icon: ReceiptText },
-      { href: "/akun/pedia-hub", label: "Pedia Hub & AI", icon: Sparkles },
     ],
   },
   {
@@ -81,7 +79,6 @@ const EN_NAV: Record<string, string> = {
   "Akun": "Account",
   "Belanja": "Shop",
   "Pesanan Saya": "My orders",
-  "Pedia Hub & AI": "Pedia Hub & AI",
   "Saldo & Mutasi": "Balances & activity",
   "Hubungkan Telegram": "Link Telegram",
   "Top Up Saldo": "Top Up Balance",
@@ -94,7 +91,6 @@ const EN_NAV: Record<string, string> = {
 const TITLES: Record<string, string> = {
   "/akun": "Overview",
   "/akun/pesanan": "Pesanan Saya",
-  "/akun/pedia-hub": "Pedia Hub & AI",
   "/akun/saldo": "Saldo & Mutasi",
   "/akun/telegram": "Hubungkan Telegram",
   "/akun/topup": "Top Up Saldo",

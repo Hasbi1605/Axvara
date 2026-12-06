@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import ConsoleSectionSwitch from "@/components/console/ConsoleSectionSwitch";
 import {
+  isLegacyPediaHubPathname,
   resolveServerAccountSection,
   type ConsoleSectionKey,
 } from "@/lib/console/sections";
@@ -17,7 +18,6 @@ type Props = {
 const SECTION_TITLES: Record<ConsoleSectionKey, { id: string; en: string }> = {
   overview: { id: "Overview", en: "Overview" },
   pesanan: { id: "Pesanan Saya", en: "My orders" },
-  "pedia-hub": { id: "Pedia Hub & AI", en: "Pedia Hub & AI" },
   saldo: { id: "Saldo & Mutasi", en: "Balances & activity" },
   topup: { id: "Top Up Saldo", en: "Top Up Balance" },
   affiliate: { id: "Affiliate", en: "Affiliate" },
@@ -58,6 +58,9 @@ export default async function ConsoleAccountPage({ params, searchParams }: Props
     params,
     readSafePathnameHeader(),
   ]);
+  if (isLegacyPediaHubPathname(paramsSection, headerPathname)) {
+    redirect("/pedia/monitoring");
+  }
   const section = resolveServerAccountSection(paramsSection, headerPathname);
   if (section === "not_found") {
     notFound();
