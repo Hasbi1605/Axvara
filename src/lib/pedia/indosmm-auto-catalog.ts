@@ -21,7 +21,8 @@ import {
   recordPediaServiceUpdates,
   type PediaServiceUpdateInput,
 } from "@/lib/pedia/service-updates";
-import { whiteLabel } from "@/lib/pedia/terms";
+import { hasManualOnlyRefillClaim, whiteLabel } from "@/lib/pedia/terms";
+export { hasManualOnlyRefillClaim };
 
 export const PEDIA_AUTO_MARKUP_PCT = 45;
 export const PEDIA_AUTO_MIN_PROFIT_RP = 1_500;
@@ -427,13 +428,12 @@ function detectMetricAndTarget(
   }
 }
 
+const NO_REFILL_CLAIM_RE =
+  /\bno[\s-]*refill\b|\bnon[\s-]*refill\b|\brefill\s*:\s*no\b|\btanpa[\s-]*(?:refill|garansi)\b|\bno[\s-]*guarantee\b|\[\s*nr\s*\]|\|\s*nr\b|\bnr\s*⚠/i;
+
 export function extractRefillDays(rawName: string, apiRefill: number): number {
   const name = normalizeSourceText(rawName);
-  if (
-    /\bno[\s-]*refill\b|\bnon[\s-]*refill\b|\btanpa[\s-]*(?:refill|garansi)\b|\bno[\s-]*guarantee\b|\[\s*nr\s*\]|\|\s*nr\b|\bnr\s*⚠/i.test(
-      name,
-    )
-  ) {
+  if (NO_REFILL_CLAIM_RE.test(name)) {
     return 0;
   }
   // Auto-curated tiers only promise Refill when IndoSMM supports API refill (zero manual refill burden).
@@ -449,8 +449,8 @@ export function extractRefillDays(rawName: string, apiRefill: number): number {
   }
   const match =
     name.match(/\bR(\d{1,3})\b/i) ??
-    name.match(/\b(?:refill|garansi|guarantee)\s*(?::|-|\s)*(\d{1,3})\s*(?:d|day|days|hari)\b/i) ??
-    name.match(/\b(\d{1,3})\s*(?:d|day|days|hari)\s*(?:refill|garansi|guarantee)\b/i) ??
+    name.match(/\b(?:refill|garansi|guarante(?:e|ed))\s*(?::|-|\s)*(\d{1,3})\s*(?:d|day|days|hari)\b/i) ??
+    name.match(/\b(\d{1,3})\s*(?:d|day|days|hari)\s*(?:refill|garansi|guarante(?:e|ed))\b/i) ??
     name.match(/(?:\||\[)\s*(\d{1,3})\s*(?:d|day|days|hari)\s*(?:♻|\||\])/i);
   if (!match?.[1]) return 0;
   const days = Number.parseInt(match[1], 10);

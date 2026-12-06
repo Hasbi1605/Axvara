@@ -63,6 +63,7 @@ export async function GET(request: NextRequest) {
   const platform = q.get("platform")?.slice(0, 30) ?? "";
   const indonesia = q.get("indonesia") === "1";
   const garansi = q.get("garansi") === "1";
+  const refillMismatch = q.get("refill_mismatch") === "1";
   const type = q.get("type")?.slice(0, 30) ?? "";
   const page = Number(q.get("page") || 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return NextResponse.json({ error: "invalid_page" }, { status: 400 });
@@ -85,6 +86,18 @@ export async function GET(request: NextRequest) {
   if (indonesia) { where.push(`s.name LIKE '%ndonesia%'`); }
   if (garansi) {
     where.push(`(s.name LIKE '%aransi%' OR s.name LIKE '%efill%' OR s.name LIKE '%♻%' OR s.name LIKE '%R30%')`);
+  }
+  if (refillMismatch) {
+    where.push(
+      `(s.api_refill=0
+        AND (LOWER(s.name) LIKE '%refill%' OR LOWER(s.name) LIKE '%garansi%' OR LOWER(s.name) LIKE '%guarante%' OR s.name LIKE '%♻%' OR LOWER(s.name) LIKE '%r30%' OR LOWER(s.name) LIKE '%r60%' OR LOWER(s.name) LIKE '%r90%' OR LOWER(s.name) LIKE '%r365%' OR LOWER(s.name) LIKE '%lifetime%' OR LOWER(s.category) LIKE '%guaranteed%' OR LOWER(s.category) LIKE '%bergaransi%')
+        AND LOWER(s.name) NOT LIKE '%no refill%'
+        AND LOWER(s.name) NOT LIKE '%non refill%'
+        AND LOWER(s.name) NOT LIKE '%no-refill%'
+        AND LOWER(s.name) NOT LIKE '%refill: no%'
+        AND LOWER(s.name) NOT LIKE '%[nr]%'
+        AND LOWER(s.category) NOT LIKE '%no refill%')`,
+    );
   }
   if (type) { where.push(`s.type=?`); params.push(type); }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";

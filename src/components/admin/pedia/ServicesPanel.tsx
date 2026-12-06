@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import { formatRupiah, formatWibDateTime } from "@/lib/utils";
 import { PEDIA_PLATFORM_CONFIG } from "@/lib/pedia/platforms";
 import { isPediaPremiumToolCandidate } from "@/lib/pedia/sales-policy";
-import { Button, Checkbox, Input, Label, NativeSelect } from "@/components/admin/ui";
+import { hasManualOnlyRefillClaim } from "@/lib/pedia/terms";
+import { Badge, Button, Checkbox, Input, Label, NativeSelect } from "@/components/admin/ui";
 import { PediaCurationPanel } from "../PediaCurationPanel";
 import { Field, Panel, Feedback, DataTable, Pagination, HealthLine, usePanel, type Catalog, type Row } from "./shared";
 
 export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { catalog: Catalog; compare: boolean; onCompare: (compare: boolean) => void; onAssigned: (id: number) => Promise<void> }) {
-  const [q, setQ] = useState(""), [search, setSearch] = useState(""), [platform, setPlatform] = useState(""), [page, setPage] = useState(1), [mapping, setMapping] = useState(""), [indonesia, setIndonesia] = useState(false), [refill, setRefill] = useState(false);
+  const [q, setQ] = useState(""), [search, setSearch] = useState(""), [platform, setPlatform] = useState(""), [page, setPage] = useState(1), [mapping, setMapping] = useState(""), [indonesia, setIndonesia] = useState(false), [refill, setRefill] = useState(false), [refillMismatch, setRefillMismatch] = useState(false);
   const [selected, setSelected] = useState<number | null>(null), [productId, setProductId] = useState("");
   const [autoSync, setAutoSync] = useState<{
     running: boolean;
@@ -95,7 +96,17 @@ export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { cat
     }
   }
   useEffect(() => { if (q === search) return; const timer = setTimeout(() => { setSearch(q); setPage(1); }, 300); return () => clearTimeout(timer); }, [q, search]);
-  const params = new URLSearchParams({ q: search, platform, supplier: "indosmm", compatible: "0", mapping, page: String(page), indonesia: indonesia ? "1" : "0", garansi: refill ? "1" : "0" });
+  const params = new URLSearchParams({
+    q: search,
+    platform,
+    supplier: "indosmm",
+    compatible: "0",
+    mapping,
+    page: String(page),
+    indonesia: indonesia ? "1" : "0",
+    garansi: refill ? "1" : "0",
+    ...(refillMismatch ? { refill_mismatch: "1" } : {}),
+  });
   const panel = usePanel<{ rows: Row[]; total: number; diff: Record<string, string> }>(`/api/admin/pedia/services?${params}`, { rows: [], total: 0, diff: {} });
   const rows = panel.data.rows;
   const select = (r: Row) => <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={panel.busy || panel.loading || r.supplier !== "indosmm" || isPediaPremiumToolCandidate(r.name, r.category) || Number(r.present) !== 1 || r.type !== "Default" || Number(r.rate_idr_per_1k) <= 0} onClick={() => setSelected(Number(r.service_id))} aria-label={`Tambahkan layanan ${r.service_id} ke produk`}>Tambahkan ke produk</Button>;
@@ -124,6 +135,7 @@ export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { cat
       <div className="mb-3 flex flex-wrap gap-5 text-sm text-admin-muted">
         <div className="flex items-center gap-2"><Checkbox id="services-indonesia" checked={indonesia} onCheckedChange={value => { setIndonesia(value === true); setPage(1); }} /><Label htmlFor="services-indonesia" className="font-normal">Indonesia</Label></div>
         <div className="flex items-center gap-2"><Checkbox id="services-refill" checked={refill} onCheckedChange={value => { setRefill(value === true); setPage(1); }} /><Label htmlFor="services-refill" className="font-normal">Refill disebut di nama</Label></div>
+        <div className="flex items-center gap-2"><Checkbox id="services-refill-mismatch" checked={refillMismatch} onCheckedChange={value => { setRefillMismatch(value === true); setPage(1); }} /><Label htmlFor="services-refill-mismatch" className="font-normal">Klaim refill tanpa tombol API</Label></div>
       </div>
       <p className="mb-4 text-xs text-admin-muted">{panel.data.total} layanan · Diperbarui {formatWibDateTime(panel.data.diff.pedia_indosmm_diff_last_at) ?? "belum tersedia"}</p>
       {selected !== null && <form aria-label="Hubungkan layanan" className="mb-4 space-y-3 rounded-md border border-admin-accent/30 bg-admin-accent/5 p-4" onSubmit={async e => {
@@ -146,13 +158,22 @@ export function ServicesPanel({ catalog, compare, onCompare, onAssigned }: { cat
         <div className="hidden md:block"><DataTable title="Layanan IndoSMM" columns={["Layanan", "Biaya / 1.000", "Min–maks / refill", "Dipakai di", "Aksi"]}>{rows.map(r => <tr key={String(r.service_id)}>
           <td><p className="line-clamp-2 font-medium text-admin-fg">{String(r.name)}</p><p className="my-1 text-xs text-admin-muted">#{String(r.service_id)} · {Number(r.present) === 1 ? "Tersedia" : "Tidak tersedia"}</p><HealthLine row={r} /></td>
           <td className="text-xs font-semibold text-admin-fg tabular-nums">{formatRupiah(Number(r.rate_idr_per_1k))}</td>
-          <td className="text-xs">{String(r.min_qty)}–{String(r.max_qty)}<p className="mt-1 text-admin-muted">Refill API: {r.api_refill === 1 ? "Ya" : "Tidak"}</p></td>
+          <td className="text-xs">
+            {String(r.min_qty)}–{String(r.max_qty)}
+            <p className="mt-1 text-admin-muted">Refill API: {r.api_refill === 1 ? "Ya" : "Tidak"}</p>
+            {hasManualOnlyRefillClaim(r.name, r.category, r.api_refill) && (
+              <Badge variant="warning" className="mt-1">Klaim refill tanpa tombol API</Badge>
+            )}
+          </td>
           <td className="text-xs">{used(r)}</td>
           <td>{select(r)}</td>
         </tr>)}</DataTable></div>
         <div className="space-y-3 md:hidden" aria-label="Kartu layanan IndoSMM">{rows.map(r => <article key={String(r.service_id)} className="space-y-3 rounded-md border border-admin-border p-4">
           <div><h4 className="line-clamp-2 break-words text-sm font-medium text-admin-fg">{String(r.name)}</h4><p className="mt-1 text-xs text-admin-muted">IndoSMM #{String(r.service_id)}</p></div>
           <p className="text-xs text-admin-muted">{formatRupiah(Number(r.rate_idr_per_1k))} / 1.000 · {String(r.min_qty)}–{String(r.max_qty)} · Refill API: {r.api_refill === 1 ? "Ya" : "Tidak"}</p>
+          {hasManualOnlyRefillClaim(r.name, r.category, r.api_refill) && (
+            <Badge variant="warning">Klaim refill tanpa tombol API</Badge>
+          )}
           <HealthLine row={r} />
           <div className="text-xs text-admin-muted">Dipakai di: {used(r)}</div>
           {select(r)}

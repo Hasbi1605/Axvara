@@ -6,7 +6,9 @@ import { createDatabaseAccess } from "@/lib/db-access";
 import { getBuyerProfileStore } from "@/lib/buyer-account/store";
 import {
   classifyIndoSmmService,
+  extractRefillDays,
   formatAxvaraServiceName,
+  hasManualOnlyRefillClaim,
   isForeignCountryTargeted,
   isNonSmmSupplierService,
   isSupplierMarkedUnavailable,
@@ -15,6 +17,7 @@ import {
   selectPediaPoolWinners,
 } from "@/lib/pedia/indosmm-auto-catalog";
 import {
+  alignSpecDescriptionRefill,
   clearPediaLiveOrdersCache,
   parsePediaLiveOrdersPayload,
   queryPediaServiceLiveOrders,
@@ -808,5 +811,71 @@ describe("IndoSMM full auto-catalog, dynamic A2 pricing, health guard & member m
       { product_id: 1, supplier_service_id: 801 },
       { product_id: 4, supplier_service_id: 802 },
     ]);
+  });
+
+  it("detects manual-only refill claims (api_refill=0), rewrites misleading bridge Refill lines to No Refill, and filters them in admin API", async () => {
+    const { fx } = setupEnvDb();
+
+    expect(
+      hasManualOnlyRefillClaim(
+        "Facebook Post Likes [ Max 1M ] | 30 Days ♻️ | Instant Start",
+        "Facebook Post Likes [FAST]",
+        0,
+      ),
+    ).toBe(true);
+    expect(
+      hasManualOnlyRefillClaim(
+        "Telegram Reactions | ♻️Refill: Lifetime Guaranteed",
+        "Telegram Reactions",
+        0,
+      ),
+    ).toBe(true);
+    expect(
+      hasManualOnlyRefillClaim(
+        "Facebook Group Members | No Refill ⚠️",
+        "Facebook Group Members",
+        0,
+      ),
+    ).toBe(false);
+    expect(
+      hasManualOnlyRefillClaim(
+        "Telegram Members | 365 Days ♻️",
+        "Telegram Members",
+        1,
+      ),
+    ).toBe(false);
+
+    // Fix "30 Days Guaranteed ♻️" when api_refill=1
+    expect(extractRefillDays("Twitter NFT Custom Comments | 30 Days Guaranteed ♻️", 1)).toBe(30);
+
+    // Bridge description line rewrite when refillDays=0 / api_refill=0
+    const alignedNoRefill = alignSpecDescriptionRefill(
+      "🔗 Link Format: https://fb.com/p/1\n🔝Quality: High Quality\n♻️Refill: 30 Days\n⬇️Minimum: 10",
+      0,
+      false,
+    );
+    expect(alignedNoRefill).toContain("Refill: No Refill");
+    expect(alignedNoRefill).not.toContain("30 Days");
+
+    const alignedAutoRefill = alignSpecDescriptionRefill("♻️Refill: 30 Days", 30, true);
+    expect(alignedAutoRefill).toBe("Refill: Refill 30 Days (otomatis)");
+
+    // Admin GET /api/admin/pedia/services?refill_mismatch=1 returns ONLY api_refill=0 claiming refill
+    fx.sql.exec(`
+      INSERT INTO pedia_supplier_services(supplier,service_id,name,category,type,rate_idr_per_1k,min_qty,max_qty,api_refill,api_cancel,present) VALUES
+        ('indosmm', 8696, 'Facebook Post Likes | 30 Days ♻️', 'Facebook Post Likes', 'Default', 5000, 10, 100000, 0, 1, 1),
+        ('indosmm', 8765, 'Telegram Members | 365 Days ♻️', 'Telegram Members', 'Default', 10000, 10, 100000, 1, 1, 1),
+        ('indosmm', 4515, 'Facebook Group Members | No Refill ⚠️', 'Facebook Group Members', 'Default', 5900, 10, 100000, 0, 1, 1);
+    `);
+
+    const { GET: getAdminServices } = await import("@/app/api/admin/pedia/services/route");
+    const res = await getAdminServices(
+      new NextRequest("https://axvara.tech/api/admin/pedia/services?supplier=indosmm&refill_mismatch=1"),
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; total: number; rows: Array<{ service_id: number }> };
+    expect(json.ok).toBe(true);
+    expect(json.total).toBe(1);
+    expect(json.rows.map((r) => r.service_id)).toEqual([8696]);
   });
 });

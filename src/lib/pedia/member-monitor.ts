@@ -259,6 +259,34 @@ function sanitizeSpecText(raw: string | null | undefined): string | null {
   return cleaned || null;
 }
 
+/**
+ * Align any Refill/Garansi lines in raw supplier descriptions with AXVARA's authoritative
+ * `refill_days` + `api_refill` truth so services without an API refill button never promise
+ * "30 Days Refill" or "Lifetime Refill" to buyers inside detail drawers.
+ */
+export function alignSpecDescriptionRefill(
+  description: string,
+  refillDays: number,
+  apiRefill: boolean,
+): string {
+  const authoritativeLine =
+    refillDays <= 0
+      ? "Refill: No Refill"
+      : apiRefill
+        ? `Refill: ${refillLabel(refillDays)} (otomatis)`
+        : `Refill: ${refillLabel(refillDays)} (manual via admin)`;
+
+  return description
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(?:[^\w\s]{1,4}\s*)?(?:refill|garansi|guarante(?:e|ed))\s*[:\-]/i.test(line)) {
+        return authoritativeLine;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
 type ParsedLiveFeed = {
   totalRecentCount: number;
   sampleSize: number;
@@ -541,7 +569,7 @@ export async function describePediaServiceForMember(
       `SELECT t.id AS tier_id, t.supplier, t.supplier_service_id, t.public_name, t.label_note,
               t.description_md, t.instructions_md, t.speed_per_day, t.quality, t.refill_days,
               t.managed, t.markup_pct, t.min_profit_rp,
-              p.name AS product_name, p.platform, s.rate_idr_per_1k
+              p.name AS product_name, p.platform, s.rate_idr_per_1k, s.api_refill
          FROM pedia_tiers t
          JOIN pedia_products p ON p.id=t.product_id AND p.is_active=1
          LEFT JOIN pedia_supplier_services s ON s.supplier=t.supplier AND s.service_id=t.supplier_service_id
@@ -574,12 +602,15 @@ export async function describePediaServiceForMember(
       : null;
 
   const refillDays = Number(row.refill_days ?? 0) || 0;
-  const fallbackRefill =
-    refillDays >= 3650
-      ? "Garansi Refill Lifetime (selama layanan tersedia)"
-      : refillDays > 0
-        ? `Garansi ${refillLabel(refillDays)}`
-        : "No Refill";
+  const apiRefill = Number(row.api_refill ?? 0) === 1;
+  const authoritativeRefill =
+    refillDays <= 0
+      ? "No Refill"
+      : apiRefill
+        ? refillDays >= 3650
+          ? "Refill Lifetime (otomatis)"
+          : `${refillLabel(refillDays)} (otomatis)`
+        : `${refillLabel(refillDays)} (manual via admin)`;
   const fallbackDesc =
     sanitizeSpecText(
       [row.description_md, row.instructions_md]
@@ -600,6 +631,8 @@ export async function describePediaServiceForMember(
         linkExample?: string | null;
       }>("indosmm", "service_description", { service: supplierServiceId }, 10_000);
       if (bridgeRes.ok && bridgeRes.data?.description) {
+        const sanitizedBridgeDesc = sanitizeSpecText(bridgeRes.data.description) ?? fallbackDesc;
+        const alignedDesc = alignSpecDescriptionRefill(sanitizedBridgeDesc, refillDays, apiRefill);
         return {
           tierId: Number(row.tier_id),
           serviceName,
@@ -608,9 +641,9 @@ export async function describePediaServiceForMember(
           quality: sanitizeSpecText(bridgeRes.data.quality) ?? sanitizeSpecText(String(row.quality ?? "")),
           startTime: sanitizeSpecText(bridgeRes.data.startTime),
           speed: sanitizeSpecText(bridgeRes.data.speed) ?? sanitizeSpecText(String(row.speed_per_day ?? "")),
-          refillText: sanitizeSpecText(bridgeRes.data.refillText) ?? fallbackRefill,
+          refillText: authoritativeRefill,
           linkExample: sanitizeSpecText(bridgeRes.data.linkExample),
-          description: (sanitizeSpecText(bridgeRes.data.description) ?? fallbackDesc).slice(0, 2000),
+          description: alignedDesc.slice(0, 2000),
           source: "bridge",
         };
       }
@@ -627,9 +660,9 @@ export async function describePediaServiceForMember(
     quality: sanitizeSpecText(String(row.quality ?? "")),
     startTime: null,
     speed: sanitizeSpecText(String(row.speed_per_day ?? "")),
-    refillText: fallbackRefill,
+    refillText: authoritativeRefill,
     linkExample: null,
-    description: fallbackDesc.slice(0, 2000),
+    description: alignSpecDescriptionRefill(fallbackDesc, refillDays, apiRefill).slice(0, 2000),
     source: "catalog",
   };
 }

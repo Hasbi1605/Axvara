@@ -206,3 +206,25 @@ export function whiteLabel(text: string | null): string | null {
   for (const [re, to] of WHITE_LABEL) out = out.replace(re, to);
   return out.replace(/ {2,}/g, " ").replace(/ ([.,;:])/g, "$1");
 }
+
+const NO_REFILL_CLAIM_RE =
+  /\bno[\s-]*refill\b|\bnon[\s-]*refill\b|\brefill\s*:\s*no\b|\btanpa[\s-]*(?:refill|garansi)\b|\bno[\s-]*guarantee\b|\[\s*nr\s*\]|\|\s*nr\b|\bnr\s*⚠/i;
+
+const POSITIVE_REFILL_CLAIM_RE =
+  /\b(?:refill|garansi|guarante(?:e|ed))\b|♻|\bR(?:30|60|90|180|365)\b|\b\d{1,3}\s*(?:d|day|days|hari)\s*(?:refill|garansi|guarante(?:e|ed))\b|\blifetime\s*(?:refill|garansi|guarante(?:e|ed)|♻)/i;
+
+/**
+ * True when a supplier service claims Refill/Guarantee in its raw name or category
+ * while lacking an automatic API refill button (`api_refill = 0`).
+ */
+export function hasManualOnlyRefillClaim(
+  rawName: unknown,
+  rawCategory: unknown,
+  apiRefill: unknown,
+): boolean {
+  if (Number(apiRefill ?? 0) === 1) return false;
+  const name = String(rawName ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  const cat = String(rawCategory ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (NO_REFILL_CLAIM_RE.test(name) || NO_REFILL_CLAIM_RE.test(cat)) return false;
+  return POSITIVE_REFILL_CLAIM_RE.test(name) || /\b(?:guaranteed|bergaransi)\b/i.test(cat);
+}
