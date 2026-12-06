@@ -285,9 +285,20 @@ export async function markGatewayInvoiceCreateRejected(orderCode: string, db: Da
   return Number(result.changes) === 1;
 }
 
-export function createSekalipayGatewayInvoice(orderCode?: string, amount?: number, channel?: string, customer?: GatewayCustomer, estimatedFee?: number): Promise<Awaited<ReturnType<typeof savedGatewayView>>> {
+export function createSekalipayGatewayInvoice(orderCode?: string, amount?: number, channel?: string, customer?: GatewayCustomer, estimatedFee?: number, returnUrl?: string): Promise<Awaited<ReturnType<typeof savedGatewayView>>> {
   if (!isSekalipayGatewayConfigured() && !orderCode) throw new Error("sekalipay_gateway_not_configured");
   return (async () => {
+    const safeReturnUrl = (() => {
+      const fallback = `${SITE.webUrl}/lacak-pesanan`;
+      if (!returnUrl || typeof returnUrl !== "string") return fallback;
+      try {
+        const parsed = new URL(returnUrl);
+        const site = new URL(SITE.webUrl);
+        return parsed.origin === site.origin && parsed.protocol === "https:" ? parsed.href : fallback;
+      } catch {
+        return fallback;
+      }
+    })();
     if (!orderCode || !/^(?:AXV|AXP|AXG)-\d{8}-[A-Z0-9]{8}$/.test(orderCode) || !Number.isSafeInteger(amount) || amount! < 100 || amount! > 999_999_999
       || !channel || !/^[A-Za-z0-9_-]{1,64}$/.test(channel) || /qris/i.test(channel)
       || !Number.isSafeInteger(estimatedFee) || estimatedFee! < 0 || estimatedFee! > 999_999_999
@@ -316,7 +327,7 @@ export function createSekalipayGatewayInvoice(orderCode?: string, amount?: numbe
     let posted = claimed;
     let response = claimed ? await gatewayFetch("POST", "payment", {
       merchant_ref_id: orderCode, amount, payment_code: channel, customer_name: customer.name.trim(), customer_email: customer.email.trim(), customer_phone: customer.phone,
-      callback_url: `${SITE.webUrl}/api/payments/sekalipay-gateway/callback`, return_url: `${SITE.webUrl}/lacak-pesanan`,
+      callback_url: `${SITE.webUrl}/api/payments/sekalipay-gateway/callback`, return_url: safeReturnUrl,
     }) : await get();
     const duplicateRef = response.status === 409 && response.body.code === "DUPLICATE_REF_ID";
     if (duplicateRef) { response = await get(); posted = false; }

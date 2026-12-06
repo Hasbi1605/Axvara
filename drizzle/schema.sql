@@ -2912,8 +2912,8 @@ CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_account
 CREATE TABLE IF NOT EXISTS wallet_topups (
   order_code TEXT PRIMARY KEY NOT NULL REFERENCES orders(code) ON DELETE RESTRICT,
   wallet_account_id TEXT NOT NULL REFERENCES wallet_accounts(id) ON DELETE RESTRICT,
-  amount INTEGER NOT NULL CHECK (amount IN (10000,25000,50000,100000,250000,500000)),
-  method TEXT NOT NULL CHECK (method IN ('qris','crypto')),
+  amount INTEGER NOT NULL CHECK (amount >= 10000 AND amount <= 10000000),
+  method TEXT NOT NULL CHECK (method IN ('qris','crypto','gateway')),
   intent TEXT NOT NULL,
   UNIQUE(wallet_account_id,intent)
 );
@@ -2944,7 +2944,11 @@ WHEN NEW.order_kind='wallet_topup' AND NEW.payment_status='paid' AND OLD.payment
         OR (NEW.sales_channel='web' AND a.buyer_id=NEW.buyer_user_id)
       )
       AND w.amount=NEW.subtotal AND w.amount=p.requested_amount AND p.status='paid'
-      AND ((w.method='qris' AND p.provider IN ('gopay','klikqris')) OR (w.method='crypto' AND p.provider IN ('nowpayments','binance_pay'))))
+      AND (
+        (w.method='qris' AND p.provider IN ('gopay','klikqris'))
+        OR (w.method='crypto' AND p.provider IN ('nowpayments','binance_pay'))
+        OR (w.method='gateway' AND p.provider='sekalipay_gateway')
+      ))
     THEN RAISE(ABORT,'wallet_topup_not_verified') END;
   INSERT INTO wallet_ledger(wallet_account_id,wallet_kind,amount,balance_after,reason,reference,idempotency_key)
     SELECT w.wallet_account_id,'shopping',w.amount, w.amount+COALESCE((SELECT balance_after FROM wallet_ledger

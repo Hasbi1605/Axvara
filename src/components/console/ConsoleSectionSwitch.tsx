@@ -9,6 +9,7 @@ import ConsoleAffiliateView from "@/components/console/views/ConsoleAffiliateVie
 import ConsoleSettingsView from "@/components/console/views/ConsoleSettingsView";
 import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
 import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
+import { BuyerTopupPanel } from "@/components/console/BuyerTopupPanel";
 import { TelegramLinkPanel } from "@/components/console/TelegramLinkPanel";
 import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import {
@@ -66,16 +67,16 @@ export default function ConsoleSectionSwitch({
       view = <ConsolePediaHubView />;
       break;
     case "saldo":
-      view = <BuyerWalletPanel key="saldo" botUrl={botUrl} />;
+      view = <BuyerWalletPanel key="saldo" />;
       break;
     case "topup":
-      view = <BuyerWalletPanel key="topup" botUrl={botUrl} topup />;
+      view = <BuyerTopupPanel key="topup" />;
       break;
     case "affiliate":
       view = <ConsoleAffiliateView />;
       break;
     case "keamanan":
-      view = <ConsoleSecurityView />;
+      view = <ConsoleSecurityView botUrl={botUrl} />;
       break;
     case "pengaturan":
       view = <ConsoleSettingsView />;

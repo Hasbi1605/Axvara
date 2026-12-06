@@ -1,5 +1,11 @@
 # Aturan agent — Pembayaran (GoPay, KlikQRIS, NOWPayments, Binance Pay, maintenance)
 
+## Top-Up Saldo Web fleksibel (Rp10k–Rp10jt) + Virtual Account & E-Wallet Sekalipay Gateway — 6 Desember 2026 (lokal → rilis via CI)
+
+- **Migrasi `0189_wallet_topups_flexible_and_gateway.sql`:** me-rebuild `wallet_topups` agar mendukung rentang nominal `10.000–10.000.000` (API web mewajibkan kelipatan `Rp1.000`) dan `method IN ('qris','crypto','gateway')`, memasang ulang trigger immutability, serta memperluas trigger `wallet_settle_topup` dan guard `transitionPendingPaymentToPaid` (`eventMode: "gateway"`) agar settlement atomik `sekalipay_gateway` mengkredit tepat nominal pokok `w.amount` (bukan `payable_amount` ber-fee) dengan `reason='topup_gateway'`.
+- **Kontrak Sekalipay Gateway di `/akun/topup`:** `createSekalipayGatewayInvoice` menerima parameter opsional `returnUrl` (validasi HTTPS same-origin, diarahkan ke `${SITE.webUrl}/akun/topup` untuk top-up web). Pembeli wajib memiliki nomor HP/WA valid (diambil dari profil `buyer_users.whatsapp` atau input kondisional `phone` pada form; kosong/invalid ditolak `400 phone_required`). Persetujuan biaya akhir (`fee_consent_required`) diproses lewat `PATCH /api/account/wallet/topup` (`action: "confirm_gateway_fee"`), gagal definitif (`create_rejected` + GET 404 `absent`) membatalkan order agar bisa pindah metode, sedangkan gagal ambigu mempertahankan klaim tanpa POST ulang. Polling memakai `claimSekalipayGatewayPoll` (patuh budget 20 GET/menit).
+- **Bot Telegram tetap tidak berubah:** `getOrCreateWalletTopup` tetap menolak `sekalipay_gateway:*` dan nominal non-preset (hanya 6 preset + QRIS/Binance Pay/4 jaringan USDT NOWPayments).
+
 ## Binance Pay Hybrid (USDT) lintas kanal + Top-Up Wallet 4 jaringan USDT & Binance Pay — 5–6 Desember 2026 (kode `dc6ff54b` terdeploy CI; VPS `/bnp/*` & 4 secret Pages terpasang 6 Desember 2026)
 
 - **Arsitektur & prinsip Hybrid (`src/lib/payments/binance-pay{,-pricing}.ts`):**

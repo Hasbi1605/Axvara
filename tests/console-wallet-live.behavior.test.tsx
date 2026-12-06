@@ -2,8 +2,10 @@
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { it, expect, vi, afterEach } from "vitest";
 import { BuyerWalletPanel } from "@/components/console/BuyerWalletPanel";
+import ConsoleSecurityView from "@/components/console/ConsoleSecurityView";
 import { TelegramLinkPanel } from "@/components/console/TelegramLinkPanel";
 import { ConsolePreferences } from "@/components/console/ConsolePreferences";
+import type { AuthAdapter } from "@/lib/console/auth-adapter";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
@@ -49,10 +51,63 @@ it("renders English wallet tags, IDR history and local instructions without expo
     </ConsolePreferences>,
   );
   expect(await screen.findByText("SHOPPING")).toBeDefined();
-  for (const text of ["Top up", "IDR 25,000", "+IDR 25,000", "−IDR 10", "Wallet transaction", "/wallet"]) {
+  for (const text of ["Top up", "IDR 25,000", "+IDR 25,000", "−IDR 10", "Wallet transaction"]) {
     expect(screen.getByText(text)).toBeDefined();
   }
+  expect(screen.queryByText(/Telegram linked|Telegram not linked|\/wallet/)).toBeNull();
   expect(screen.queryByText(/BELANJA|kode_internal|topup_qris/)).toBeNull();
+});
+
+it("moves Telegram wallet link controls into Security & PIN with both botUrl and local /wallet fallback", async () => {
+  document.cookie = "axv_locale=en; Path=/";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/api/account/wallet")) {
+        return Promise.resolve(Response.json({ shopping: 25000, affiliate: 0, linked: true, history: [] }));
+      }
+      return Promise.resolve(Response.json({ sessions: [] }));
+    }),
+  );
+  const adapter: AuthAdapter = {
+    loadSession: vi.fn(async () => ({
+      kind: "authenticated" as const,
+      currentSessionId: "s1",
+      user: {
+        id: "u1",
+        email: "a@example.test",
+        name: "Ayu",
+        whatsapp: "",
+        referralCode: "AYU12345",
+        hasGoogle: true,
+        hasPassword: false,
+        hasPin: false,
+        totpEnabled: false,
+        notifPrefs: { orders: true, topup: true, affiliate: true },
+      },
+    })),
+    loadSessions: vi.fn(async () => ({ kind: "sessions" as const, sessions: [] })),
+    revokeSession: vi.fn(async () => []),
+    revokeOtherSessions: vi.fn(async () => []),
+    updatePin: vi.fn(async () => ({ kind: "authenticated" as const })),
+    resetPin: vi.fn(async () => ({ kind: "authenticated" as const })),
+    claimOrder: vi.fn(async (code: string) => ({ kind: "ok" as const, code })),
+    deleteAccount: vi.fn(async () => ({ kind: "ok" as const })),
+    updateProfile: vi.fn(async () => ({ kind: "unavailable" as const })),
+  };
+  const view = render(
+    <ConsolePreferences>
+      <ConsoleSecurityView adapter={adapter} botUrl={null} />
+    </ConsolePreferences>,
+  );
+  expect(await screen.findByText("/wallet")).toBeDefined();
+  view.rerender(
+    <ConsolePreferences>
+      <ConsoleSecurityView adapter={adapter} botUrl="https://t.me/axvara_bot?start=wallet" />
+    </ConsolePreferences>,
+  );
+  const openBtn = await screen.findByRole("link", { name: "Open Wallet in Telegram" });
+  expect(openBtn.getAttribute("href")).toBe("https://t.me/axvara_bot?start=wallet");
 });
 
 it("shows English for both identity labels, the approval step, and an expired invitation", async () => {

@@ -415,7 +415,7 @@ export default function ConsoleOverviewPage() {
             <ul className="mt-3 divide-y divide-stone-200 text-[13px]">
               <li className="py-2 first:pt-0">
                 <Link href="/akun/topup" className="flex items-center justify-between text-stone-700 hover:text-stone-900">
-                  <span>{t("Top up Saldo Belanja", "Top up Shopping Balance")}</span>
+                  <span>{t("Top Up Saldo", "Top Up Balance")}</span>
                   <CxIcon icon={ArrowRight} size={14} />
                 </Link>
               </li>

@@ -14,7 +14,6 @@ import { useConsolePreferences } from "@/components/console/ConsolePreferences";
 import { cacheConsoleSessionUser, useConsoleProfile } from "@/components/console/useConsoleProfile";
 import { accountAdapter, type AccountSession, type AuthAdapter } from "@/lib/console/auth-adapter";
 import type { BuyerNotifPrefs } from "@/lib/buyer-account/store";
-import Link from "next/link";
 import { useConsoleWallet } from "./useConsoleWallet";
 import { useOptionalToast } from "@/components/ui/Toast";
 
@@ -62,8 +61,10 @@ function SwitchToggle({
 
 export default function ConsoleSecurityView({
   adapter = accountAdapter,
+  botUrl = null,
 }: {
   adapter?: AuthAdapter;
+  botUrl?: string | null;
 }) {
   const { t } = useConsolePreferences();
   const { profile, refreshProfile } = useConsoleProfile();
@@ -449,7 +450,7 @@ export default function ConsoleSecurityView({
             <Badge tone="success">{t("Aktif", "Active")}</Badge>
           </li>
 
-          <li className="flex flex-wrap items-center justify-between gap-3 py-3.5 last:pb-0">
+          <li id="telegram-linked-row" className="flex flex-wrap items-center justify-between gap-3 py-3.5 last:pb-0">
             <div className="flex items-center gap-3 min-w-0">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-stone-200 bg-stone-50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -463,13 +464,31 @@ export default function ConsoleSecurityView({
                   </Badge>
                 </div>
                 <p className="text-xs text-stone-600">
-                  {t("Penautan Wallet dikonfirmasi di chat pribadi bot.", "Wallet linking is confirmed in your private bot chat.")}
+                  {wallet?.linked
+                    ? t(
+                        "Saldo Belanja & Affiliate Anda sinkron dengan chat pribadi bot Telegram AXVARA.",
+                        "Your Shopping and Affiliate balances are synced with your private AXVARA Telegram bot chat.",
+                      )
+                    : t(
+                        "Untuk memakai saldo dari bot, buka Wallet → Hubungkan akun di chat pribadi Telegram.",
+                        "To use your balance from the bot, open Wallet → Link account in your private Telegram chat.",
+                      )}
                 </p>
               </div>
             </div>
-            <Link href="/akun/saldo" className="inline-flex min-h-11 items-center px-3 text-sm underline">
-              {t("Lihat Wallet", "View Wallet")}
-            </Link>
+            {botUrl ? (
+              <a
+                href={botUrl}
+                rel="noreferrer"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-[10px] border border-stone-200 bg-stone-50 px-3.5 text-[13px] font-semibold text-stone-900 transition hover:bg-stone-100"
+              >
+                {t("Buka Wallet di Telegram", "Open Wallet in Telegram")}
+              </a>
+            ) : (
+              <span className="shrink-0 text-xs text-stone-600">
+                {t("Perintah bot:", "Bot command:")} <code className="font-mono text-stone-900">{t("/saldo", "/wallet")}</code>
+              </span>
+            )}
           </li>
         </ul>
       </Panel>
@@ -729,9 +748,15 @@ export default function ConsoleSecurityView({
                     : t("Tautkan Wallet dari chat bot Telegram jika ingin menerima ringkasan transaksi di Telegram.", "Link your Wallet from the Telegram bot chat to receive transaction updates on Telegram.")}
                 </p>
               </div>
-              <Link href="/akun/saldo" className="shrink-0 text-xs font-medium text-teal-800 underline">
-                {t("Kelola tautan", "Manage link")}
-              </Link>
+              {botUrl ? (
+                <a href={botUrl} rel="noreferrer" className="shrink-0 text-xs font-medium text-teal-800 underline">
+                  {t("Buka bot Telegram", "Open Telegram bot")}
+                </a>
+              ) : (
+                <a href="#telegram-linked-row" className="shrink-0 text-xs font-medium text-teal-800 underline">
+                  {t("Lihat status", "View status")}
+                </a>
+              )}
             </li>
           </ul>
         </Panel>

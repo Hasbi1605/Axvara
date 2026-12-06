@@ -325,7 +325,7 @@ describe("console pages live API flows (zero dummy data)", () => {
     // Switching sidebar routes dynamically updates active view even with same initialSection="overview"
     const sections: Array<[string, string, string]> = [
       ["/akun/pesanan", "pesanan", "Spotify Premium — 1 Bulan"],
-      ["/akun/topup", "topup", "Isi Saldo Belanja"],
+      ["/akun/topup", "topup", "Top Up Saldo"],
       ["/akun/affiliate", "affiliate", "TERRY9K2"],
       ["/akun/keamanan", "keamanan", "Keamanan & PIN"],
       ["/akun/pengaturan", "pengaturan", "Hapus akun"],

@@ -8,7 +8,7 @@ export function walletAmount(amount: number, locale: Locale): string {
 export function walletActivityLabel(reason: string, locale: Locale): string {
   const en = locale === "en";
   switch (reason) {
-    case "topup": case "topup_qris": case "topup_crypto": return en ? "Top up" : "Isi Saldo";
+    case "topup": case "topup_qris": case "topup_crypto": case "topup_gateway": return en ? "Top up" : "Isi Saldo";
     case "order": case "purchase": return en ? "Purchase" : "Pembelian";
     case "refund": return en ? "Refund" : "Pengembalian dana";
     case "affiliate_commission": return en ? "Affiliate commission" : "Komisi Affiliate";

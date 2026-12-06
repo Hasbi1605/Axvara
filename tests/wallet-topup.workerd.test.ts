@@ -49,5 +49,29 @@ it("native D1: only the verified winner commits a top-up, its event and the matc
     expect(await readLinkedTelegramWallet(access,tg)).toEqual(view);
     await db.prepare("INSERT OR IGNORE INTO fulfillment_jobs(order_code) VALUES(?)").bind(code).run();
     expect(await db.prepare("SELECT count(*) n FROM fulfillment_jobs").first()).toEqual({n:0});
+
+    // Migration 0189: custom web amount (Rp75.000) + Sekalipay gateway settles atomically into shopping balance
+    const gwCode = "AXV-20261206-22222222";
+    const gwInvoiceId = "INV-WORKERD-75000";
+    const gwPaidAt = new Date(Date.now() - 5_000).toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO orders(code,customer_name,customer_wa,customer_email,items,subtotal,payment_method,sales_channel,order_kind,buyer_user_id,expires_at)
+        VALUES(?,'QA','6281234567890','qa@example.test','[]',75000,'sekalipay_gateway:BCA','web','wallet_topup','b',datetime('now','+30 minutes'))`).bind(gwCode),
+      db.prepare("INSERT INTO wallet_topups VALUES(?,'w',75000,'gateway','abcdef0123456789')").bind(gwCode),
+      db.prepare(`INSERT INTO payment_transactions(order_code,provider,provider_mode,provider_order_id,provider_payment_id,merchant_id,requested_amount,payable_amount,gateway_channel,gateway_label,gateway_estimated_fee,gateway_fee,gateway_fee_consented_at,status,expires_at)
+        VALUES(?,'sekalipay_gateway','merchant',?,?,'sekalipay_gateway',75000,79000,'BCA','BCA Virtual Account',4000,4000,datetime('now'),'pending',datetime('now','+30 minutes'))`).bind(gwCode,gwCode,gwInvoiceId),
+      db.prepare(`INSERT INTO dana_webhook_events(id,event_key,payload_hash,amount,provider,order_code)
+        VALUES(3,?,'fixture',79000,'sekalipay_gateway',?)`).bind(`sekalipaygw:${gwInvoiceId}:paid`,gwCode),
+    ]);
+    // Out-of-range CHECK constraint still rejects invalid top-up amounts
+    await expect(
+      db.prepare("INSERT INTO wallet_topups VALUES('AXV-20261206-BAD00001','w',9000,'qris','deadbeef00000001')").run(),
+    ).rejects.toThrow(/CHECK/i);
+    // Gateway settlement requires verified event and credits exact face value (75.000, excluding 4.000 fee)
+    const settleGw = () => transitionPendingPaymentToPaid(gwCode, gwPaidAt, null, { id: 3 }, { paymentMethod: "sekalipay_gateway", eventMode: "gateway" }, access.d1);
+    expect((await Promise.all([settleGw(), settleGw()])).sort()).toEqual([false, true]);
+    const afterGw = await readBuyerWallet(access, "b");
+    expect(afterGw.shopping).toBe(100000);
+    expect(afterGw.history[0]).toMatchObject({ reference: gwCode, amount: 75000, reason: "topup_gateway", balance_after: 100000 });
   } finally { fx.close(); await runtime.dispose(); }
 }, 30000);

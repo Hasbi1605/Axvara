@@ -195,9 +195,10 @@ describe("console security & clerk session view", () => {
     await waitFor(() => expect(ordersSwitch.getAttribute("aria-checked")).toBe("false"));
     expect(screen.getByRole("switch", { name: "Peringatan keamanan" }).hasAttribute("disabled")).toBe(true);
 
-    // Security cannot change wallet ownership in browser storage.
+    // Security cannot change wallet ownership in browser storage, and hosts Telegram Wallet action directly.
     expect(screen.queryByRole("button", { name: "Putuskan tautan" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Lihat Wallet" }).getAttribute("href")).toBe("/akun/saldo");
+    expect(screen.queryByRole("link", { name: "Lihat Wallet" })).toBeNull();
+    expect(screen.getByText("/saldo")).toBeTruthy();
   });
 
   it("preserves the private wallet invitation via forceRedirectUrl when switching from Clerk sign-in to sign-up", () => {

@@ -330,7 +330,9 @@ export async function transitionPendingPaymentToPaid(
                     ? "p.provider='nowpayments' AND e.order_code=orders.code"
                     : options?.eventMode === "binance_pay"
                       ? "p.provider='binance_pay' AND e.order_code=orders.code AND e.event_key='binance_pay:'||p.provider_payment_id"
-                      : `((p.provider='gopay' AND (e.order_code IS NULL OR e.order_code=orders.code)) OR
+                      : options?.eventMode === "gateway"
+                        ? "p.provider='sekalipay_gateway' AND e.order_code=orders.code AND p.provider_payment_id IS NOT NULL AND (e.event_key='sekalipaygw:'||p.provider_payment_id||':paid' OR (p.gateway_is_sandbox=1 AND e.event_key='sekalipaygw:'||p.provider_payment_id||':completed'))"
+                        : `((p.provider='gopay' AND (e.order_code IS NULL OR e.order_code=orders.code)) OR
                   (p.provider='klikqris' AND e.order_code=orders.code AND e.event_key='klikqris:'||p.provider_order_id||':paid'))`
                 })))
             AND EXISTS(SELECT 1 FROM payment_transactions WHERE order_code=? AND status IN ('initializing','pending'))
