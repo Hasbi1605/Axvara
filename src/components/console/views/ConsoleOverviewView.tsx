@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Check, Copy } from "lucide-react";
+import OrderDetail from "@/components/console/OrderDetail";
 import { walletAmount } from "@/lib/i18n/wallet";
 import {
   formatRp,
@@ -163,28 +164,32 @@ export default function ConsoleOverviewPage() {
 
   const [ordersData, setOrdersData] = useState<AccountOrdersResponse | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(true);
+  const [selectedOrder, setSelectedOrder] = useState<AccountOrderItem | null>(null);
+
+  const loadRecentOrders = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await fetch("/api/account/orders?limit=7", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal,
+      });
+      if (signal?.aborted) return;
+      const data = res.ok ? ((await res.json()) as AccountOrdersResponse | null) : null;
+      if (!signal?.aborted && data?.ok) setOrdersData(data);
+    } catch {
+      /* ignore */
+    } finally {
+      if (!signal?.aborted) setOrdersLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
     const controller = new AbortController();
-    void fetch("/api/account/orders?limit=7", {
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: AccountOrdersResponse | null) => {
-        if (active && data?.ok) setOrdersData(data);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setOrdersLoading(false);
-      });
+    void loadRecentOrders(controller.signal);
     return () => {
-      active = false;
       controller.abort();
     };
-  }, []);
+  }, [loadRecentOrders]);
 
   const days = useMemo(
     () => buildDaySeries(ordersData?.summary.dailySpend ?? [], Number(range)),
@@ -340,9 +345,13 @@ export default function ConsoleOverviewPage() {
                     {recentOrders.map((order) => (
                       <tr key={order.code} className="transition hover:bg-stone-50">
                         <td className="max-w-[200px] px-6 py-3.5">
-                          <Link href={`/akun/pesanan?q=${encodeURIComponent(order.code)}`} className="block truncate font-medium text-stone-900 hover:underline">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrder(order)}
+                            className="block w-full cursor-pointer truncate text-left font-medium text-stone-900 hover:underline"
+                          >
                             {order.title}
-                          </Link>
+                          </button>
                           <p className="mt-0.5 truncate text-xs text-stone-500">
                             {orderKindLabel(order.orderKind)} · {order.itemCount} item
                           </p>
@@ -435,6 +444,13 @@ export default function ConsoleOverviewPage() {
           </section>
         </aside>
       </div>
+      {selectedOrder && (
+        <OrderDetail
+          order={selectedOrder}
+          onClose={() => setSelectedOrder(null)}
+          onUpdated={() => void loadRecentOrders()}
+        />
+      )}
     </div>
   );
 }

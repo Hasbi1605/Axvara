@@ -94,6 +94,33 @@ describe("console pages live API flows (zero dummy data)", () => {
         if (u.includes("/api/account/wallet")) {
           return Promise.resolve(Response.json({ shopping: 85000, affiliate: 12000, linked: true, history: [] }));
         }
+        if (u.includes("/api/account/orders/detail")) {
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              order: {
+                ...SAMPLE_ORDER,
+                paymentProvider: null,
+                locale: "id",
+                customerWaMasked: "62812****7890",
+                customerEmailMasked: "t***@example.com",
+                refundedAmount: 0,
+                canCancelPending: false,
+                items: [{ name: "Spotify Premium — 1 Bulan", qty: 1, price: 29000 }],
+                qris: null,
+                payment: null,
+                credentials: [
+                  {
+                    label: "Spotify Premium — 1 Bulan",
+                    details: "Email: overview.demo@axvara.mail",
+                    completedAt: "2026-12-02 10:02:00",
+                    terms: null,
+                  },
+                ],
+              },
+            }),
+          );
+        }
         if (u.includes("/api/account/orders")) {
           return Promise.resolve(
             Response.json({
@@ -116,11 +143,29 @@ describe("console pages live API flows (zero dummy data)", () => {
     wrap(<ConsoleOverviewPage />);
     expect(await screen.findByText("Halo, Terry.")).toBeDefined();
     expect(await screen.findByText("Rp85.000")).toBeDefined();
-    expect(await screen.findByText("Spotify Premium — 1 Bulan")).toBeDefined();
+    const recentOrderBtn = await screen.findByRole("button", { name: "Spotify Premium — 1 Bulan" });
+    expect(recentOrderBtn).toBeDefined();
     expect(screen.getByText("https://axvara.tech/r/TERRY9K2")).toBeDefined();
+    fireEvent.click(recentOrderBtn);
+    const overviewDialog = screen.getByRole("dialog", { name: "Spotify Premium — 1 Bulan" });
+    await waitFor(() => expect(overviewDialog.textContent).toContain("overview.demo@axvara.mail"));
   });
 
-  it("opens real order details and links a guest order in Pesanan", async () => {
+  it("opens inline order details with credentials directly inside dashboard modal, supports pending QRIS cancel, and links guest orders in Pesanan", async () => {
+    const futureIso = new Date(Date.now() + 12 * 60_000).toISOString();
+    const PENDING_ORDER = {
+      ...SAMPLE_ORDER,
+      code: "AXV-20261206-PEND9999",
+      title: "Canva Pro — 1 Bulan",
+      subtotal: 15000,
+      paymentMethod: "qris",
+      status: "pending",
+      paymentStatus: "pending",
+      fulfillmentStatus: "not_required",
+      paidAt: null,
+      expiresAt: futureIso,
+    };
+    let cancelledPending = false;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -128,12 +173,102 @@ describe("console pages live API flows (zero dummy data)", () => {
         if (u.includes("/api/account/orders/claim") && init?.method === "POST") {
           return Promise.resolve(Response.json({ ok: true, code: "AXV-20261115-4M9K2PQ4" }));
         }
+        if (u.includes("/api/account/orders/detail") && init?.method === "POST") {
+          cancelledPending = true;
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              message: "Pesanan berhasil dibatalkan.",
+              order: {
+                ...PENDING_ORDER,
+                status: "dibatalkan",
+                paymentStatus: "expired",
+                paymentProvider: "gopay",
+                locale: "id",
+                customerWaMasked: "62812****7890",
+                customerEmailMasked: "t***@example.com",
+                refundedAmount: 0,
+                canCancelPending: false,
+                items: [{ name: "Canva Pro — 1 Bulan", qty: 1, price: 15000 }],
+                qris: null,
+                payment: null,
+              },
+            }),
+          );
+        }
+        if (u.includes("/api/account/orders/detail") && u.includes("AXV-20261202-6B4X8CQ4")) {
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              order: {
+                ...SAMPLE_ORDER,
+                paymentProvider: null,
+                locale: "id",
+                customerWaMasked: "62812****7890",
+                customerEmailMasked: "t***@example.com",
+                refundedAmount: 0,
+                canCancelPending: false,
+                items: [{ name: "Spotify Premium — 1 Bulan", qty: 1, price: 29000 }],
+                qris: null,
+                payment: null,
+                delivery: {
+                  credentialsReady: true,
+                  queuedDelivery: false,
+                  instantDelivery: true,
+                  supplierOwned: false,
+                  supplierRunning: false,
+                  automaticProgress: [],
+                },
+                credentials: [
+                  {
+                    label: "Spotify Premium — 1 Bulan",
+                    details: "Email: spotify.demo@axvara.mail\nPassword: DemoPass#2026\nPanduan: https://axvara.tech/panduan",
+                    completedAt: "2026-12-02 10:02:00",
+                    terms: {
+                      activation: [{ title: "Aktivasi", steps: ["Login di aplikasi Spotify dengan email & password di atas."] }],
+                      notes: ["Jangan ubah email akun."],
+                      sections: [{ kind: "garansi", items: ["Garansi penuh 30 hari."] }],
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        if (u.includes("/api/account/orders/detail") && u.includes("AXV-20261206-PEND9999")) {
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              order: {
+                ...PENDING_ORDER,
+                status: cancelledPending ? "dibatalkan" : "pending",
+                paymentProvider: "gopay",
+                locale: "id",
+                customerWaMasked: "62812****7890",
+                customerEmailMasked: "t***@example.com",
+                refundedAmount: 0,
+                canCancelPending: !cancelledPending,
+                items: [{ name: "Canva Pro — 1 Bulan", qty: 1, price: 15000 }],
+                qris: cancelledPending
+                  ? null
+                  : {
+                      payableAmount: 15123,
+                      uniqueCode: 123,
+                      imageUrl: "https://axvara.tech/qris/mock.png",
+                      expiresAt: futureIso,
+                      status: "pending",
+                    },
+                payment: null,
+              },
+            }),
+          );
+        }
         if (u.includes("/api/account/orders")) {
           return Promise.resolve(
             Response.json({
               ok: true,
-              orders: [SAMPLE_ORDER],
-              summary: { totalOrders: 1, activeOrders: 0, paidOrders: 1, totalSpend: 29000, dailySpend: [] },
+              orders: [SAMPLE_ORDER, PENDING_ORDER],
+              summary: { totalOrders: 2, activeOrders: cancelledPending ? 0 : 1, paidOrders: 1, totalSpend: 29000, dailySpend: [] },
             }),
           );
         }
@@ -154,13 +289,37 @@ describe("console pages live API flows (zero dummy data)", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("AXV-20261202-6B4X8CQ4"));
     expect(screen.queryByRole("dialog")).toBeNull();
 
+    // Paid Market order opens directly with decrypted credentials & collapsible guide (NO redirect CTA)
     const detailBtn = (await screen.findAllByRole("button", { name: /Detail pesanan.*AXV-20261202-6B4X8CQ4/ }))[0];
     fireEvent.click(detailBtn);
     const dialog = screen.getByRole("dialog", { name: "Spotify Premium — 1 Bulan" });
-    expect(within(dialog).getByRole("link", { name: /Buka halaman pesanan/ }).getAttribute("href")).toBe(
-      "/lacak-pesanan?code=AXV-20261202-6B4X8CQ4",
+    await waitFor(() => expect(dialog.textContent).toContain("spotify.demo@axvara.mail"));
+    expect(dialog.textContent).toContain("DemoPass#2026");
+    expect(within(dialog).getByRole("link", { name: "https://axvara.tech/panduan" }).getAttribute("href")).toBe(
+      "/panduan",
     );
+    expect(within(dialog).queryByRole("link", { name: /Buka halaman pesanan/i })).toBeNull();
+    expect(dialog.textContent).not.toContain("buka halaman pelacakan pesanan");
+
+    // Copy credential button works inline
+    fireEvent.click(within(dialog).getByRole("button", { name: "Salin" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("DemoPass#2026")));
+
+    // Activation disclosure expands cleanly
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cara aktivasi/ }));
+    expect(within(dialog).getByText(/Login di aplikasi Spotify/)).toBeDefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Tutup" }));
+
+    // Pending QRIS order displays QR inline and supports in-modal cancellation
+    const pendingBtn = (await screen.findAllByRole("button", { name: /Detail pesanan.*AXV-20261206-PEND9999/ }))[0];
+    fireEvent.click(pendingBtn);
+    const pendingDialog = screen.getByRole("dialog", { name: "Canva Pro — 1 Bulan" });
+    expect(await within(pendingDialog).findByAltText("QRIS pembayaran")).toBeDefined();
+    expect(within(pendingDialog).getByText("Rp15.123")).toBeDefined();
+    fireEvent.click(within(pendingDialog).getByRole("button", { name: "Batalkan" }));
+    fireEvent.click(within(pendingDialog).getByRole("button", { name: "Ya, batalkan pesanan" }));
+    await waitFor(() => expect(within(pendingDialog).queryByAltText("QRIS pembayaran")).toBeNull());
+    fireEvent.click(within(pendingDialog).getByRole("button", { name: "Tutup" }));
 
     fireEvent.click(screen.getByRole("button", { name: /Tautkan pesanan tamu/ }));
     const claimDialog = screen.getByRole("dialog", { name: "Tautkan pesanan tamu" });

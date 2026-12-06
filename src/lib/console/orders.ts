@@ -1,4 +1,5 @@
 import type { Locale } from "@/lib/i18n/locale";
+import type { VariantCopy } from "@/lib/product-copy/format";
 
 export type RealOrderStatus = "pending" | "lunas" | "kadaluarsa" | "dibatalkan";
 export type RealOrderKind = "apps" | "games" | "pedia";
@@ -50,6 +51,111 @@ export type AccountOrdersResponse = {
     totalSpend: number;
     dailySpend: DailySpendPoint[];
   };
+};
+
+export type AccountOrderLineItem = {
+  name: string;
+  qty: number;
+  price: number;
+};
+
+export type AccountOrderCredential = {
+  label?: string;
+  details: string;
+  completedAt: string | null;
+  terms?: VariantCopy | null;
+};
+
+export type AccountOrderQris = {
+  payableAmount: number | null;
+  uniqueCode: number | null;
+  imageUrl: string | null;
+  expiresAt: string | null;
+  status: string | null;
+};
+
+export type AccountOrderAutomaticProgress = {
+  label: string;
+  stage: "preparing" | "queued" | "running" | "ready" | "needs_check" | "failed";
+  ready: number;
+  total: number;
+  queuePosition: number | null;
+  updatedAt: string | null;
+  estimateProfile?: "short";
+  step?: { current: number; total: number | null };
+  attentionNote?: { id: string; en: string };
+};
+
+export type AccountOrderGamesDetail = {
+  gameName: string;
+  gameSlug: string;
+  publisher: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  customerNo: string;
+  customerNickname: string | null;
+  gamesStatus: string;
+  sn: string | null;
+  manualRefundRequired: boolean;
+  walletRefundedAmount: number;
+};
+
+export type AccountOrderPediaDetail = AccountOrderPediaMeta & {
+  productName: string;
+  platform: string;
+  serviceName: string;
+  target: string;
+  startCount: number | null;
+  done: number | null;
+  percent: number | null;
+  completedAt: string | null;
+  etaStart: string | null;
+  etaFinish: string | null;
+  walletRefundedAmount: number;
+};
+
+export type AccountOrderDetail = {
+  code: string;
+  orderKind: RealOrderKind;
+  title: string;
+  itemCount: number;
+  subtotal: number;
+  paymentMethod: string;
+  paymentProvider: string | null;
+  status: string;
+  paymentStatus: string;
+  fulfillmentStatus: string;
+  salesChannel: string;
+  locale: Locale;
+  createdAt: string;
+  paidAt: string | null;
+  expiresAt: string | null;
+  customerWaMasked: string;
+  customerEmailMasked: string | null;
+  refundedAmount: number;
+  canCancelPending: boolean;
+  items: AccountOrderLineItem[];
+  qris: AccountOrderQris | null;
+  payment: Record<string, unknown> | null;
+  delivery?: {
+    credentialsReady: boolean;
+    queuedDelivery: boolean;
+    instantDelivery: boolean;
+    supplierOwned: boolean;
+    supplierRunning: boolean;
+    uniqueUnitsProgress?: { ready: number; total: number };
+    automaticProgress: AccountOrderAutomaticProgress[];
+  };
+  credentials?: AccountOrderCredential[];
+  games?: AccountOrderGamesDetail;
+  pedia?: AccountOrderPediaDetail;
+};
+
+export type AccountOrderDetailResponse = {
+  ok: boolean;
+  order: AccountOrderDetail;
 };
 
 const RP_FORMATTERS: Record<Locale, Intl.NumberFormat> = {
