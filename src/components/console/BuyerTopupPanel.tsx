@@ -200,8 +200,13 @@ export function BuyerTopupPanel() {
   const [bnpOrderId, setBnpOrderId] = useState<string>("");
   const [bnpVerifyBusy, setBnpVerifyBusy] = useState<boolean>(false);
   const [bnpVerifyFeedback, setBnpVerifyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState<boolean>(false);
   const [historyDetail, setHistoryDetail] = useState<RecentWalletTopup | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!bill) setCancelConfirmOpen(false);
+  }, [bill]);
 
   // Re-format amount input when locale switches (id "." vs en ",").
   useEffect(() => {
@@ -589,9 +594,11 @@ export function BuyerTopupPanel() {
         recent_topups?: RecentWalletTopup[];
       } | null;
       if (!res.ok) {
+        setCancelConfirmOpen(false);
         setTopupError(data?.error || t("Tagihan tidak bisa dibatalkan.", "Invoice could not be cancelled."));
         return;
       }
+      setCancelConfirmOpen(false);
       setBill(null);
       if (Array.isArray(data?.recent_topups)) setRecentTopups(data.recent_topups);
       topupIntentRef.current = makeHexIntent();
@@ -1625,7 +1632,7 @@ export function BuyerTopupPanel() {
                     <button
                       type="button"
                       disabled={busy || checkingStatus}
-                      onClick={() => void cancelTopup()}
+                      onClick={() => setCancelConfirmOpen(true)}
                       className={styles.dangerBtn}
                     >
                       <XCircle size={14} aria-hidden />
@@ -1784,6 +1791,52 @@ export function BuyerTopupPanel() {
           </>
         )}
       </section>
+
+      <Sheet
+        open={cancelConfirmOpen && bill !== null}
+        onClose={() => {
+          if (!busy) setCancelConfirmOpen(false);
+        }}
+        title={t("Batalkan tagihan top up?", "Cancel top-up invoice?")}
+        desc={bill ? `${bill.code} · ${billMethodLabel(bill)}` : undefined}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setCancelConfirmOpen(false)}
+              className="cx-order-secondary cursor-pointer"
+            >
+              {t("Kembali", "Back")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void cancelTopup()}
+              className={styles.cancelConfirmBtn}
+            >
+              {busy ? t("Membatalkan…", "Cancelling…") : t("Ya, batalkan tagihan", "Yes, cancel invoice")}
+            </button>
+          </>
+        }
+      >
+        {bill && (
+          <div className="space-y-3 text-[13px] leading-relaxed text-stone-600">
+            <p>
+              {t(
+                `Tagihan top up sebesar ${amountText(bill.amount)} akan dibatalkan dan saldo tidak berubah.`,
+                `This ${amountText(bill.amount)} top-up invoice will be cancelled and your balance will remain unchanged.`,
+              )}
+            </p>
+            <div className={styles.warnBox}>
+              {t(
+                "Pastikan Anda belum melakukan pembayaran untuk tagihan ini. Bila dana sudah terlanjur dikirim, jangan batalkan — tunggu konfirmasi otomatis atau hubungi admin dengan kode invoice di atas.",
+                "Make sure you have not paid this invoice yet. If funds were already sent, do not cancel — wait for automatic confirmation or contact support with the invoice code above.",
+              )}
+            </div>
+          </div>
+        )}
+      </Sheet>
 
       <Sheet
         open={historyDetail !== null}

@@ -268,6 +268,29 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
             },
           });
         }
+        if (method === "DELETE") {
+          return Response.json({
+            ok: true,
+            recent_topups: [
+              {
+                code: "AXV-20261206-GWVA0001",
+                amount: 75_000,
+                payable_amount: 79_500,
+                pay_amount_text: null,
+                pay_currency: null,
+                method: "gateway",
+                payment_method: "sekalipay_gateway:BCA",
+                provider: "sekalipay_gateway",
+                method_label: "BCA Virtual Account",
+                status: "dibatalkan",
+                created_at: "2026-12-06 04:00:00",
+                paid_at: null,
+                expires_at: futureIso,
+              },
+              ...SAMPLE_RECENT,
+            ],
+          });
+        }
         const parsedUrl = new URL(u, "https://axvara.tech");
         const amt = Number(parsedUrl.searchParams.get("amount") || 50_000);
         return Response.json({
@@ -362,5 +385,25 @@ describe("BuyerTopupPanel 2-panel hierarchy, accordions, custom amounts, VA/E-Wa
     fireEvent.click(detailBtn);
     const sheet = screen.getByRole("dialog", { name: "Rincian top up" });
     expect(within(sheet).getByText("AXV-20261206-CANC0002")).toBeDefined();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Tutup" }));
+
+    // Clicking "Batalkan tagihan" opens confirmation popup rather than cancelling immediately
+    fireEvent.click(screen.getByRole("button", { name: /Batalkan tagihan/ }));
+    const cancelDialog = screen.getByRole("dialog", { name: "Batalkan tagihan top up?" });
+    expect(fetcher.mock.calls.some(([, init]) => (init?.method ?? "GET") === "DELETE")).toBe(false);
+
+    // Clicking "Kembali" dismisses confirmation without cancelling
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("dialog", { name: "Batalkan tagihan top up?" })).toBeNull();
+    expect(screen.getByText("Invoice top up")).toBeDefined();
+
+    // Confirming cancellation calls DELETE and returns to Ringkasan top up
+    fireEvent.click(screen.getByRole("button", { name: /Batalkan tagihan/ }));
+    const cancelDialog2 = screen.getByRole("dialog", { name: "Batalkan tagihan top up?" });
+    fireEvent.click(within(cancelDialog2).getByRole("button", { name: "Ya, batalkan tagihan" }));
+    await waitFor(() => {
+      expect(screen.getByText("Ringkasan top up")).toBeDefined();
+    });
+    expect(fetcher.mock.calls.some(([, init]) => (init?.method ?? "GET") === "DELETE")).toBe(true);
   });
 });

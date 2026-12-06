@@ -645,21 +645,89 @@
 /* Conditional phone field for VA / E-Wallet */
 .phoneBox {
   margin-top: 14px;
-  padding-top: 14px;
+  padding: 14px 4px 4px;
   border-top: 1px solid var(--cx-line);
 }
 
 .phoneInput {
-  height: 40px;
+  height: 42px;
   width: 100%;
-  max-width: 320px;
+  max-width: 340px;
   border-radius: 9px;
   border: 1px solid var(--cx-line);
   background: var(--cx-canvas);
   padding: 0 12px;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--cx-ink);
   font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.phoneInput::placeholder {
+  color: var(--cx-muted);
+}
+
+:global(.console-root) .page .phoneInput:focus,
+:global(.console-root) .page .phoneInput:focus-visible {
+  outline: none;
+  border-color: var(--cx-ink);
+  box-shadow: 0 0 0 3px rgb(20 114 105 / 22%);
+}
+
+:global(.console-root[data-theme="dark"]) .page .phoneInput:focus,
+:global(.console-root[data-theme="dark"]) .page .phoneInput:focus-visible {
+  outline: none;
+  border-color: #e6e3dd;
+  box-shadow: 0 0 0 3px rgb(239 201 152 / 24%);
+}
+
+.phoneInput:-webkit-autofill,
+.phoneInput:-webkit-autofill:hover,
+.phoneInput:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--cx-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--cx-canvas) inset;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+.cancelConfirmBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  border-radius: 9px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid #b91c1c;
+  background: #dc2626;
+  color: #ffffff;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 120ms ease-out;
+}
+
+.cancelConfirmBtn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.cancelConfirmBtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.cancelConfirmBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+:global(.console-root[data-theme="dark"]) .cancelConfirmBtn {
+  border-color: #f43f5e;
+  background: #e11d48;
+  color: #ffffff;
+}
+
+:global(.console-root[data-theme="dark"]) .cancelConfirmBtn:hover:not(:disabled) {
+  background: #be123c;
+  border-color: #fb7185;
 }
 
 /* Sticky right receipt / invoice panel */
